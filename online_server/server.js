@@ -96,7 +96,7 @@ function formatVersionLabel(v) {
 
 const REQUIRE_BUILD_SIG = false;
 const OFFICIAL_RELEASE_SOURCE_HASHES = [
-  '1e9e4f68e88f44fbbad3971fb261714d1639d415f13d462f15e2227f989eabf3' // v5.5.3 Windows + Linux + Android (f99136be / a16bed04)
+  '48ba0464fe0a0b80b538c7ceec0e101a301fc58b369bd2d8a9a0d0a5ce198fa9' // v5.5.3 Windows + Linux + Android (f99136be / a16bed04)
 ];
 const OFFICIAL_RELEASE_COMMITS = ['f99136be', 'a16bed04'];
 
