@@ -5739,10 +5739,14 @@ class CnePlayAnimEvent extends CneScriptEvent {
 class CnePlayAnimContextHelper {
 	public static var NONE(get, never):String;
 	static inline function get_NONE():String return "NONE";
-	public static inline var SING:String = "SING";
-	public static inline var DANCE:String = "DANCE";
-	public static inline var MISS:String = "MISS";
-	public static inline var LOCK:String = "LOCK";
+	public static var SING(get, never):String;
+	static inline function get_SING():String return "SING";
+	public static var DANCE(get, never):String;
+	static inline function get_DANCE():String return "DANCE";
+	public static var MISS(get, never):String;
+	static inline function get_MISS():String return "MISS";
+	public static var LOCK(get, never):String;
+	static inline function get_LOCK():String return "LOCK";
 }
 
 @:keep
@@ -6910,7 +6914,8 @@ class CneModchartManager extends flixel.FlxBasic {
 class CneFlxColorHelper {
 	public static inline var BLACK:Int = 0xFF000000;
 	public static inline var WHITE:Int = 0xFFFFFFFF;
-	public static inline var TRANSPARENT:Int = 0x00000000;
+	public static var TRANSPARENT(get, never):Int;
+	static inline function get_TRANSPARENT():Int return 0x00000000;
 	public static inline var RED:Int = 0xFFFF0000;
 	public static inline var GREEN:Int = 0xFF008000;
 	public static inline var BLUE:Int = 0xFF0000FF;
@@ -6934,11 +6939,13 @@ class CneFlxAxesHelper {
 	public static var X:FlxAxes = FlxAxes.X;
 	public static var Y:FlxAxes = FlxAxes.Y;
 	public static var XY:FlxAxes = FlxAxes.XY;
-	public static var NONE:FlxAxes = FlxAxes.NONE;
+	public static var NONE(get, never):FlxAxes;
+	static inline function get_NONE():FlxAxes return FlxAxes.NONE;
 }
 
 class CneFlxTextBorderHelper {
-	public static var NONE:FlxTextBorderStyle = FlxTextBorderStyle.NONE;
+	public static var NONE(get, never):FlxTextBorderStyle;
+	static inline function get_NONE():FlxTextBorderStyle return FlxTextBorderStyle.NONE;
 	public static var SHADOW:FlxTextBorderStyle = FlxTextBorderStyle.SHADOW;
 	public static var OUTLINE:FlxTextBorderStyle = FlxTextBorderStyle.OUTLINE;
 	public static var OUTLINE_FAST:FlxTextBorderStyle = FlxTextBorderStyle.OUTLINE_FAST;
