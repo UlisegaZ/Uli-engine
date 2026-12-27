@@ -95,6 +95,11 @@ function formatVersionLabel(v) {
 }
 
 const REQUIRE_BUILD_SIG = false;
+const OFFICIAL_RELEASE_SOURCE_HASHES = [
+  '269b88f4efee707128afe7030e8c437516e2a2db89eae1a358c1939257db6cb9', // v5.5.2 Linux + Android (cf97e7fc / 9aa5bf87)
+  'f2afff33522b105b0aadd7ae7d949c5c2c31a3fef51f8c284b62bbb04281f3b7'  // v5.5.2 Windows (d5b37b17 / 7301fad8)
+];
+const OFFICIAL_RELEASE_COMMITS = ['cf97e7fc', 'd5b37b17', '9aa5bf87', '7301fad8'];
 
 function isSupportedClientVersion(rawVersion) {
   const clean = normalizeVersionKey(rawVersion);
@@ -102,8 +107,32 @@ function isSupportedClientVersion(rawVersion) {
   if (!m) return false;
   const major = parseInt(m[1], 10);
   const minor = parseInt(m[2], 10);
-  const patch = m[3] ? parseInt(m[3], 10) : 0;
-  return major > 5 || (major === 5 && minor >= 4);
+  const patch = m[3] !== undefined ? parseInt(m[3], 10) : 0;
+  return major > 5 || (major === 5 && (minor > 5 || (minor === 5 && patch >= 2)));
+}
+
+function isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) {
+  if (!isSupportedClientVersion(rawVersion)) return false;
+  const c = String(rawCommit || '').trim().toLowerCase();
+  const h = String(rawSourceHash || '').trim().toLowerCase();
+  if (!c || c.length < 7 || !h || h.length !== 64) return false;
+
+  const expectedHashes = new Set(OFFICIAL_RELEASE_SOURCE_HASHES);
+  if (latestReleaseManifest && latestReleaseManifest.sourceHash) {
+    const mh = String(latestReleaseManifest.sourceHash).trim().toLowerCase();
+    if (mh.length === 64) expectedHashes.add(mh);
+  }
+  if (!expectedHashes.has(h)) return false;
+
+  const expectedSig = computeExpectedClientSig(rawVersion, c, h, rawPlatform);
+  if (rawSig && rawSig === expectedSig) return true;
+
+  const allowedCommits = [...OFFICIAL_RELEASE_COMMITS];
+  if (latestReleaseManifest && latestReleaseManifest.commit) {
+    const mc = String(latestReleaseManifest.commit).trim().toLowerCase();
+    if (mc.length >= 7) allowedCommits.push(mc);
+  }
+  return allowedCommits.some((ac) => c.startsWith(ac) || ac.startsWith(c));
 }
 
 function matchesDraftBetaAllowlist(rawVersion, rawCommit, rawSourceHash) {
@@ -1116,6 +1145,7 @@ function serializeRoomState(room) {
       hostNoteColorScope: room.hostNoteColorScope || 'All',
       winCondition: room.winCondition || 'score',
       syncMode: room.syncMode,
+      transferMode: room.transferMode === 'direct' ? 'direct' : 'link',
       streamOptimized: room.streamOptimized,
       streamOptExtreme: !!room.streamOptExtreme,
       inGame: room.inGame,
@@ -1759,14 +1789,14 @@ function handleJsonMessage(client, msg) {
           }
         }
 
-        // 2. Restrict server to Uli Engine v5.4+ builds
-        if (!isSupportedClientVersion(rawVersion)) {
+        // 2. Restrict server strictly to official Uli Engine v5.5.2+ build commit + sourceHash
+        if (!isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) && !matchesDraftBetaAllowlist(rawVersion, rawCommit, rawSourceHash)) {
           sendJson(client.ws, {
             t: 'error',
             code: 'OUTDATED_VERSION',
-            message: `Update required! Only Uli Engine v5.4+ can connect to Ulisegas Online (your build: ${rawVersion || 'unknown'}). Please update to v5.4+.`
+            message: `Update required! Only official Uli Engine v5.5.2 or newer builds can connect to Ulisegas Online (your build: ${rawVersion || 'unknown'}). Please update from the Main Menu.`
           });
-          setTimeout(() => { try { client.ws.close(4001, 'Outdated version (requires v5.4+)'); } catch (_) {} }, 800);
+          setTimeout(() => { try { client.ws.close(4001, 'Outdated or unverified build (requires v5.5.2+)'); } catch (_) {} }, 800);
           return;
         }
 
@@ -2550,6 +2580,7 @@ function handleJsonMessage(client, msg) {
       const hostDisableSplashRGB = !!msg.hostDisableSplashRGB;
       const hostNoteColorScope = (msg.hostNoteColorScope === 'Mods Only' || msg.hostNoteColorScope === 'Base Game Only') ? msg.hostNoteColorScope : 'All';
       const syncMode = msg.syncMode === 'full' ? 'full' : 'song';
+      const transferMode = msg.transferMode === 'direct' ? 'direct' : 'link';
       const streamOptimized = !!msg.streamOptimized;
       const streamOptExtreme = streamOptimized && !!msg.streamOptExtreme;
       const winCondition = (msg.winCondition === 'accuracy' || msg.winCondition === 'misses') ? msg.winCondition : 'score';
@@ -2584,6 +2615,7 @@ function handleJsonMessage(client, msg) {
         hostNoteColorScope,
         winCondition,
         syncMode,
+        transferMode,
         streamOptimized,
         streamOptExtreme,
         inGame: false,
@@ -2855,6 +2887,7 @@ function handleJsonMessage(client, msg) {
       if (typeof msg.allowSkins === 'boolean') room.allowSkins = msg.allowSkins;
       if (typeof msg.disableModcharts === 'boolean') room.disableModcharts = msg.disableModcharts;
       if (typeof msg.notesOnly === 'boolean') room.notesOnly = msg.notesOnly;
+      if (msg.transferMode === 'direct' || msg.transferMode === 'link') room.transferMode = msg.transferMode;
       if (typeof msg.turnCountdown === 'boolean') room.turnCountdown = msg.turnCountdown;
       if (typeof msg.fairPlayLock === 'boolean') room.fairPlayLock = msg.fairPlayLock;
       if (typeof msg.shadersPolicy === 'string') {
@@ -3890,6 +3923,7 @@ function handleJsonMessage(client, msg) {
         portKeys: (room.portKeys >= 1 && room.portKeys <= 9) ? room.portKeys : 0,
         overchart: (room.overchart >= 1 && room.overchart <= 3) ? room.overchart : 0,
         syncMode: room.syncMode,
+        transferMode: room.transferMode === 'direct' ? 'direct' : 'link',
         streamOptimized: room.streamOptimized,
         streamOptExtreme: !!room.streamOptExtreme,
         noFail: room.noFail,
@@ -4183,11 +4217,10 @@ function handleBinaryMessage(client, data) {
   }
 }
 
-// Anti-abuse in-memory bug report store & rate limiter (max 2 / 15m and 5 / 24h per IP)
+// Anti-abuse bug report store & rate limiter (persisted via accountStore)
 const bugReports = [];
 const bugReportIpHits = new Map();
 const bugReportDupes = new Map();
-
 function checkBugReportRateLimit(ip) {
   const now = Date.now();
   let rec = bugReportIpHits.get(ip);
@@ -4202,19 +4235,10 @@ function checkBugReportRateLimit(ip) {
   return null;
 }
 
-const handleCompatRequest = createCompatHandler({
-  accountStore,
-  competitiveStore,
-  checkIpRateLimit,
-  getClientIp,
-  protocolVersion: PROTOCOL_VERSION,
-  getLiveStats: () => ({ clients: clients.size, rooms: countVisibleRooms() })
-});
-
 const httpServer = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-uli-token, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-uli-token');
   res.setHeader('Content-Type', 'application/json');
 
   if (req.method === 'OPTIONS') {
@@ -4222,7 +4246,6 @@ const httpServer = http.createServer((req, res) => {
     res.end();
     return;
   }
-
   if (EMERGENCY_DROP_ENABLED && req.method === 'POST' && req.url === '/api/drop') {
     const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
     const now = Date.now();
@@ -4302,7 +4325,7 @@ const httpServer = http.createServer((req, res) => {
         hits.push(Date.now());
         emergencyDropIpHits.set(ip, hits);
         pruneEmergencyDrops();
-        const pubHost = sanitizeText(String(process.env.EMERGENCY_DROP_HOST || req.headers.host || `localhost:${PORT}`), 96);
+        const pubHost = sanitizeText(String(process.env.EMERGENCY_DROP_HOST || req.headers.host || 'ulisegas-online-singapore.onrender.com'), 96);
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end(`https://${pubHost}/api/drop/${id}\n`);
       } catch (_) {
@@ -4511,7 +4534,18 @@ const httpServer = http.createServer((req, res) => {
     return;
   }
 
-  if (handleCompatRequest(req, res)) return;
+  if (req.url && (req.url.startsWith('/api/server/info') || req.url.startsWith('/api/server-info'))) {
+    if (!global._uliCompatHandler) {
+      global._uliCompatHandler = createCompatHandler({
+        accountStore,
+        competitiveStore,
+        checkIpRateLimit,
+        getClientIp,
+        protocolVersion: PROTOCOL_VERSION
+      });
+    }
+    if (global._uliCompatHandler(req, res)) return;
+  }
 
   if (req.url && req.url.startsWith('/api/competitive/')) {
     const uObj = new URL(req.url, 'http://localhost');
@@ -4567,11 +4601,7 @@ const httpServer = http.createServer((req, res) => {
       const hash = uObj.searchParams.get('chartHash') || '';
       const page = uObj.searchParams.get('page') || '1';
       const keys = uObj.searchParams.get('keys') || '0';
-      const periodRaw = String(uObj.searchParams.get('period') || 'all').toLowerCase();
-      const period = (periodRaw === 'week' || periodRaw === 'month') ? periodRaw : 'all';
-      const sideRaw = String(uObj.searchParams.get('side') || 'all').toLowerCase();
-      const side = (sideRaw === 'bf' || sideRaw === 'dad') ? sideRaw : 'all';
-      const board = competitiveStore.getLeaderboard(hash, page, keys, period, side);
+      const board = competitiveStore.getLeaderboard(hash, page, keys);
       send(board.ok ? 200 : 400, board);
       return;
     }
@@ -4579,8 +4609,8 @@ const httpServer = http.createServer((req, res) => {
     if (req.method === 'GET' && pathname === '/api/competitive/top-players') {
       if (!rl('compRead', 60, 60000)) return;
       const page = uObj.searchParams.get('page') || '1';
-      const catRaw = String(uObj.searchParams.get('category') || 'all').toLowerCase();
-      const category = (catRaw === 'week' || catRaw === 'month') ? catRaw : 'all';
+      const rawCat = uObj.searchParams.get('category');
+      const category = (rawCat === 'week' || rawCat === 'month') ? rawCat : 'all';
       send(200, competitiveStore.getTopPlayers(page, category));
       return;
     }
@@ -4677,15 +4707,23 @@ const httpServer = http.createServer((req, res) => {
     return;
   }
 
+  const { activeCount, activeBytes } = getActiveTransferStats();
   res.writeHead(200);
   res.end(JSON.stringify({
     ok: true,
-    name: 'Uli Online Server',
+    name: 'Ulisegas Online Server',
     protocol: PROTOCOL_VERSION,
     latestVersion: latestReleaseManifest ? (latestReleaseManifest.displayVersion || latestReleaseManifest.version) : null,
+    latestCommit: latestReleaseManifest ? latestReleaseManifest.commit : null,
     maxPlayersPerRoom: MAX_ROOM_PLAYERS,
     clients: clients.size,
     rooms: countVisibleRooms(),
+    activeTransfers: activeCount,
+    queuedTransfers: transferQueue.length,
+    activeTransferMB: Math.round((activeBytes / 1048576) * 100) / 100,
+    maxTransferBudgetMB: Math.round(MAX_ACTIVE_TRANSFER_BYTES / 1048576),
+    accounts: accountStore.getStatusInfo(),
+        netStats: accountStore.getNetStats(),
     uptimeSec: Math.round(process.uptime())
   }));
 });

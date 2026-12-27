@@ -4212,8 +4212,11 @@ class CneSprite extends FlxSkewedSprite {
 					#end
 					if (animateAtlas == null)
 						animateAtlas = new FlxAnimate(this.x, this.y, dir);
-					if (animateAtlas.width > 0) this.width = animateAtlas.width;
-					if (animateAtlas.height > 0) this.height = animateAtlas.height;
+					// Match Codename Engine (flixel-animate): Animate atlases start at 0x0 with origin (0,0) before draw;
+					// flxanimate's fromSpriteMap fills width/height with the first limb's packed (x, y) atlas coords.
+					this.width = 0;
+					this.height = 0;
+					if (this.origin != null) this.origin.set(0, 0);
 					return this;
 				} catch (_:Dynamic) { animateAtlas = null; }
 			}
@@ -10787,6 +10790,10 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 	public var keyCount:Int = 4;
 	public var strumScale:Float = 1.0;
 	public var strumSpacing:Float = 1.0;
+	public var usesAutoX:Bool = false;
+	public var autoXRatio:Float = 0.75;
+	public var autoXScale:Float = 1.0;
+	public var autoXSpacing:Float = 1.0;
 	public var holdSubdivisions:Int = 1;
 	private var _scrollSpeed:Null<Float> = null;
 	public var scrollSpeed(get, set):Float;
@@ -10860,9 +10867,13 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 		var effScaleMult:Float = strumScale * mkRatio;
 		var spcMult:Float = (strumSpacing > 10.0) ? (strumSpacing / CneNote.swagWidth) : (strumSpacing > 0 ? strumSpacing : 1.0);
 		var stepX:Float = CneNote.swagWidth * effScaleMult * spcMult;
-		var baseX:Float = startingPos.x;
-		var baseY:Float = startingPos.y + (CneNote.swagWidth * 0.5) - (CneNote.swagWidth * effScaleMult * 0.5);
 		var sess = CneSession.instance;
+		var baseX:Float = startingPos.x;
+		if (usesAutoX && kc != 4) {
+			var autoHudW:Float = (sess != null && sess.camHUD != null) ? sess.camHUD.width : FlxG.width;
+			baseX = (autoHudW * autoXRatio) - ((CneNote.swagWidth * effScaleMult * ((kc / 2.0) - 0.5) * spcMult) + CneNote.swagWidth * 0.5 * effScaleMult);
+		}
+		var baseY:Float = startingPos.y + (CneNote.swagWidth * 0.5) - (CneNote.swagWidth * effScaleMult * 0.5);
 		if (sess != null) {
 			sess.clearHoldCoversForStrumLine(this);
 			if (kc > 0 && !cpu) sess.syncKeyCount(kc);
@@ -10923,6 +10934,7 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 		}
 		keyCount = clamped;
 		if (reposition) {
+			usesAutoX = false;
 			var mkRatio:Float = (clamped <= 4) ? 1.0 : (CneMultiKey.getScale(clamped) / 0.7);
 			var effScaleMult:Float = strumScale * mkRatio;
 			var spcMult:Float = (strumSpacing > 10.0) ? (strumSpacing / CneNote.swagWidth) : (strumSpacing > 0 ? strumSpacing : 1.0);
@@ -10932,9 +10944,17 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 		generateStrums(clamped);
 		var sess = CneSession.instance;
 		var modLocked = (sess != null && sess.isOnlineModchartLocked());
+		var useMidScrollHere:Bool = CneOptions.middleScroll && !online.LocalCoopManager.isActiveInMatch();
+		var isRemoteMidHere:Bool = (sess != null && online.OnlineManager.isInMatch())
+			? (cpu && data != null && data.type != ADDITIONAL)
+			: (data != null && data.type == OPPONENT);
 		for (i => s in members) {
 			if (s == null) continue;
 			s.alpha = prevAlpha;
+		}
+		if (sess != null && useMidScrollHere && isRemoteMidHere && visible) {
+			var midHudW:Float = (sess.camHUD != null) ? sess.camHUD.width : FlxG.width;
+			CneSession.applyMiddleScrollOpponentLayout(this, midHudW);
 		}
 		if (sess != null) sess.captureOnlineCanonicalStrums(this);
 		if (playIntro && !modLocked) {
@@ -12483,7 +12503,7 @@ class CneStageCharPos extends FlxObject {
 	public var name:String = '';
 	public var camxoffset:Float = 0.0;
 	public var camyoffset:Float = 0.0;
-	public var charSpacingX:Float = 0.0;
+	public var charSpacingX:Float = 20.0;
 	public var charSpacingY:Float = 0.0;
 	public var skewX:Float = 0.0;
 	public var skewY:Float = 0.0;
@@ -12597,7 +12617,15 @@ class CneStage extends FlxBasic {
 		if (CneAssets.exists(xmlPath)) {
 			stagePath = 'assets/' + xmlPath;
 			try {
-				var root = Xml.parse(CneAssets.getText(xmlPath)).firstElement();
+				var rawXml:String = CneAssets.getText(xmlPath);
+				var parsedXml:Xml = null;
+				try {
+					parsedXml = Xml.parse(rawXml);
+				} catch (_:Dynamic) {
+					var fixedXml:String = new EReg('("|\')([A-Za-z_][A-Za-z0-9_\\-]*=)', 'g').replace(rawXml, '$1 $2');
+					parsedXml = Xml.parse(fixedXml);
+				}
+				var root = parsedXml.firstElement();
 				if (root != null) {
 					stageXML = root;
 					xml = new Access(root);
@@ -12614,7 +12642,7 @@ class CneStage extends FlxBasic {
 						var cy = Std.parseFloat(xml.att.startCamPosY);
 						if (!Math.isNaN(cy)) startCamPosY = cy;
 					}
-					var folderPrefix = xml.has.folder ? xml.att.folder : "";
+					var folderPrefix = xml.has.folder ? xml.att.folder.replace('\\', '/') : "";
 					if (folderPrefix.length > 0 && !folderPrefix.endsWith('/')) folderPrefix += '/';
 
 					var sprIdx = 0;
@@ -12793,11 +12821,46 @@ class CneSession {
 	@:keep function get_player():CneStrumLine return getStrumLineByRole(PLAYER);
 	@:keep function get_cpu():CneStrumLine return getStrumLineByRole(OPPONENT);
 
-	public var dad:CneCharacter = null;
-	public var boyfriend:CneCharacter = null;
-	public var bf(get, never):CneCharacter;
+	private var _dad:CneCharacter = null;
+	private var _boyfriend:CneCharacter = null;
+	private var _gf:CneCharacter = null;
+	public var dad(get, set):CneCharacter;
+	public var boyfriend(get, set):CneCharacter;
+	public var bf(get, set):CneCharacter;
+	public var gf(get, set):CneCharacter;
+
+	function getDynamicRoleChar(role:Int, fallback:CneCharacter):CneCharacter {
+		if (strumLines != null && strumLines.members != null) {
+			for (sl in strumLines.members) {
+				if (sl != null && sl.data != null && sl.data.type == role && sl.characters != null && sl.characters.length > 0 && sl.characters[0] != null)
+					return sl.characters[0];
+			}
+		}
+		return fallback;
+	}
+
+	function setDynamicRoleChar(role:Int, v:CneCharacter):CneCharacter {
+		if (strumLines != null && strumLines.members != null) {
+			for (sl in strumLines.members) {
+				if (sl != null && sl.data != null && sl.data.type == role) {
+					if (sl.characters == null) sl.characters = [v];
+					else if (sl.characters.length > 0) sl.characters[0] = v;
+					else sl.characters.push(v);
+					break;
+				}
+			}
+		}
+		return v;
+	}
+
+	@:keep function get_dad():CneCharacter return getDynamicRoleChar(OPPONENT, _dad);
+	@:keep function set_dad(v:CneCharacter):CneCharacter { _dad = v; return setDynamicRoleChar(OPPONENT, v); }
+	@:keep function get_boyfriend():CneCharacter return getDynamicRoleChar(PLAYER, _boyfriend);
+	@:keep function set_boyfriend(v:CneCharacter):CneCharacter { _boyfriend = v; return setDynamicRoleChar(PLAYER, v); }
 	@:keep function get_bf():CneCharacter return boyfriend;
-	public var gf:CneCharacter = null;
+	@:keep function set_bf(v:CneCharacter):CneCharacter return boyfriend = v;
+	@:keep function get_gf():CneCharacter return getDynamicRoleChar(ADDITIONAL, _gf);
+	@:keep function set_gf(v:CneCharacter):CneCharacter { _gf = v; return setDynamicRoleChar(ADDITIONAL, v); }
 
 	public var camGame(get, never):CneCamera;
 	public var camHUD(get, never):CneHudCamera;
@@ -13216,8 +13279,36 @@ class CneSession {
 		touchHoldStates = [for (_ in 0...keyCount) false];
 		touchJustPressedStates = [for (_ in 0...keyCount) false];
 		touchJustReleasedStates = [for (_ in 0...keyCount) false];
-		if (mobile.TouchHitbox.current != null && keyCount != 4)
-			CneMultiKey.syncTouchHitbox(keyCount);
+		if (mobile.TouchHitbox.current != null) {
+			var localInitKc:Int = (portedKeyCount > 0) ? portedKeyCount : 4;
+			if (portedKeyCount <= 0 && SONG != null && SONG.strumLines != null) {
+				var targetRole:Int = opponentMode ? OPPONENT : PLAYER;
+				var pickSl:CneChartStrumLine = null;
+				var fallbackSl:CneChartStrumLine = null;
+				for (rawSl in SONG.strumLines) {
+					if (rawSl == null || rawSl.type != targetRole) continue;
+					if (fallbackSl == null) fallbackSl = rawSl;
+					if (pickSl == null && rawSl.visible != false) pickSl = rawSl;
+				}
+				if (pickSl == null) pickSl = fallbackSl;
+				if (pickSl != null) {
+					if (pickSl.keyCount != null && pickSl.keyCount > 0) {
+						localInitKc = CneMultiKey.clampKeyCount(pickSl.keyCount);
+					} else {
+						var infKc:Int = 4;
+						if (pickSl.notes != null) {
+							for (rn in pickSl.notes) {
+								if (rn != null && rn.id >= infKc && rn.id < CneMultiKey.MAX_KEYS)
+									infKc = rn.id + 1;
+							}
+						}
+						localInitKc = CneMultiKey.clampKeyCount(infKc);
+					}
+				}
+			}
+			if (localInitKc != 4)
+				CneMultiKey.syncTouchHitbox(localInitKc);
+		}
 
 		setupStrumLinesAndCharacters(false);
 		if (!isNotesOnlyMode() && host.members.indexOf(comboGroup) < 0) add(comboGroup);
@@ -13231,9 +13322,10 @@ class CneSession {
 		camFollowPos = new FlxObject(0, 0, 2, 2);
 		add(camFollow);
 		add(camFollowPos);
-		if (stage != null && stage.startCamPosX != null && stage.startCamPosY != null) {
-			curCameraTarget = -1;
-			camFollow.setPosition(stage.startCamPosX, stage.startCamPosY);
+		if (stage != null && (stage.startCamPosX != null || stage.startCamPosY != null)) {
+			// Match CNE Stage.loadXml: seed camFollow from startCamPos without locking curCameraTarget = -1
+			if (stage.startCamPosX != null) camFollow.x = stage.startCamPosX;
+			if (stage.startCamPosY != null) camFollow.y = stage.startCamPosY;
 		} else {
 			moveCamera(0, true);
 		}
@@ -13671,7 +13763,9 @@ class CneSession {
 						var minAlphaVis:Float = cfg.isLocal ? 0.21 : 0.08;
 						var strumInvisible = (!strumLines.visible || !sl.visible || !s.visible || s.alpha < minAlphaVis
 							|| Math.abs(s.scale.x) < 0.10 || Math.abs(s.scale.y) < 0.10);
-						var hidden = strumInvisible && (!hasVisibleNotes || (cfg.isLocal && s.alpha <= 0.20));
+						var hiddenByScript = cfg.isLocal && (!sl.visible || !strumLines.visible || s.alpha <= 0.20
+							|| (!s.visible && sl.data != null && (sl.data.visible == false || (opponentMode && sl.data.type == OPPONENT))));
+						var hidden = strumInvisible && (!hasVisibleNotes || hiddenByScript);
 						var activeCam:FlxCamera = (s.cameras != null && s.cameras.length > 0 && s.cameras[0] != null) ? s.cameras[0] : camHUD;
 						var camUnplayable:Bool = (activeCam != null) && (!activeCam.visible || activeCam.alpha < 0.08
 							|| Math.abs(activeCam.x) > hudW * 0.85 || Math.abs(activeCam.y) > FlxG.height * 0.85);
@@ -13853,7 +13947,7 @@ class CneSession {
 			if (spawned != null && spawned.char != null) {
 				var origChar = new CneCharacter(0, 0, chName, charIsPlr);
 				var cp:CneStageCharPos = (stage != null)
-					? (stage.characterPoses.exists(posKey) ? stage.characterPoses.get(posKey) : stage.characterPoses.get(origChar.curCharacter))
+					? (stage.characterPoses.exists(origChar.curCharacter) ? stage.characterPoses.get(origChar.curCharacter) : stage.characterPoses.get(posKey))
 					: null;
 				if (cp != null) cp.prepareCharacter(origChar, charIdx);
 				origChar.dance(true);
@@ -13863,7 +13957,7 @@ class CneSession {
 
 				var wrapped = new CneCharacter(0, 0, spawned.char.curCharacter, charIsPlr, true, true, true);
 				wrapped.onlineVirtualCharacter = chName;
-				if (stage != null) stage.applyCharStuff(wrapped, posKey, charIdx, true);
+				if (stage != null) stage.applyCharStuff(wrapped, posKey, charIdx, false);
 				else add(wrapped);
 				var skinHint:String = (spawned.rootDir != null && spawned.rootDir.length > 0) ? spawned.rootDir : spawned.modFolder;
 				wrapped.attachOnlineSkinDelegate(spawned.char, origChar, origBounds, origCamPt, stageScaleY, spawned.iconPath, chName, skinHint, camGame);
@@ -13874,9 +13968,37 @@ class CneSession {
 		}
 		#end
 		var c = new CneCharacter(0, 0, chName, charIsPlr);
-		if (stage != null) stage.applyCharStuff(c, posKey, charIdx, true);
+		if (stage != null) stage.applyCharStuff(c, posKey, charIdx, false);
 		else add(c);
 		return c;
+	}
+
+	public static function applyMiddleScrollOpponentLayout(sl:CneStrumLine, hudW:Float):Void {
+		if (sl == null || sl.members == null || sl.members.length == 0) return;
+		var oppAlpha:Float = (ClientPrefs.data != null && !ClientPrefs.data.opponentStrums) ? 0.0 : 0.35;
+		var n:Int = sl.members.length;
+		if (n >= 2) {
+			var half:Int = Math.ceil(n / 2);
+			var first = sl.members[0];
+			var second = sl.members[1];
+			var gap:Float = (first != null && second != null) ? (second.x - first.x) : CneNote.swagWidth;
+			if (gap <= 0) gap = CneNote.swagWidth;
+			var margin:Float = 40.0;
+			for (i in 0...n) {
+				var st = sl.members[i];
+				if (st == null) continue;
+				var sw:Float = (st.width > 0) ? st.width : CneNote.swagWidth;
+				st.x = (i < half)
+					? (margin + i * gap)
+					: (hudW - margin - sw - (n - 1 - i) * gap);
+				st.alpha = oppAlpha;
+			}
+		} else {
+			for (st in sl.members) if (st != null) st.alpha = oppAlpha;
+		}
+		if (sl.notes != null && sl.notes.members != null) {
+			for (nt in sl.notes.members) if (nt != null) nt.alpha = nt.isSustainNote ? oppAlpha * 0.6 : oppAlpha;
+		}
 	}
 
 	function setupStrumLinesAndCharacters(generateContents:Bool = true) {
@@ -13968,6 +14090,24 @@ class CneSession {
 		if (primaryOppIdx < 0) primaryOppIdx = fallbackOppIdx;
 		if (primaryPlrIdx < 0) primaryPlrIdx = fallbackPlrIdx;
 
+		var useMidScrollGlobal:Bool = CneOptions.middleScroll && !online.LocalCoopManager.isActiveInMatch();
+		var onlineSeparateOppPlr:Bool = false;
+		if (isOnline && !useMidScrollGlobal && primaryOppIdx >= 0 && primaryPlrIdx >= 0 && primaryOppIdx != primaryPlrIdx) {
+			var calcRawX = function(slD:CneChartStrumLine, r:Int):Float {
+				var rt:Float = (slD.strumLinePos != null) ? slD.strumLinePos : (r == PLAYER ? 0.75 : 0.25);
+				var scl:Float = (slD.strumScale != null && slD.strumScale > 0) ? slD.strumScale : 1.0;
+				var spc:Float = (slD.strumSpacing != null && slD.strumSpacing > 0) ? slD.strumSpacing : 1.0;
+				var autoX:Float = (hudW * rt) - ((CneNote.swagWidth * scl * ((4 / 2) - 0.5) * spc) + CneNote.swagWidth * 0.5 * scl);
+				return (slD.strumPos != null && slD.strumPos.length >= 1 && slD.strumPos[0] != 0) ? slD.strumPos[0] : autoX;
+			};
+			var oppD = SONG.strumLines[primaryOppIdx];
+			var plrD = SONG.strumLines[primaryPlrIdx];
+			if (oppD != null && plrD != null) {
+				if (Math.abs(calcRawX(oppD, oppD.type) - calcRawX(plrD, plrD.type)) < 220.0)
+					onlineSeparateOppPlr = true;
+			}
+		}
+
 		for (idx => slData in SONG.strumLines) {
 			if (slData == null) continue;
 			var role:Int = slData.type;
@@ -13990,26 +14130,27 @@ class CneSession {
 			if (slData.characters != null) {
 				for (ci => chName in slData.characters) {
 					if (chName == null || chName.trim().length == 0) continue;
-					var charIsPlr:Bool = (stage != null) ? stage.isCharFlipped(posKey, role == PLAYER) : (role == PLAYER);
+					var flipKey:String = (stage != null && stage.characterPoses.exists(chName)) ? chName : posKey;
+					var charIsPlr:Bool = (stage != null) ? stage.isCharFlipped(flipKey, role == PLAYER) : (role == PLAYER);
 					var wantSkin:String = '';
-					if (role == OPPONENT && dad == null) {
+					if (role == OPPONENT && _dad == null) {
 						wantSkin = dadSkinId;
 						dadPosKey = posKey;
 						dadOrigName = chName;
-					} else if (role == PLAYER && boyfriend == null) {
+					} else if (role == PLAYER && _boyfriend == null) {
 						wantSkin = bfSkinId;
 						bfPosKey = posKey;
 						bfOrigName = chName;
 					}
 					var c = spawnCneCharWithOptionalSkin(chName, posKey, ci, charIsPlr, wantSkin);
 					if (isOnline && !isNotesOnlyMode()) {
-						if (role == OPPONENT && dad == null && onlineDadSlot0Id.length > 0) {
+						if (role == OPPONENT && _dad == null && onlineDadSlot0Id.length > 0) {
 							var dadDrag = online.OnlineManager.getLobbyCharOffset(onlineDadSlot0Id);
 							if (dadDrag.ox != 0.0 || dadDrag.oy != 0.0) {
 								c.x += dadDrag.ox;
 								c.y += dadDrag.oy;
 							}
-						} else if (role == PLAYER && boyfriend == null && onlineBfSlot0Id.length > 0) {
+						} else if (role == PLAYER && _boyfriend == null && onlineBfSlot0Id.length > 0) {
 							var bfDrag = online.OnlineManager.getLobbyCharOffset(onlineBfSlot0Id);
 							if (bfDrag.ox != 0.0 || bfDrag.oy != 0.0) {
 								c.x += bfDrag.ox;
@@ -14018,27 +14159,41 @@ class CneSession {
 						}
 					}
 					chars.push(c);
-					if (role == OPPONENT && dad == null) dad = c;
-					else if (role == PLAYER && boyfriend == null) boyfriend = c;
-					else if (role == ADDITIONAL && gf == null) gf = c;
+					if (role == OPPONENT && _dad == null) _dad = c;
+					else if (role == PLAYER && _boyfriend == null) _boyfriend = c;
+					else if (role == ADDITIONAL && _gf == null) _gf = c;
 				}
 			}
 
 			var kc:Int = (slData.keyCount != null && slData.keyCount > 0) ? CneMultiKey.clampKeyCount(slData.keyCount) : keyCount;
-			var useMidScroll:Bool = CneOptions.middleScroll && !online.LocalCoopManager.isActiveInMatch();
-			// CNE: strumPos[0] == 0 means "auto" -> calculateStartingXPos(ratio, scale, spacing, 4)
-			var _ratio:Float = (slData.strumLinePos != null) ? slData.strumLinePos : (role == OPPONENT ? 0.25 : (role == ADDITIONAL ? 0.5 : 0.75));
-			if (useMidScroll && role == PLAYER) _ratio = 0.5;
+			var useMidScroll:Bool = useMidScrollGlobal;
+			var isLocalMid:Bool = isOnline ? isPlrSide : (role == PLAYER);
+			var isRemoteMid:Bool = isOnline ? (!isPlrSide && role != ADDITIONAL) : (role == OPPONENT);
+			var forceOnlineAutoX:Bool = false;
+			// CNE: strumLinePos defaults to 0.75 for player (type 1), 0.25 for opponent/additional.
+			// Keep startingPos.x on the 4-key basis so legacy scripts that cancel onStrumCreation
+			// and read startingPos.x stay centered; non-overridden multikey lines center in generateStrums().
+			var _ratio:Float = (slData.strumLinePos != null) ? slData.strumLinePos : (role == PLAYER ? 0.75 : 0.25);
+			if (onlineSeparateOppPlr) {
+				if (idx == primaryOppIdx) { _ratio = 0.25; forceOnlineAutoX = true; }
+				else if (idx == primaryPlrIdx) { _ratio = 0.75; forceOnlineAutoX = true; }
+			}
+			if (useMidScroll && isLocalMid) _ratio = 0.5;
 			var _scl:Float = (slData.strumScale != null && slData.strumScale > 0) ? slData.strumScale : 1.0;
 			var _spcMult:Float = (slData.strumSpacing != null && slData.strumSpacing > 0) ? slData.strumSpacing : 1.0;
 			var _autoX:Float = (hudW * _ratio) - ((CneNote.swagWidth * _scl * ((4 / 2) - 0.5) * _spcMult) + CneNote.swagWidth * 0.5 * _scl);
-			var sx:Float = (slData.strumPos != null && slData.strumPos.length >= 1 && slData.strumPos[0] != 0 && !(useMidScroll && role == PLAYER)) ? slData.strumPos[0] : _autoX;
+			var slUsesAutoX:Bool = !(slData.strumPos != null && slData.strumPos.length >= 1 && slData.strumPos[0] != 0 && !forceOnlineAutoX && !(useMidScroll && isLocalMid));
+			var sx:Float = slUsesAutoX ? _autoX : slData.strumPos[0];
 			var sy:Float = (slData.strumPos != null && slData.strumPos.length >= 2) ? slData.strumPos[1] : baseY;
 			var sc:Float = _scl;
 
 			var sl = new CneStrumLine(chars, FlxPoint.get(sx, sy), sc, isCpu, role == OPPONENT, slData, kc);
 			sl.ID = idx;
 			sl.strumSpacing = _spcMult;
+			sl.usesAutoX = slUsesAutoX;
+			sl.autoXRatio = _ratio;
+			sl.autoXScale = _scl;
+			sl.autoXSpacing = _spcMult;
 			if (slData.scrollSpeed != null && slData.scrollSpeed > 0 && slData.usesChartscrollSpeed != true)
 				sl.scrollSpeed = slData.scrollSpeed;
 			sl.vocalsSuffix = (slData.vocalsSuffix != null) ? slData.vocalsSuffix : "";
@@ -14047,13 +14202,8 @@ class CneSession {
 				sl.notes.visible = false;
 			}
 			if (generateContents) sl.generate(slData, -50.0);
-			if (useMidScroll && role == OPPONENT && sl.visible) {
-				var oppAlpha:Float = (ClientPrefs.data != null && !ClientPrefs.data.opponentStrums) ? 0.0 : 0.35;
-				for (st in sl.members) if (st != null) st.alpha = oppAlpha;
-				if (sl.notes != null && sl.notes.members != null) {
-					for (nt in sl.notes.members) if (nt != null) nt.alpha = nt.isSustainNote ? oppAlpha * 0.6 : oppAlpha;
-				}
-			}
+			if (useMidScroll && isRemoteMid && sl.visible)
+				applyMiddleScrollOpponentLayout(sl, hudW);
 			strumLines.add(sl);
 			if (idx == primaryOppIdx && _onlinePrimaryOppLine == null) _onlinePrimaryOppLine = sl;
 			if (idx == primaryPlrIdx && _onlinePrimaryPlrLine == null) _onlinePrimaryPlrLine = sl;
@@ -14301,9 +14451,9 @@ class CneSession {
 		// Respect scripts that explicitly repositioned camFollow in postCreate (e.g. stage scripts overriding startCamPos)
 		var scriptMovedCam:Bool = (camFollow != null && (Math.abs(camFollow.x - preCamX) > 0.01 || Math.abs(camFollow.y - preCamY) > 0.01));
 		if (!scriptMovedCam) {
-			if (stage != null && stage.startCamPosX != null && stage.startCamPosY != null && camFollow != null) {
-				curCameraTarget = -1;
-				camFollow.setPosition(stage.startCamPosX, stage.startCamPosY);
+			if (stage != null && (stage.startCamPosX != null || stage.startCamPosY != null) && camFollow != null) {
+				if (stage.startCamPosX != null) camFollow.x = stage.startCamPosX;
+				if (stage.startCamPosY != null) camFollow.y = stage.startCamPosY;
 			} else {
 				moveCamera(curCameraTarget, true);
 			}
@@ -15295,8 +15445,27 @@ class CneSession {
 					cameraFocusOffset.set(Math.isNaN(ox) ? 0.0 : ox, Math.isNaN(oy) ? 0.0 : oy);
 				}
 				moveCamera(curCameraTarget, false);
-				if (camGame != null && ev.params != null && ev.params.length > 1 && ev.params[1] == false)
-					camGame.snapToTarget();
+				if (camGame != null && ev.params != null && strumLines != null && curCameraTarget >= 0 && curCameraTarget < strumLines.members.length && strumLines.members[curCameraTarget] != null) {
+					if (ev.params.length > 1 && ev.params[1] == false) {
+						camGame.snapToTarget();
+					} else if (ev.params.length > 3 && ev.params[3] != null && ev.params[3] != 'CLASSIC') {
+						var oldFollow:Bool = camGame.followEnabled;
+						camGame.followEnabled = false;
+						var steps:Float = (ev.params.length > 2 && ev.params[2] != null) ? Std.parseFloat(Std.string(ev.params[2])) : 4.0;
+						if (Math.isNaN(steps)) steps = 4.0;
+						var dur:Float = (CneConductor.stepCrochet / 1000.0) * steps;
+						var easeFn = CneCoolUtil.flxeaseFromString(Std.string(ev.params[3]), ev.params.length > 4 && ev.params[4] != null ? Std.string(ev.params[4]) : null);
+						eventsTween.set('cameraMovement', FlxTween.tween(camGame.scroll, {
+							x: camFollow.x - camGame.width * 0.5,
+							y: camFollow.y - camGame.height * 0.5
+						}, dur, {
+							ease: easeFn,
+							onComplete: function(_) {
+								if (camGame != null) camGame.followEnabled = oldFollow;
+							}
+						}));
+					}
+				}
 			case 'Camera Position':
 				var tw = eventsTween.get('cameraMovement');
 				if (tw != null) {
@@ -16444,7 +16613,7 @@ class CneSession {
 	public function finishSong() {
 		if (endingSong) return;
 		var ev = scripts.event('onSongEnd', new CneScriptEvent());
-		if (ev.cancelled) return;
+		if (ev.cancelled && !online.OnlineManager.isInMatch()) return;
 		endingSong = true;
 		if (inst != null) inst.stop();
 		if (vocals != null) vocals.stop();

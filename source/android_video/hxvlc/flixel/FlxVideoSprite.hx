@@ -19,6 +19,19 @@ using StringTools;
  */
 class FlxVideoSprite extends FlxSprite
 {
+	@:noCompletion
+	private static var _ownerByBitmap:haxe.ds.ObjectMap<Video, FlxVideoSprite> = new haxe.ds.ObjectMap();
+
+	public static function applyBitmapVolumeAdjust(vid:Video, value:Float):Void
+	{
+		if (vid == null || Math.isNaN(value)) return;
+		var owner:FlxVideoSprite = _ownerByBitmap.get(vid);
+		if (owner != null && !owner._videoDestroyed)
+			owner.volumeAdjust = value;
+		else
+			vid.volume = Std.int(Math.max(0, Math.min(100, Math.floor(value * 100))));
+	}
+
 	public var volumeAdjust(default, set):Float = 1.0;
 	public var autoPlaybackRate:Bool = true;
 	public final bitmap:Video;
@@ -43,6 +56,7 @@ class FlxVideoSprite extends FlxSprite
 		super(x, y);
 
 		bitmap = new Video(antialiasing);
+		_ownerByBitmap.set(bitmap, this);
 		bitmap.forceRendering = true;
 		bitmap.onOpening.add(function():Void
 		{
@@ -208,6 +222,7 @@ class FlxVideoSprite extends FlxSprite
 
 		if (bitmap != null)
 		{
+			_ownerByBitmap.remove(bitmap);
 			if (bitmap.parent != null)
 				bitmap.parent.removeChild(bitmap);
 			bitmap.dispose();
@@ -287,11 +302,12 @@ class FlxVideoSprite extends FlxSprite
 	@:noCompletion
 	private function set_volumeAdjust(value:Float):Float
 	{
+		volumeAdjust = value;
 		#if FLX_SOUND_SYSTEM
 		onVolumeChange((FlxG.sound.muted ? 0 : 1) * FlxG.sound.volume);
 		#else
 		onVolumeChange(1);
 		#end
-		return volumeAdjust = value;
+		return volumeAdjust;
 	}
 }

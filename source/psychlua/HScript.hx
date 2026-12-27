@@ -1245,6 +1245,10 @@ class HScript extends Iris
 					if (id == null || id.length == 0) return null;
 					return backend.VSliceModCompat.getStageProxy(id);
 				},
+				fetchEntryVersion: function(?id:String, ?params:Dynamic):String return '1.0.0',
+				parseEntryDataWithMigration: function(?id:String, ?version:Dynamic):Dynamic {
+					return { id: id != null ? id : '', directory: 'shared', props: [] };
+				},
 				hasEntry: function(?id:String):Bool return id != null && id.length > 0,
 				listEntryIds: function() return []
 			}});
@@ -3283,17 +3287,31 @@ class CustomInterp extends crowplexus.hscript.Interp
 				if (f == 'remove') return function(obj:Dynamic, ?splice:Bool = false):Dynamic {
 					var ps = states.PlayState.instance;
 					if (ps == null || obj == null) return null;
+					if (Std.isOfType(obj, backend.VSliceModCompat.VSliceStageProxy) || !Std.isOfType(obj, flixel.FlxBasic))
+						return obj;
 					var res:Dynamic = null;
 					try { res = ps.remove(cast obj, splice == true); } catch (_:Dynamic) {}
 					if (Std.isOfType(obj, flixel.FlxSprite))
 					{
 						var spr:flixel.FlxSprite = cast obj;
+						var wasInHudGroup = false;
 						if (ps.uiGroup != null && ps.uiGroup.members != null && ps.uiGroup.members.contains(spr))
+						{
+							wasInHudGroup = true;
 							try { res = ps.uiGroup.remove(spr, splice == true); } catch (_:Dynamic) {}
+						}
 						if (ps.noteGroup != null && ps.noteGroup.members != null && ps.noteGroup.members.contains(spr))
+						{
+							wasInHudGroup = true;
 							try { res = ps.noteGroup.remove(spr, splice == true); } catch (_:Dynamic) {}
+						}
 						if (ps.comboGroup != null && ps.comboGroup.members != null && ps.comboGroup.members.contains(spr))
+						{
+							wasInHudGroup = true;
 							try { res = ps.comboGroup.remove(spr, splice == true); } catch (_:Dynamic) {}
+						}
+						@:privateAccess if (wasInHudGroup && ps.camHUD != null && (spr._cameras == null || spr._cameras.length == 0 || spr._cameras == flixel.FlxCamera._defaultCameras))
+							spr.cameras = [ps.camHUD];
 					}
 					return res;
 				};
@@ -3368,8 +3386,9 @@ class CustomInterp extends crowplexus.hscript.Interp
 				{
 					var sName:String = (states.PlayState.SONG != null && states.PlayState.SONG.song != null)
 						? backend.VSliceModCompat.getActiveSongId(states.PlayState.SONG.song) : '';
-					var stName:String = (states.PlayState.SONG != null && states.PlayState.SONG.stage != null)
-						? states.PlayState.SONG.stage : '';
+					var stName:String = backend.VSliceModCompat.getActiveRawStageId(states.PlayState.curStage);
+					if ((stName == null || stName.length == 0) && states.PlayState.SONG != null && states.PlayState.SONG.stage != null)
+						stName = states.PlayState.SONG.stage;
 					var nStyle:String = (backend.VSliceModCompat.activeNoteStyle != null && backend.VSliceModCompat.activeNoteStyle.length > 0)
 						? backend.VSliceModCompat.activeNoteStyle : 'funkin';
 					var rawMeta:Dynamic = backend.VSliceModCompat.activeSongMeta;
@@ -3386,6 +3405,11 @@ class CustomInterp extends crowplexus.hscript.Interp
 						charter: sCharter,
 						album: sAlbum,
 						stage: stName,
+						characters: {
+							player: (states.PlayState.SONG != null && states.PlayState.SONG.player1 != null) ? states.PlayState.SONG.player1 : '',
+							girlfriend: (states.PlayState.SONG != null && states.PlayState.SONG.gfVersion != null) ? states.PlayState.SONG.gfVersion : '',
+							opponent: (states.PlayState.SONG != null && states.PlayState.SONG.player2 != null) ? states.PlayState.SONG.player2 : ''
+						},
 						noteStyle: nStyle,
 						notes: [],
 						events: (backend.VSliceModCompat.activeChartEvents != null) ? backend.VSliceModCompat.activeChartEvents : [],
@@ -5324,6 +5348,29 @@ class CustomInterp extends crowplexus.hscript.Interp
 			return v;
 		}
 
+		#if VIDEOS_ALLOWED
+		if (Std.isOfType(o, hxvlc.openfl.Video))
+		{
+			if (f == 'volumeAdjust')
+			{
+				if (v != null && (Std.isOfType(v, Float) || Std.isOfType(v, Int)))
+				{
+					var va:Float = v * 1.0;
+					if (!Math.isNaN(va))
+						hxvlc.flixel.FlxVideoSprite.applyBitmapVolumeAdjust(cast o, va);
+				}
+				return v;
+			}
+			if (f == 'time' && v != null && (Std.isOfType(v, Float) || Std.isOfType(v, Int)))
+			{
+				var ms:Float = v * 1.0;
+				if (Math.isNaN(ms) || ms < 0) ms = 0;
+				try { cast(o, hxvlc.openfl.Video).time = haxe.Int64.ofInt(Std.int(ms)); } catch (_:Dynamic) {}
+				return v;
+			}
+		}
+		#end
+
 		try {
 			return super.set(o, f, v);
 		} catch (_:Dynamic) {
@@ -5516,6 +5563,21 @@ class CustomInterp extends crowplexus.hscript.Interp
 				if (addedObj == psGuard.playerStrums || addedObj == psGuard.opponentStrums || addedObj == psGuard.strumLineNotes
 					|| backend.VSliceModCompat.VSliceStageCharactersMap.isLockedReplacement(addedObj))
 					return addedObj;
+				if (o == psGuard && (addedObj == null || Std.isOfType(addedObj, backend.VSliceModCompat.VSliceStageProxy) || !Std.isOfType(addedObj, flixel.FlxBasic)))
+					return addedObj;
+				if (o == psGuard && psGuard.camHUD != null && Std.isOfType(addedObj, flixel.FlxBasic))
+				{
+					var isHudMember:Bool = (addedObj == psGuard.iconP1 || addedObj == psGuard.iconP2
+						|| addedObj == psGuard.healthBar || (psGuard.healthBar != null && addedObj == psGuard.healthBar.bg)
+						|| addedObj == psGuard.scoreTxt || addedObj == psGuard.botplayTxt
+						|| addedObj == psGuard.timeBar || addedObj == psGuard.timeTxt);
+					if (isHudMember)
+					{
+						var hudBasic:flixel.FlxBasic = cast addedObj;
+						@:privateAccess if (hudBasic._cameras == null || hudBasic._cameras.length == 0 || hudBasic._cameras == flixel.FlxCamera._defaultCameras)
+							hudBasic.cameras = [psGuard.camHUD];
+					}
+				}
 			}
 		}
 		if (isVSliceInterp && backend.VSliceModCompat.isActive() && o != null && funcToRun == 'destroy' && Std.isOfType(o, flixel.FlxBasic))

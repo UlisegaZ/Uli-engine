@@ -336,19 +336,21 @@ class MusicBeatState extends FlxState
 
 		if (oldStep != curStep)
 		{
-			if (curStep > oldStep && oldStep >= 0 && (curStep - oldStep) <= 12)
+			// V-Slice Song scripts trigger videos and events on step 0 (and late countdown steps like -1).
+			var minStep:Int = (states.PlayState.isVSliceSongSession && Std.isOfType(this, states.PlayState)) ? -4 : 1;
+			if (curStep > oldStep && oldStep >= (minStep - 1) && (curStep - oldStep) <= 12)
 			{
 				var targetStep:Int = curStep;
 				for (stepIdx in (oldStep + 1)...(targetStep + 1))
 				{
 					curStep = stepIdx;
 					curBeat = Math.floor(curStep / 4);
-					if (curStep > 0)
+					if (curStep >= minStep)
 						stepHit();
 				}
 				curDecBeat = curDecStep / 4;
 			}
-			else if (curStep > 0)
+			else if (curStep >= minStep)
 			{
 				stepHit();
 			}

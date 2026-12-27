@@ -97,6 +97,7 @@ typedef OnlineRoomData =
 	@:optional var hostNoteColorScope:String;
 	var winCondition:String;
 	var syncMode:String;
+	@:optional var transferMode:String;
 	var streamOptimized:Bool;
 	@:optional var streamOptExtreme:Null<Bool>;
 	var inGame:Bool;
@@ -523,6 +524,7 @@ class OnlineManager
 				password: password,
 				noFail: noFail,
 				syncMode: syncMode == 'full' ? 'full' : 'song',
+				transferMode: 'link',
 				streamOptimized: streamOptimized,
 				streamOptExtreme: streamOptimized && streamOptExtreme,
 				maxPlayers: maxPlayers,
@@ -1649,6 +1651,11 @@ class OnlineManager
 		return getCustomServerUrl().length > 0;
 	}
 
+	public static function isOfficialServer(?url:String):Bool
+	{
+		return isOfficialServerUrl(url);
+	}
+
 	static function isOfficialServerUrl(?url:String):Bool
 	{
 		var target:String = normalizeServerUrl((url != null && url.length > 0) ? url : getServerUrl()).toLowerCase();
@@ -1773,6 +1780,7 @@ class OnlineManager
 		publicRooms = [];
 		room = null;
 		OnlineServerExt.resetSession(false);
+		OnlineServerInfo.reset(false);
 		OnlineVoiceChat.syncAccountConsent(false, 0);
 		OnlineAvatarManager.clearRuntimeCaches();
 		online.competitive.CompetitiveClient.pendingPopup = null;
@@ -1782,6 +1790,24 @@ class OnlineManager
 			connect(clean, afterConnected, false);
 		else
 			connectAuto(afterConnected, false);
+	}
+
+	public static function applyExternalAuthToken(token:String, acc:Dynamic):Void
+	{
+		var cleanTok = token != null ? token.trim() : '';
+		if (cleanTok.length == 0) return;
+		var uname:String = (acc != null && acc.username != null) ? Std.string(acc.username).trim() : '';
+		setSavedAuth(cleanTok, uname.length > 0 ? uname : null);
+		backend.ClientPrefs.saveSettings();
+		if (acc != null)
+		{
+			account = cast acc;
+			var vcAcc:Int = (account.voiceConsent != null) ? Std.int(account.voiceConsent) : 0;
+			OnlineVoiceChat.syncAccountConsent(true, vcAcc);
+		}
+		if (connected && !isLanMode)
+			sendJson({t: 'authTokenLogin', token: cleanTok});
+		if (onAccountUpdated != null) onAccountUpdated();
 	}
 
 	public static function connectAuto(?afterConnected:Void->Void, quiet:Bool = false)
@@ -1937,6 +1963,13 @@ class OnlineManager
 		if (!isLanMode)
 		{
 			OnlineP2PTransfer.prewarmStunCache();
+			var infoEpoch:Int = _connectEpoch;
+			var infoBase:String = getConnectedHttpBaseUrl();
+			OnlineServerInfo.fetchAsync(infoBase, function(info) {
+				if (infoEpoch != _connectEpoch || isLanMode) return;
+				if (info != null && !OnlineServerInfo.supportsWebSocket() && OnlineServerInfo.supportsHttpPoll())
+					startHttpPollTransport(infoBase, targetUrl);
+			});
 			var healthUrl = targetUrl;
 			if (StringTools.startsWith(healthUrl, 'wss://')) healthUrl = 'https://' + healthUrl.substr(6);
 			else if (StringTools.startsWith(healthUrl, 'ws://')) healthUrl = 'http://' + healthUrl.substr(5);
@@ -1966,32 +1999,7 @@ class OnlineManager
 		ws.onOpen = function()
 		{
 			statusText = 'Handshaking...';
-			var plat = #if android 'Android' #elseif windows 'Windows' #elseif linux 'Linux' #elseif mac 'macOS' #else 'Desktop' #end;
-			var ver = states.MainMenuState.ulisegasVersion;
-			var commitShort = (backend.UpdateChecker.BUILD_GIT_HASH != null && backend.UpdateChecker.BUILD_GIT_HASH.length >= 7)
-				? backend.UpdateChecker.BUILD_GIT_HASH.substr(0, 7).toLowerCase()
-				: '';
-			var srcHash = backend.UpdateChecker.ONLINE_INTEGRITY_HASH != null ? backend.UpdateChecker.ONLINE_INTEGRITY_HASH : '';
-			var sig = OnlineServerExt.computeClientSig(ver, commitShort, srcHash, plat);
-			var authTok:String = !isLanMode ? getSavedAuthToken(targetUrl) : '';
-			sendJson({
-				t: 'hello',
-				protocol: PROTOCOL_VERSION,
-				instanceId: getClientInstanceId(),
-				name: getNickname(),
-				skin: getSkin(),
-				allowCharSwap: getAllowCharSwap(),
-				muteSingSounds: getMuteOwnSingSounds(),
-				platform: plat,
-				version: ver,
-				commit: commitShort,
-				sourceHash: srcHash,
-				sig: sig,
-				authToken: authTok,
-				deviceId: backend.ClientPrefs.getOrCreateDeviceId(),
-				bgSync: true,
-				canSeed: #if (!mobile && sys) true #else false #end
-			});
+			sendHelloPacket(targetUrl);
 		};
 		ws.onText = handleTextMessage;
 		ws.onBinary = handleBinaryMessage;
@@ -2123,6 +2131,7 @@ class OnlineManager
 	static function disconnectQuietly(stopHostedLan:Bool = true)
 	{
 		_connectEpoch++;
+		stopHttpPollTransport();
 		#if sys
 		OnlineModSync.cancelAll();
 		OnlineP2PTransfer.cancelAll();
@@ -2409,12 +2418,139 @@ class OnlineManager
 			tickSyncWatchdog(now);
 			OnlineVoiceChat.update();
 		}
+		online.competitive.CompetitiveClient.pollMainCallbacks();
+		tickHttpPollTransport();
+	}
+
+	static function sendHelloPacket(targetUrl:String):Void
+	{
+		var plat = #if android 'Android' #elseif windows 'Windows' #elseif linux 'Linux' #elseif mac 'macOS' #else 'Desktop' #end;
+		var ver = states.MainMenuState.ulisegasVersion;
+		var commitShort = (backend.UpdateChecker.BUILD_GIT_HASH != null && backend.UpdateChecker.BUILD_GIT_HASH.length >= 7)
+			? backend.UpdateChecker.BUILD_GIT_HASH.substr(0, 7).toLowerCase()
+			: '';
+		var srcHash = backend.UpdateChecker.ONLINE_INTEGRITY_HASH != null ? backend.UpdateChecker.ONLINE_INTEGRITY_HASH : '';
+		var sig = OnlineServerExt.computeClientSig(ver, commitShort, srcHash, plat);
+		var authTok:String = !isLanMode ? getSavedAuthToken(targetUrl) : '';
+		sendJson({
+			t: 'hello',
+			protocol: PROTOCOL_VERSION,
+			instanceId: getClientInstanceId(),
+			name: getNickname(),
+			skin: getSkin(),
+			allowCharSwap: getAllowCharSwap(),
+			muteSingSounds: getMuteOwnSingSounds(),
+			platform: plat,
+			version: ver,
+			commit: commitShort,
+			sourceHash: srcHash,
+			sig: sig,
+			authToken: authTok,
+			deviceId: backend.ClientPrefs.getOrCreateDeviceId(),
+			bgSync: true,
+			canSeed: #if (!mobile && sys) true #else false #end
+		});
+	}
+
+	static var _httpPollActive:Bool = false;
+	static var _httpPollBaseUrl:String = '';
+	static var _httpPollCursor:Int = 0;
+	static var _httpPollInFlight:Bool = false;
+	static var _httpPollTimer:Float = 0.0;
+	static var _httpPollSessionId:String = '';
+	static var _httpPollEpoch:Int = -1;
+
+	public static function startHttpPollTransport(baseUrl:String, ?targetUrl:String = ''):Void
+	{
+		if (baseUrl == null || baseUrl.trim().length == 0) return;
+		var clean = baseUrl.trim();
+		while (clean.endsWith('/')) clean = clean.substr(0, clean.length - 1);
+		_httpPollBaseUrl = clean;
+		_httpPollActive = true;
+		_httpPollInFlight = false;
+		_httpPollCursor = 0;
+		_httpPollTimer = 0.0;
+		_httpPollEpoch = _connectEpoch;
+		if (_httpPollSessionId.length == 0)
+			_httpPollSessionId = backend.ClientPrefs.getOrCreateDeviceId() + '-' + Std.string(Std.int(Math.random() * 999999));
+		if (ws != null)
+		{
+			ws.onOpen = null;
+			ws.onText = null;
+			ws.onBinary = null;
+			ws.onError = null;
+			ws.onClose = null;
+			try { ws.close(); } catch (_:Dynamic) {}
+			ws = null;
+		}
+		connected = true;
+		connecting = false;
+		statusText = 'Handshaking (HTTP)...';
+		sendHelloPacket((targetUrl != null && targetUrl.length > 0) ? targetUrl : clean);
+		if (onConnectedChanged != null) onConnectedChanged(true);
+	}
+
+	public static function stopHttpPollTransport():Void
+	{
+		_httpPollActive = false;
+		_httpPollInFlight = false;
+		_httpPollBaseUrl = '';
+		_httpPollEpoch = -1;
+	}
+
+	static function tickHttpPollTransport():Void
+	{
+		#if sys
+		if (!_httpPollActive || _httpPollInFlight || _httpPollBaseUrl.length == 0) return;
+		var now:Float = Sys.time();
+		if (now < _httpPollTimer) return;
+		_httpPollTimer = now + 0.35;
+		_httpPollInFlight = true;
+		var pollEpoch = _httpPollEpoch;
+		var url = _httpPollBaseUrl + '/api/transport/poll?sid=' + StringTools.urlEncode(_httpPollSessionId) + '&cursor=' + _httpPollCursor;
+		sys.thread.Thread.create(function() {
+			var res = @:privateAccess online.competitive.CompetitiveClient.httpRequest('GET', url, null, 8.0);
+			online.competitive.CompetitiveClient.queueMain(function() {
+				if (pollEpoch != _httpPollEpoch) return;
+				_httpPollInFlight = false;
+				if (!_httpPollActive) return;
+				if (res.error.length == 0 && res.status >= 200 && res.status < 300)
+				{
+					var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+					if (parsed != null)
+					{
+						if (parsed.cursor != null) _httpPollCursor = Std.int(parsed.cursor);
+						if (Std.isOfType(parsed.messages, Array))
+						{
+							for (m in (cast parsed.messages : Array<Dynamic>))
+							{
+								if (m != null) handleTextMessage(Json.stringify(m));
+							}
+						}
+					}
+				}
+			});
+		});
+		#end
 	}
 
 	public static function sendJson(obj:Dynamic):Bool
 	{
+		var payload = Json.stringify(obj);
+		if (_httpPollActive && _httpPollBaseUrl.length > 0)
+		{
+			#if sys
+			var url = _httpPollBaseUrl + '/api/transport/send?sid=' + StringTools.urlEncode(_httpPollSessionId);
+			sys.thread.Thread.create(function() {
+				@:privateAccess online.competitive.CompetitiveClient.httpRequest('POST', url, payload, 8.0);
+			});
+			return true;
+			#else
+			return false;
+			#end
+		}
 		if (ws == null || !ws.isOpen) return false;
-		return ws.sendText(Json.stringify(obj));
+		return ws.sendText(payload);
 	}
 
 	public static function requestRoomList()
@@ -2468,6 +2604,7 @@ class OnlineManager
 				password: password,
 				noFail: noFail,
 				syncMode: effSyncMode,
+				transferMode: 'link',
 				streamOptimized: effStreamOpt,
 				streamOptExtreme: effStreamExt,
 				maxPlayers: maxPlayers,
@@ -2683,7 +2820,8 @@ class OnlineManager
 		?streamOptExtreme:Null<Bool>,
 		?sideMode:String,
 		?notesOnly:Null<Bool>,
-		?turnCountdown:Null<Bool>
+		?turnCountdown:Null<Bool>,
+		?transferMode:String
 	)
 	{
 		if (!connected || room == null || !isHost() || inMatch) return;
@@ -2741,6 +2879,12 @@ class OnlineManager
 		if (sideMode != null) payload.sideMode = (sideMode == 'bf' || sideMode == 'dad') ? sideMode : 'auto';
 		if (notesOnly != null) payload.notesOnly = notesOnly;
 		if (turnCountdown != null) payload.turnCountdown = turnCountdown;
+		if (transferMode != null)
+		{
+			var tm = (transferMode == 'direct') ? 'direct' : 'link';
+			payload.transferMode = tm;
+			room.transferMode = tm;
+		}
 		if (password != null) payload.password = password;
 		sendJson(payload);
 	}
@@ -2852,6 +2996,7 @@ class OnlineManager
 	static var _p2pEverConnectedKey:String = '';
 	static var _p2pRetryEpoch:Int = 0;
 	static var _p2pRetryKey:String = '';
+	static var _p2pMirrorFallbackKey:String = '';
 	static var _silentHostTids:Map<String, Bool> = new Map();
 	static var _guestSeedTids:Map<String, Bool> = new Map();
 	static var _activeDownloadIsGuestSeed:Bool = false;
@@ -3169,9 +3314,10 @@ class OnlineManager
 		// already worked never gets prematurely cut off at 2 attempts by a transient post-stall punch miss
 		var isZeroUdpReply:Bool = (reasonDiag != null && (reasonDiag.indexOf('no_udp_reply') >= 0 || reasonDiag.indexOf('rx=0') >= 0));
 		var provenUdpPeer = (_p2pEverConnectedKey == curKey);
+		var hasDirectLinkFallback:Bool = (room != null && room.transferMode == 'direct' && currentMatchMirrorUrl != null && currentMatchMirrorUrl.length > 0 && _p2pMirrorFallbackKey != curKey);
 		var attempt:Int;
 		var maxRetriesForReason:Int;
-		if (isZeroUdpReply && !provenUdpPeer)
+		if (isZeroUdpReply && !provenUdpPeer && !hasDirectLinkFallback)
 		{
 			_p2pBlockedRetryCount++;
 			attempt = _p2pBlockedRetryCount;
@@ -3189,6 +3335,13 @@ class OnlineManager
 			if (attempt == 1 || attempt == maxRetriesForReason)
 				pushLocalSystemChat('Retrying transfer ($attempt/$maxRetriesForReason) — resuming...');
 			sendJson({t: 'modCancel', transferId: tid, reason: 'p2p_retry'});
+		}
+		else if (hasDirectLinkFallback)
+		{
+			_p2pMirrorFallbackKey = curKey;
+			OnlineModSync.addTransferLog('P2P agoto $maxRetriesForReason/$maxRetriesForReason intentos ($reasonDiag) -> Fallback a link del mod', true);
+			pushLocalSystemChat('Direct transfer failed ($maxRetriesForReason/$maxRetriesForReason) — switching to mod link...');
+			sendJson({t: 'modCancel', transferId: tid, reason: 'p2p_link_fallback'});
 		}
 		else
 		{
@@ -6178,6 +6331,15 @@ class OnlineManager
 					}
 				}
 				if (tid.length > 0) _hostDropMeta.remove(tid); else _hostDropMeta.clear();
+				if (cancelReason == 'p2p_link_fallback' && connected && room != null && !isSongProvider() && _lastCancelledPrompt != null && !inMatch)
+				{
+					var fbPrompt = _lastCancelledPrompt;
+					var fbPct:Int = (_lastRequestedBytes > 0 && currentManifest != null) ? 0 : 0;
+					OnlineModSync.addTransferLog('[Net] P2P agoto 6/6 — intentando descarga por link (${fbPrompt.modTitle})...');
+					startAutoMirrorThenP2P(fbPrompt, fbPct);
+					if (onRoomUpdated != null) onRoomUpdated();
+					return;
+				}
 				if (cancelReason == 'p2p_retry' && connected && room != null && !isSongProvider() && _lastGuestDiffMeta != null && currentManifest != null && currentManifest.length > 0)
 				{
 					if (!isSeedFb) _guestRetryAttempts++;
@@ -6709,7 +6871,8 @@ class OnlineManager
 				_lastRequestedBytes = diffRes.missingBytes;
 				_lastRequestedIsTemp = effTemp;
 				_lastRequestedIsOpt = streamOpt;
-				if (!inMatch && !isBase && mirrorUrl.length > 0 && !diffRes.requireStrictCache)
+				var preferDirect:Bool = (room != null && room.transferMode == 'direct');
+				if (!inMatch && !isBase && mirrorUrl.length > 0 && !diffRes.requireStrictCache && !preferDirect)
 				{
 					startAutoMirrorThenP2P(autoPrompt, initPct);
 				}
@@ -7435,6 +7598,14 @@ class OnlineManager
 		removePendingSuggestion(id);
 	}
 
+	public static function dismissSuggestionForever(id:String)
+	{
+		if (id == null || id.length == 0) return;
+		backend.ClientPrefs.markSuggestionAnswered(id);
+		_dismissedSessionSuggestions.set(id, true);
+		removePendingSuggestion(id);
+	}
+
 	public static function drainBackgroundSuggestions()
 	{
 		#if sys
@@ -7639,6 +7810,7 @@ class OnlineManager
 		_peerSkinUrls.clear();
 		_failedSkinUrls.clear();
 		_attemptedMirrorKeys.clear();
+		_p2pMirrorFallbackKey = '';
 		currentMatchMirrorUrl = '';
 		_lastPresenceFlagsSig = '';
 		_lastSpeakSentLvl = 0.0;

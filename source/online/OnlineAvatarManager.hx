@@ -108,6 +108,7 @@ class OnlineAvatarManager
 				try { backend.Paths.disposeBitmapData(bmp); } catch (_:Dynamic) {}
 		}
 		_memBitmaps.clear();
+		_memOrder = [];
 		if (_localPreviewBmp != null)
 		{
 			try { backend.Paths.disposeBitmapData(_localPreviewBmp); } catch (_:Dynamic) {}
@@ -378,7 +379,7 @@ class OnlineAvatarManager
 		if (cid.length == 0 || pUrl.length == 0 || h.length == 0) return null;
 		if (OnlineManager.isLanMode) return null;
 
-		var key = 'url:' + cid + ':' + h;
+		var key = 'url:' + OnlineManager.getServerUrl().trim().toLowerCase() + ':' + cid + ':' + h;
 		var cached = _memBitmaps.get(key);
 		if (cached != null)
 		{
@@ -396,7 +397,27 @@ class OnlineAvatarManager
 		var srv = resolveServerHttpTarget();
 		if (srv == null) return null;
 
-		var tok:String = (ClientPrefs.data.onlineAuthToken != null) ? ClientPrefs.data.onlineAuthToken : '';
+		var diskPath = getDiskCacheDir() + '/u_' + haxe.crypto.Md5.encode(srv.host.toLowerCase() + ':' + srv.port + '|' + pUrl + '|' + h) + '.bin';
+		if (diskPath.length > 0 && FileSystem.exists(diskPath))
+		{
+			try
+			{
+				var raw = File.getBytes(diskPath);
+				if (raw != null && raw.length >= 64)
+				{
+					var bmp = BitmapData.fromBytes(ByteArray.fromBytes(raw));
+					if (bmp != null && bmp.width > 0)
+					{
+						storeMemBitmap(key, bmp);
+						return bmp;
+					}
+				}
+			}
+			catch (_:Dynamic) {}
+		}
+
+		var tok:String = OnlineManager.getSavedAuthToken();
+		if (tok == null) tok = '';
 		var sep = (pUrl.indexOf('?') >= 0) ? '&' : '?';
 		var fullPath = pUrl + sep + 'token=' + StringTools.urlEncode(tok) + '&v=' + StringTools.urlEncode(h);
 
@@ -408,7 +429,7 @@ class OnlineAvatarManager
 			try { got = fetchHttpBytes(srv.host, srv.port, srv.useTls, fullPath); }
 			catch (_:Dynamic) { got = null; }
 			_mutex.acquire();
-			_readyQueue.push({key: key, diskPath: '', bytes: got});
+			_readyQueue.push({key: key, diskPath: diskPath, bytes: got});
 			_mutex.release();
 		});
 		#end

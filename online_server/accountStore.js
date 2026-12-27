@@ -507,7 +507,6 @@ function publicProfile(acc) {
     skin: acc.skin || '',
     bio: acc.bio || '',
     avatarHash: acc.avatarHash || '',
-    profileHue: (Number.isFinite(Number(acc.profileHue)) ? Math.max(0, Math.min(360, Math.round(Number(acc.profileHue)))) : 0),
     voiceConsent: (acc.voiceConsent === 1 || acc.voiceConsent === -1) ? acc.voiceConsent : 0,
     createdAt: acc.createdAt || 0,
     wins: acc.wins || 0,
@@ -916,17 +915,6 @@ function updateBio(usernameLower, rawBio) {
   acc.lastSeenAt = Date.now();
   persistAccount(acc);
   return { ok: true, profile: selfProfile(acc) };
-}
-
-function updateProfileHue(usernameLower, rawHue) {
-  const acc = getAccount(usernameLower);
-  if (!acc) return { ok: false, error: 'Account not found.' };
-  const n = Number(rawHue);
-  if (!Number.isFinite(n)) return { ok: false, error: 'Invalid hue value.' };
-  acc.profileHue = Math.max(0, Math.min(360, Math.round(n)));
-  acc.lastSeenAt = Date.now();
-  persistAccount(acc);
-  return { ok: true, profileHue: acc.profileHue, profile: selfProfile(acc) };
 }
 
 
@@ -1354,7 +1342,6 @@ module.exports = {
   updateSkin,
   updateVoiceConsent,
   updateBio,
-  updateProfileHue,
   submitAvatar,
   validateAvatarImageBytes,
   removeAvatar,

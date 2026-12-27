@@ -79,7 +79,7 @@ class OnlineMenuState extends MusicBeatState
 				if (sk == null) sk = '';
 				sk = sk.trim();
 				var enabledModsSnap:Array<String> = #if MODS_ALLOWED backend.Mods.parseList().enabled.copy() #else [] #end;
-				var musicPath:String = Paths.getPath('music/onlineLobby.ogg', SOUND, null, false);
+				var musicPath:String = #if android null #else Paths.getPath('music/onlineLobby.ogg', SOUND, null, false) #end;
 				var diskBg:String = null;
 				for (cand in [
 					'assets/shared/images/online/hub_stage_bg.jpg',
@@ -182,7 +182,22 @@ class OnlineMenuState extends MusicBeatState
 					isPlayingLobbyTheme = true;
 					return;
 				}
-				#if sys
+				#if android
+				// Always read the APK-bundled lobby music so stale extracted files or mods never override it.
+				if (openfl.utils.Assets.exists('assets/shared/music/onlineLobby.ogg', SOUND))
+				{
+					var bundledLobby = openfl.utils.Assets.getSound('assets/shared/music/onlineLobby.ogg', false);
+					if (bundledLobby != null)
+					{
+						_lobbyMusicSoundCache = bundledLobby;
+						FlxG.sound.playMusic(_lobbyMusicSoundCache, 0.65, true);
+						isPlayingLobbyTheme = true;
+						return;
+					}
+				}
+				FlxG.sound.playMusic(Paths.music('onlineLobby', false), 0.65, true);
+				isPlayingLobbyTheme = true;
+				#elseif sys
 				if (_lobbyMusicLoading) return;
 				_lobbyMusicLoading = true;
 				var path:String = Paths.getPath('music/onlineLobby.ogg', SOUND, null, false);
@@ -215,7 +230,7 @@ class OnlineMenuState extends MusicBeatState
 							}
 							else
 							{
-								FlxG.sound.playMusic(Paths.music('onlineLobby'), 0.65, true);
+								FlxG.sound.playMusic(Paths.music('onlineLobby', false), 0.65, true);
 							}
 							isPlayingLobbyTheme = true;
 						}
@@ -223,7 +238,7 @@ class OnlineMenuState extends MusicBeatState
 					});
 				});
 				#else
-				FlxG.sound.playMusic(Paths.music('onlineLobby'), 0.65, true);
+				FlxG.sound.playMusic(Paths.music('onlineLobby', false), 0.65, true);
 				isPlayingLobbyTheme = true;
 				#end
 			}
@@ -252,6 +267,9 @@ class OnlineMenuState extends MusicBeatState
 
 	// header dynamic controls
 	var headerGroup:FlxGroup;
+	var _lobbySlotGroup:FlxGroup;
+	var _lobbySlotAnchorX:Float = 0;
+	var _prevOnServerInfoUpdated:Void->Void = null;
 	var headerSubTxt:FlxText;
 	var statusDot:FlxSprite;
 	var statusLabel:FlxText;
@@ -466,7 +484,16 @@ class OnlineMenuState extends MusicBeatState
 			if (!exists || !alive) return;
 			_lastRoomListSig = '';
 			rebuildUnifiedRoomList();
+			refreshLobbySlotButton();
 		});
+		_prevOnServerInfoUpdated = online.OnlineServerInfo.onUpdated;
+		online.OnlineServerInfo.onUpdated = function()
+		{
+			if (_prevOnServerInfoUpdated != null) _prevOnServerInfoUpdated();
+			if (!exists || !alive) return;
+			refreshLobbySlotButton();
+		};
+		refreshLobbySlotButton();
 		OnlineManager.onFriendsUpdated = function()
 		{
 			if (!exists || !alive) return;
@@ -1143,12 +1170,63 @@ class OnlineMenuState extends MusicBeatState
 		headerGroup.add(lbSpr);
 		headerGroup.add(makeHubText(lbX + 38, _oy + 18, lbW - 46, tr('leaderboard_title', 'Leaderboard'), 13, 0xFFFDE68A, true, LEFT));
 
+		_lobbySlotAnchorX = lbX - 12;
+		_lobbySlotGroup = new FlxGroup();
+		headerGroup.add(_lobbySlotGroup);
+
 		statusDot = OnlineUiKit.makeDot(pillX + 14, _oy + 24, 8, OnlineUiKit.ACCENT_AMBER, camUI);
 		statusDot.active = true;
 		headerGroup.add(statusDot);
 
 		statusLabel = makeHubText(pillX + 28, _oy + 19, pillW - 36, tr('online_connecting', 'Connecting...'), 12, OnlineUiKit.ACCENT_GREEN_TXT, true, LEFT);
 		headerGroup.add(statusLabel);
+	}
+
+	function refreshLobbySlotButton()
+	{
+		if (_lobbySlotGroup == null) return;
+		_lobbySlotGroup.clear();
+		if (OnlineManager.isLanMode) return;
+		var infoSlot = (online.OnlineServerInfo.current != null) ? online.OnlineServerInfo.current.lobbySlot : null;
+		var extSlot = (OnlineManager.isLoggedIn() && online.OnlineServerExt.srvSlot != null && online.OnlineServerExt.srvSlot.id != null)
+			? online.OnlineServerExt.srvSlot : null;
+		var lbl:String = '';
+		var onClick:Void->Void = null;
+		if (infoSlot != null)
+		{
+			lbl = infoSlot.label;
+			onClick = function()
+			{
+				PsychUIInputText.focusOn = null;
+				FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
+				if (infoSlot.action == 'uiView')
+				{
+					openSubState(new online.substates.OnlineServerViewSubState(infoSlot.target != null ? infoSlot.target : ''));
+				}
+				else
+				{
+					online.OnlineServerInfo.executeButton(infoSlot, function(msg:String) {
+						OnlineGlobalBanner.show(msg, false);
+					}, null, null, openSubState);
+				}
+			};
+		}
+		else if (extSlot != null)
+		{
+			lbl = (extSlot.btnLabel != null && Std.string(extSlot.btnLabel).trim().length > 0) ? Std.string(extSlot.btnLabel) : extSlot.label;
+			onClick = function()
+			{
+				PsychUIInputText.focusOn = null;
+				FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
+				openSubState(new online.substates.OnlineServerViewSubState());
+			};
+		}
+		if (lbl.length == 0 || onClick == null) return;
+		var slotW:Int = Std.int(Math.max(108, Math.min(180, lbl.length * 9 + 28)));
+		var slotBtn = styleHubGlassBtn(new MiuixButton(_lobbySlotAnchorX - slotW, _oy + 8, slotW, 40, lbl, onClick,
+			0xB0141926, 0xD0222B3F, 0xFFE2E8F0, 14, 12, camUI),
+			0xB0141926, 0xD0222B3F, 0x55FFFFFF, 0x99FFFFFF, 0xFFE2E8F0, 14);
+		_lobbySlotGroup.add(slotBtn);
 	}
 
 	function openAccountModal()
@@ -3699,6 +3777,7 @@ class OnlineMenuState extends MusicBeatState
 		LanDiscovery.stopScanning();
 		#end
 		online.OnlineServerExt.restoreOnExtUpdated(null);
+		online.OnlineServerInfo.onUpdated = _prevOnServerInfoUpdated;
 		OnlineManager.clearUiCallbacks();
 		PsychUIInputText.focusOn = null;
 		clearGroupDestroy(hubCharGroup);

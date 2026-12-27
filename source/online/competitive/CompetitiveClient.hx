@@ -173,8 +173,14 @@ class CompetitiveClient
 
 	static function httpRequest(method:String, url:String, ?bodyJson:String, timeoutSec:Float = 10.0):{status:Int, body:String, error:String}
 	{
+		var r = httpRequestEx(method, url, bodyJson, timeoutSec, '');
+		return {status: r.status, body: r.body, error: r.error};
+	}
+
+	static function httpRequestEx(method:String, url:String, ?bodyJson:String, timeoutSec:Float = 10.0, ?ifNoneMatch:String = ''):{status:Int, body:String, error:String, etag:String}
+	{
 		var parsed = parseUrl(url);
-		if (parsed == null) return {status: 0, body: '', error: 'Invalid URL'};
+		if (parsed == null) return {status: 0, body: '', error: 'Invalid URL', etag: ''};
 		var sock:PlainSocket = null;
 		try
 		{
@@ -200,11 +206,13 @@ class CompetitiveClient
 
 			var token = getAuthToken();
 			var bodyBytes = bodyJson != null ? Bytes.ofString(bodyJson) : null;
+			var inm = (ifNoneMatch != null) ? ifNoneMatch.trim() : '';
 			var req = '$method ${parsed.path} HTTP/1.1\r\n'
 				+ 'Host: ${parsed.host}\r\n'
 				+ 'User-Agent: UliEngine/5.4\r\n'
 				+ 'Accept: application/json\r\n'
 				+ 'Accept-Encoding: identity\r\n'
+				+ (inm.length > 0 ? ('If-None-Match: ' + inm + '\r\n') : '')
 				+ (token.length > 0 ? ('x-uli-token: ' + token + '\r\n') : '')
 				+ (bodyBytes != null ? ('Content-Type: application/json\r\nContent-Length: ${bodyBytes.length}\r\n') : '')
 				+ 'Connection: close\r\n\r\n';
@@ -229,7 +237,7 @@ class CompetitiveClient
 
 			var all = raw.getBytes().toString();
 			var sep = all.indexOf('\r\n\r\n');
-			if (sep < 0) return {status: 0, body: '', error: 'Malformed HTTP response'};
+			if (sep < 0) return {status: 0, body: '', error: 'Malformed HTTP response', etag: ''};
 			var head = all.substr(0, sep);
 			var body = all.substr(sep + 4);
 			var lines = head.split('\r\n');
@@ -237,15 +245,27 @@ class CompetitiveClient
 			var status = parts.length >= 2 ? Std.parseInt(parts[1]) : 0;
 			if (status == null) status = 0;
 
-			if (head.toLowerCase().indexOf('transfer-encoding: chunked') >= 0)
+			var respEtag:String = '';
+			for (i in 1...lines.length)
+			{
+				var ln = lines[i];
+				var colon = ln.indexOf(':');
+				if (colon > 0 && ln.substr(0, colon).trim().toLowerCase() == 'etag')
+				{
+					respEtag = ln.substr(colon + 1).trim();
+					break;
+				}
+			}
+
+			if (status != 304 && head.toLowerCase().indexOf('transfer-encoding: chunked') >= 0)
 				body = decodeChunked(body);
 
-			return {status: status, body: body, error: ''};
+			return {status: status, body: status == 304 ? '' : body, error: '', etag: respEtag};
 		}
 		catch (e:Dynamic)
 		{
 			if (sock != null) try { sock.close(); } catch (_:Dynamic) {}
-			return {status: 0, body: '', error: Std.string(e)};
+			return {status: 0, body: '', error: Std.string(e), etag: ''};
 		}
 	}
 

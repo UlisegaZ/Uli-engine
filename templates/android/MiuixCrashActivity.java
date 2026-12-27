@@ -63,7 +63,7 @@ public class MiuixCrashActivity extends Activity {
 		}
 		final String reportBaseUrl = srvExtra.replaceAll("/+$", "");
 
-		String verName = "5.5.2";
+		String verName = "5.5.3";
 		try { verName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
 		final String finalVerName = verName;
 

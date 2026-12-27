@@ -32,6 +32,7 @@ const MAX_OPEN_REPORTS_PER_USER = 5;
 const MAX_STORED_CHARTS = 5000;
 const MAX_INDEXED_MODS = 1000;
 const MAX_HASHES_PER_MOD = 300;
+const MAX_GROUPS_PER_MOD = 32;
 
 let PgPool = null;
 try { PgPool = require('pg').Pool; } catch (_) {}
@@ -144,6 +145,17 @@ function scheduleSave() {
   }, 600);
 }
 
+const pendingGithubCharts = new Set();
+const pendingGithubReplays = new Set();
+const MAX_PENDING_GITHUB = 500;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+
+
+
 
 
 
@@ -164,8 +176,43 @@ async function persistState() {
         [payload]
       );
     } catch (_) {}
-  } else {
   }
+}
+
+
+
+async function readLocalOrPgChartJson(chartHash) {
+  const h = normalizeSha256(chartHash);
+  if (!h) return '';
+  const cachedChart = getChartCache(h);
+  if (cachedChart !== null) return cachedChart;
+  const localPath = path.join(CHARTS_DIR, `${h}.json`);
+  if (fs.existsSync(localPath)) {
+    try { return fs.readFileSync(localPath, 'utf8'); } catch (_) {}
+  }
+  if (pgReady && pool) {
+    try {
+      const r = await pool.query(`SELECT canonical FROM uli_competitive_charts WHERE chart_hash = $1`, [h]);
+      if (r.rows.length > 0 && r.rows[0].canonical) return r.rows[0].canonical;
+    } catch (_) {}
+  }
+  return '';
+}
+
+async function readLocalOrPgReplayGz(scoreId) {
+  const cleanId = String(scoreId || '').replace(/[^a-f0-9-]/gi, '');
+  if (!cleanId) return null;
+  const localPath = path.join(REPLAYS_DIR, `${cleanId}.json.gz`);
+  if (fs.existsSync(localPath)) {
+    try { return fs.readFileSync(localPath); } catch (_) {}
+  }
+  if (pgReady && pool) {
+    try {
+      const r = await pool.query(`SELECT gz FROM uli_competitive_replays WHERE score_id = $1`, [cleanId]);
+      if (r.rows.length > 0 && r.rows[0].gz) return r.rows[0].gz;
+    } catch (_) {}
+  }
+  return null;
 }
 
 
@@ -231,6 +278,8 @@ async function init() {
       pgReady = false;
     }
   }
+
+  ensureGithubRetryTimer();
 }
 
 async function saveCanonicalChart(chartHash, canonicalJson) {
@@ -244,6 +293,14 @@ async function saveCanonicalChart(chartHash, canonicalJson) {
         [chartHash, canonicalJson]
       );
     } catch (_) {}
+  }
+  const ok = await uploadChartToPrivateRepo(chartHash, canonicalJson);
+  if (ok) {
+    if (state.charts[chartHash]) {
+      state.charts[chartHash].githubSynced = true;
+      pendingGithubCharts.delete(chartHash);
+    }
+  } else if (GITHUB_TOKEN && GITHUB_REPO) {
   }
 }
 
@@ -279,7 +336,7 @@ async function getCanonicalChart(chartHash) {
   return null;
 }
 
-async function saveReplayGz(scoreId, replayObj) {
+async function saveReplayGz(scoreId, replayObj, scoreEntry = null) {
   ensureDirs();
   const gz = zlib.gzipSync(Buffer.from(JSON.stringify(replayObj), 'utf8'));
   try { fs.writeFileSync(path.join(REPLAYS_DIR, `${scoreId}.json.gz`), gz); } catch (_) {}
@@ -290,7 +347,12 @@ async function saveReplayGz(scoreId, replayObj) {
         [scoreId, gz]
       );
     } catch (_) {}
-  } else {
+  }
+  const ok = await uploadReplayToGithub(scoreId, gz);
+  if (ok) {
+    if (scoreEntry) scoreEntry.githubReplaySynced = true;
+    pendingGithubReplays.delete(scoreId);
+  } else if (GITHUB_TOKEN && GITHUB_REPO) {
   }
 }
 
@@ -534,7 +596,7 @@ async function submitScore(account, body) {
     verified_stats: simStats,
     verdict: sim.verdict,
     ranked
-  });
+  }, entry);
   scheduleSave();
 
   const after = getPlayerRankAndTotal(userLower);
@@ -593,12 +655,23 @@ function getLeaderboard(chartHash, page = 1, keysFilter = 0, period = 'all', sid
   const chart = state.charts[h] || null;
   const ranked = chart ? isChartRanked(chart, chart.mirrorUrl) : BASE_CHART_HASHES.has(h);
 
-  const filtered = state.scores
+  const sorted = state.scores
     .filter((s) => s.chartHash === h
       && (k <= 0 || s.keys === k)
       && (sinceMs === 0 || (Number(s.submittedAt) || 0) >= sinceMs)
       && (sMode === 'all' || (sMode === 'dad' ? s.opponentMode === true : s.opponentMode !== true)))
     .sort((a, b) => b.points - a.points || b.accuracy - a.accuracy || a.misses - b.misses || b.score - a.score);
+
+  const seenPlayers = new Set();
+  const filtered = [];
+  for (const s of sorted) {
+    const pKey = String(s.playerLower || s.player || '').trim().toLowerCase();
+    if (pKey) {
+      if (seenPlayers.has(pKey)) continue;
+      seenPlayers.add(pKey);
+    }
+    filtered.push(s);
+  }
 
   const slice = filtered.slice((p - 1) * pageSize, p * pageSize);
   return {
@@ -735,6 +808,7 @@ function addReport(account, targetType, targetId, reason) {
 
 
 
+
 function normalizeModHashList(rawList) {
   if (!Array.isArray(rawList)) return [];
   const seen = new Set();
@@ -747,6 +821,22 @@ function normalizeModHashList(rawList) {
   return Array.from(seen).sort();
 }
 
+function normalizeModGroups(rawGroups) {
+  if (!Array.isArray(rawGroups)) return [];
+  const out = [];
+  const seenKeys = new Set();
+  for (const grp of rawGroups) {
+    if (out.length >= MAX_GROUPS_PER_MOD) break;
+    const norm = normalizeModHashList(grp);
+    if (norm.length === 0) continue;
+    const key = norm.join(',');
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    out.push(norm);
+  }
+  return out;
+}
+
 function indexModCharts(account, body) {
   if (!account || !account.username) {
     return { status: 401, payload: { ok: false, error: 'Authentication required' } };
@@ -756,7 +846,8 @@ function indexModCharts(account, body) {
     return { status: 400, payload: { ok: false, error: 'Valid GameBanana or Google Drive URL required.' } };
   }
   const hashes = normalizeModHashList(body && (body.chartHashes || body.hashes));
-  if (hashes.length === 0) {
+  const groups = normalizeModGroups(body && body.modGroups);
+  if (hashes.length === 0 && groups.length === 0) {
     return { status: 400, payload: { ok: false, error: 'No valid chart hashes provided.' } };
   }
   if (!state.mods || typeof state.mods !== 'object') state.mods = {};
@@ -764,19 +855,37 @@ function indexModCharts(account, body) {
   if (!existing && Object.keys(state.mods).length >= MAX_INDEXED_MODS) {
     return { status: 429, payload: { ok: false, error: 'Mod index limit reached.' } };
   }
-  if (!existing) {
-    state.mods[cleanUrl] = { mirrorUrl: cleanUrl, hashes, updatedAt: Date.now() };
-  } else {
-    const merged = new Set(Array.isArray(existing.hashes) ? existing.hashes : []);
-    for (const h of hashes) {
+  const merged = new Set(existing && Array.isArray(existing.hashes) ? existing.hashes : []);
+  for (const h of hashes) {
+    if (merged.size >= MAX_HASHES_PER_MOD) break;
+    merged.add(h);
+  }
+  for (const g of groups) {
+    for (const h of g) {
       if (merged.size >= MAX_HASHES_PER_MOD) break;
       merged.add(h);
     }
-    existing.hashes = Array.from(merged).sort();
-    existing.updatedAt = Date.now();
   }
+  const mergedGroups = [];
+  const seenGroupKeys = new Set();
+  const prevGroups = existing && Array.isArray(existing.groups) ? existing.groups : [];
+  for (const g of prevGroups.concat(groups)) {
+    if (mergedGroups.length >= MAX_GROUPS_PER_MOD) break;
+    const norm = normalizeModHashList(g);
+    if (norm.length === 0) continue;
+    const key = norm.join(',');
+    if (seenGroupKeys.has(key)) continue;
+    seenGroupKeys.add(key);
+    mergedGroups.push(norm);
+  }
+  state.mods[cleanUrl] = {
+    mirrorUrl: cleanUrl,
+    hashes: Array.from(merged).sort(),
+    updatedAt: Date.now()
+  };
+  if (mergedGroups.length > 0) state.mods[cleanUrl].groups = mergedGroups;
   scheduleSave();
-  return { status: 200, payload: { ok: true, mirrorUrl: cleanUrl, count: state.mods[cleanUrl].hashes.length } };
+  return { status: 200, payload: { ok: true, mirrorUrl: cleanUrl, count: state.mods[cleanUrl].hashes.length, groups: mergedGroups.length } };
 }
 
 function matchModByHashes(body) {
@@ -785,28 +894,42 @@ function matchModByHashes(body) {
     return { ok: true, matched: false, mirrorUrl: '', overlap: 0, localTotal: 0, modTotal: 0 };
   }
   const localSet = new Set(localHashes);
-  const candidates = new Map(); // mirrorUrl -> Set<hash>
+  const candidateSets = []; // [{ mirrorUrl, set }]
 
   if (state.mods && typeof state.mods === 'object') {
     for (const [url, rec] of Object.entries(state.mods)) {
-      if (!rec || !Array.isArray(rec.hashes) || !isValidMirrorUrl(url)) continue;
-      const s = new Set();
-      for (const h of rec.hashes) if (h && !BASE_CHART_HASHES.has(h)) s.add(h);
-      if (s.size > 0) candidates.set(url, s);
+      if (!rec || !isValidMirrorUrl(url)) continue;
+      if (Array.isArray(rec.hashes)) {
+        const s = new Set();
+        for (const h of rec.hashes) if (h && !BASE_CHART_HASHES.has(h)) s.add(h);
+        if (s.size > 0) candidateSets.push({ mirrorUrl: url, set: s });
+      }
+      if (Array.isArray(rec.groups)) {
+        for (const grp of rec.groups) {
+          if (!Array.isArray(grp)) continue;
+          const gs = new Set();
+          for (const h of grp) if (h && !BASE_CHART_HASHES.has(h)) gs.add(h);
+          if (gs.size > 0) candidateSets.push({ mirrorUrl: url, set: gs });
+        }
+      }
     }
   }
   // Fallback: merge existing per-chart mirror registrations so older indexed mods also match
+  const chartFallback = new Map();
   for (const c of Object.values(state.charts)) {
     if (!c || !isValidMirrorUrl(c.mirrorUrl)) continue;
     const h = normalizeSha256(c.chartHash);
     if (!h || BASE_CHART_HASHES.has(h)) continue;
-    let s = candidates.get(c.mirrorUrl);
-    if (!s) { s = new Set(); candidates.set(c.mirrorUrl, s); }
+    let s = chartFallback.get(c.mirrorUrl);
+    if (!s) { s = new Set(); chartFallback.set(c.mirrorUrl, s); }
     s.add(h);
+  }
+  for (const [url, s] of chartFallback.entries()) {
+    candidateSets.push({ mirrorUrl: url, set: s });
   }
 
   let best = null;
-  for (const [url, modSet] of candidates.entries()) {
+  for (const { mirrorUrl: url, set: modSet } of candidateSets) {
     let overlap = 0;
     for (const h of localSet) {
       if (modSet.has(h)) overlap++;

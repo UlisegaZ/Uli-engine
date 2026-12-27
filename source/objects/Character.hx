@@ -1843,6 +1843,23 @@ class Character extends FlxSprite
 		return out;
 	}
 
+	override public function getScreenBounds(?newRect:flixel.math.FlxRect, ?camera:flixel.FlxCamera):flixel.math.FlxRect
+	{
+		var rect:flixel.math.FlxRect = super.getScreenBounds(newRect, camera);
+		if (useVSliceSparrowOffsetModel())
+		{
+			var sh = getVSliceScreenShift();
+			rect.x -= sh.x;
+			rect.y -= sh.y;
+		}
+		if (!isVSliceChar && !isAnimateAtlas && (vsliceProxyPadX != 0.0 || vsliceProxyPadY != 0.0))
+		{
+			rect.x += vsliceProxyPadX * Math.abs(scale.x);
+			rect.y += vsliceProxyPadY * Math.abs(scale.y);
+		}
+		return rect;
+	}
+
 	public function applyVSliceCurrentOffset()
 	{
 		if (!isVSliceChar && !useVSliceSparrowOffsetModel()) return;

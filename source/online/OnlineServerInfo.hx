@@ -1,0 +1,463 @@
+package online;
+
+import haxe.Json;
+import haxe.crypto.Md5;
+import online.competitive.CompetitiveClient;
+#if sys
+import sys.FileSystem;
+import sys.io.File;
+import sys.thread.Thread;
+#end
+
+using StringTools;
+
+typedef ServerCustomButton =
+{
+	var id:String;
+	var label:String;
+	/** Whitelisted safe action: 'openUrl' | 'showToast' | 'sendPacket' | 'uiView' | 'postEndpoint' | 'installMod' */
+	var action:String;
+	@:optional var target:String;
+	@:optional var sha256:String;
+}
+
+typedef ServerFormFieldAction =
+{
+	var label:String;
+	var endpoint:String;
+	@:optional var cooldownSec:Int;
+	@:optional var sendFields:Array<String>;
+}
+
+typedef ServerFormField =
+{
+	var id:String;
+	var label:String;
+	@:optional var placeholder:String;
+	@:optional var masked:Bool;
+	@:optional var maxLength:Int;
+	@:optional var required:Bool;
+	@:optional var imageUrl:String;
+	@:optional var imageHash:String;
+	@:optional var action:ServerFormFieldAction;
+}
+
+typedef ServerAuthForm =
+{
+	var replaceDefault:Bool;
+	var title:String;
+	var subtitle:String;
+	var switchLabel:String;
+	var submitLabel:String;
+	var submitEndpoint:String;
+	var fields:Array<ServerFormField>;
+}
+
+typedef ServerInfoData =
+{
+	var name:String;
+	var description:String;
+	var protocol:Int;
+	var transports:Array<String>;
+	var httpBaseUrl:String;
+	var rulesUrl:String;
+	var accentHex:String;
+	var authForm:Null<ServerAuthForm>;
+	var lobbySlot:Null<ServerCustomButton>;
+	var allowedModHosts:Array<String>;
+	var customButtons:Array<ServerCustomButton>;
+}
+
+/**
+ * Fetches generic server capabilities & declarative UI descriptors from
+ * GET /api/server/info (fallback /api/server-info).
+ * Contains zero hardcoded auth flows — any custom auth form or button is declared by the server
+ * using whitelisted safe actions and relative /api/* endpoints.
+ */
+@:access(online.competitive.CompetitiveClient)
+class OnlineServerInfo
+{
+	public static var current:ServerInfoData = null;
+	public static var fetchedForUrl:String = '';
+	public static var fetching:Bool = false;
+	public static var onUpdated:Void->Void = null;
+
+	public static function reset(notify:Bool = false):Void
+	{
+		current = null;
+		fetchedForUrl = '';
+		fetching = false;
+		if (notify && onUpdated != null) onUpdated();
+	}
+
+	public static function supportsHttpPoll():Bool
+	{
+		return current != null && current.transports != null && current.transports.indexOf('http_poll') >= 0;
+	}
+
+	public static function supportsWebSocket():Bool
+	{
+		if (current == null || current.transports == null || current.transports.length == 0) return true;
+		return current.transports.indexOf('websocket') >= 0;
+	}
+
+	static function sanitizeRelativeApiPath(raw:String):String
+	{
+		if (raw == null) return '';
+		var s = raw.trim();
+		if (s.length == 0 || s.length > 120) return '';
+		if (!s.startsWith('/api/') || s.startsWith('//') || s.indexOf('..') >= 0 || s.indexOf('\\') >= 0) return '';
+		if (s.indexOf('\r') >= 0 || s.indexOf('\n') >= 0 || s.indexOf(' ') >= 0) return '';
+		return s;
+	}
+
+	static function sanitizeSafeUrl(raw:String):String
+	{
+		if (raw == null) return '';
+		var s = raw.trim();
+		if (s.length == 0 || s.length > 300) return '';
+		var low = s.toLowerCase();
+		if (low.startsWith('https://') || low.startsWith('http://localhost') || low.startsWith('http://127.0.0.1'))
+			return s;
+		return '';
+	}
+
+	static inline final MAX_SAFE_UI_ITEMS:Int = 256;
+
+	public static function parseAccentColor(hex:String):Null<Int>
+	{
+		if (hex == null) return null;
+		var s = hex.trim();
+		if (!~/^#[0-9a-fA-F]{6}$/.match(s)) return null;
+		var v = Std.parseInt('0xFF' + s.substr(1));
+		return v;
+	}
+
+	static function parseAuthForm(raw:Dynamic):Null<ServerAuthForm>
+	{
+		if (raw == null || !Std.isOfType(raw.fields, Array)) return null;
+		var submitEp = sanitizeRelativeApiPath(raw.submitEndpoint != null ? Std.string(raw.submitEndpoint) : '');
+		if (submitEp.length == 0) return null;
+
+		var fields:Array<ServerFormField> = [];
+		for (rf in (cast raw.fields : Array<Dynamic>))
+		{
+			if (rf == null || rf.id == null || rf.label == null) continue;
+			if (fields.length >= MAX_SAFE_UI_ITEMS) break;
+			var id = Std.string(rf.id).trim().substr(0, 32);
+			if (id.length == 0 || !~/^[A-Za-z0-9_]+$/.match(id)) continue;
+
+			var act:ServerFormFieldAction = null;
+			if (rf.action != null && rf.action.label != null && rf.action.endpoint != null)
+			{
+				var ep = sanitizeRelativeApiPath(Std.string(rf.action.endpoint));
+				if (ep.length > 0)
+				{
+					var sendF:Array<String> = null;
+					if (Std.isOfType(rf.action.sendFields, Array))
+					{
+						sendF = [];
+						for (sf in (cast rf.action.sendFields : Array<Dynamic>))
+						{
+							var sfs = sf != null ? Std.string(sf).trim() : '';
+							if (sfs.length > 0 && ~/^[A-Za-z0-9_]+$/.match(sfs)) sendF.push(sfs);
+						}
+					}
+					var cd = rf.action.cooldownSec != null ? Std.int(rf.action.cooldownSec) : 0;
+					if (cd < 0) cd = 0;
+					if (cd > 120) cd = 120;
+					act = {
+						label: Std.string(rf.action.label).trim().substr(0, 20),
+						endpoint: ep,
+						cooldownSec: cd,
+						sendFields: sendF
+					};
+				}
+			}
+			var ml = rf.maxLength != null ? Std.int(rf.maxLength) : 96;
+			if (ml < 1 || ml > 256) ml = 96;
+			fields.push({
+				id: id,
+				label: Std.string(rf.label).trim().substr(0, 36),
+				placeholder: rf.placeholder != null ? Std.string(rf.placeholder).trim().substr(0, 48) : '',
+				masked: rf.masked == true,
+				maxLength: ml,
+				required: rf.required != false,
+				imageUrl: rf.imageUrl != null ? Std.string(rf.imageUrl).trim().substr(0, 240) : '',
+				imageHash: rf.imageHash != null ? Std.string(rf.imageHash).trim().substr(0, 40) : '',
+				action: act
+			});
+		}
+		if (fields.length == 0) return null;
+
+		return {
+			replaceDefault: raw.replaceDefault == true,
+			title: raw.title != null ? Std.string(raw.title).trim().substr(0, 40) : '',
+			subtitle: raw.subtitle != null ? Std.string(raw.subtitle).trim().substr(0, 80) : '',
+			switchLabel: raw.switchLabel != null ? Std.string(raw.switchLabel).trim().substr(0, 28) : 'Alternate Sign In',
+			submitLabel: raw.submitLabel != null ? Std.string(raw.submitLabel).trim().substr(0, 28) : 'Continue',
+			submitEndpoint: submitEp,
+			fields: fields
+		};
+	}
+
+	static function parseCustomButton(rb:Dynamic):Null<ServerCustomButton>
+	{
+		if (rb == null || rb.id == null || rb.label == null || rb.action == null) return null;
+		var act = Std.string(rb.action).trim();
+		if (act != 'openUrl' && act != 'showToast' && act != 'sendPacket' && act != 'uiView' && act != 'postEndpoint' && act != 'installMod') return null;
+		var tgt = rb.target != null ? Std.string(rb.target).trim() : '';
+		var sha = '';
+		if (act == 'openUrl')
+		{
+			tgt = sanitizeSafeUrl(tgt);
+			if (tgt.length == 0) return null;
+		}
+		else if (act == 'postEndpoint')
+		{
+			tgt = sanitizeRelativeApiPath(tgt);
+			if (tgt.length == 0) return null;
+		}
+		else if (act == 'installMod')
+		{
+			var parsed = online.mods.CustomModInstaller.parseHttpsUrl(tgt);
+			if (parsed == null) return null;
+			tgt = parsed.cleanUrl;
+			var rawSha = rb.sha256 != null ? Std.string(rb.sha256).trim() : '';
+			sha = online.mods.CustomModInstaller.validateSha256(rawSha);
+			if (rawSha.length > 0 && sha.length == 0) return null;
+		}
+		return {
+			id: Std.string(rb.id).trim().substr(0, 40),
+			label: Std.string(rb.label).trim().substr(0, 28),
+			action: act,
+			target: tgt.substr(0, act == 'installMod' ? 500 : 240),
+			sha256: sha
+		};
+	}
+
+	static function parseInfo(raw:Dynamic, fallbackBase:String):ServerInfoData
+	{
+		if (raw == null) return null;
+		var transports:Array<String> = [];
+		if (Std.isOfType(raw.transports, Array))
+		{
+			for (tr in (cast raw.transports : Array<Dynamic>))
+			{
+				var ts = Std.string(tr != null ? tr : '').trim().toLowerCase();
+				if ((ts == 'websocket' || ts == 'http_poll' || ts == 'webtransport') && transports.indexOf(ts) < 0)
+					transports.push(ts);
+			}
+		}
+		if (transports.length == 0) transports.push('websocket');
+
+		var buttons:Array<ServerCustomButton> = [];
+		if (Std.isOfType(raw.customButtons, Array))
+		{
+			for (rb in (cast raw.customButtons : Array<Dynamic>))
+			{
+				if (buttons.length >= MAX_SAFE_UI_ITEMS) break;
+				var pb = parseCustomButton(rb);
+				if (pb != null) buttons.push(pb);
+			}
+		}
+
+		var accentHex:String = '';
+		if (raw.theme != null && raw.theme.accent != null)
+		{
+			var ax = Std.string(raw.theme.accent).trim();
+			if (~/^#[0-9a-fA-F]{6}$/.match(ax)) accentHex = ax;
+		}
+		var allowedModHosts:Array<String> = [];
+		if (Std.isOfType(raw.allowedModHosts, Array))
+		{
+			for (rh in (cast raw.allowedModHosts : Array<Dynamic>))
+			{
+				if (allowedModHosts.length >= 64) break;
+				var rule = online.mods.CustomModInstaller.normalizeHostRule(rh != null ? Std.string(rh) : '');
+				if (rule.length > 0 && allowedModHosts.indexOf(rule) < 0)
+					allowedModHosts.push(rule);
+			}
+		}
+		return {
+			name: raw.name != null ? Std.string(raw.name).trim().substr(0, 64) : '',
+			description: raw.description != null ? Std.string(raw.description).trim().substr(0, 200) : '',
+			protocol: raw.protocol != null ? Std.int(raw.protocol) : 1,
+			transports: transports,
+			httpBaseUrl: fallbackBase,
+			rulesUrl: sanitizeSafeUrl(raw.rulesUrl != null ? Std.string(raw.rulesUrl) : ''),
+			accentHex: accentHex,
+			authForm: parseAuthForm(raw.authForm),
+			lobbySlot: parseCustomButton(raw.lobbySlot),
+			allowedModHosts: allowedModHosts,
+			customButtons: buttons
+		};
+	}
+
+	#if sys
+	static function getDiskCachePath(cleanBaseUrl:String):String
+	{
+		var dir = mobile.StorageUtil.getModsCacheDirectory() + '.serverinfo';
+		try
+		{
+			if (!FileSystem.exists(dir)) FileSystem.createDirectory(dir);
+		}
+		catch (_:Dynamic) {}
+		return dir + '/' + Md5.encode(cleanBaseUrl.toLowerCase()) + '.json';
+	}
+
+	static function readDiskCache(cleanBaseUrl:String):{etag:String, rawJson:String}
+	{
+		try
+		{
+			var p = getDiskCachePath(cleanBaseUrl);
+			if (!FileSystem.exists(p)) return null;
+			var parsed:Dynamic = Json.parse(File.getContent(p));
+			if (parsed != null && parsed.rawJson != null && Std.isOfType(parsed.rawJson, String))
+			{
+				return {
+					etag: parsed.etag != null ? Std.string(parsed.etag).trim() : '',
+					rawJson: cast parsed.rawJson
+				};
+			}
+		}
+		catch (_:Dynamic) {}
+		return null;
+	}
+
+	static function writeDiskCache(cleanBaseUrl:String, etag:String, rawJson:String):Void
+	{
+		try
+		{
+			var p = getDiskCachePath(cleanBaseUrl);
+			File.saveContent(p, Json.stringify({
+				etag: etag != null ? etag.trim() : '',
+				rawJson: rawJson != null ? rawJson : ''
+			}));
+		}
+		catch (_:Dynamic) {}
+	}
+	#end
+
+	public static function fetchAsync(baseUrl:String, ?onDone:ServerInfoData->Void):Void
+	{
+		var clean = baseUrl != null ? baseUrl.trim() : '';
+		while (clean.endsWith('/')) clean = clean.substr(0, clean.length - 1);
+		if (clean.length == 0)
+		{
+			if (onDone != null) onDone(null);
+			return;
+		}
+		if (fetching && fetchedForUrl == clean) return;
+		fetching = true;
+		fetchedForUrl = clean;
+		#if sys
+		Thread.create(function() {
+			var cached = readDiskCache(clean);
+			var cachedEtag = (cached != null) ? cached.etag : '';
+			var res = CompetitiveClient.httpRequestEx('GET', clean + '/api/server/info', null, 6.0, cachedEtag);
+			if (res.status == 404 || res.status == 0)
+				res = CompetitiveClient.httpRequestEx('GET', clean + '/api/server-info', null, 6.0, cachedEtag);
+			var effectiveBody:String = '';
+			var shouldWriteDisk:Bool = false;
+			var newEtag:String = res.etag != null ? res.etag.trim() : '';
+			if (res.status == 304 && cached != null && cached.rawJson.length > 0)
+			{
+				effectiveBody = cached.rawJson;
+			}
+			else if (res.error.length == 0 && res.status >= 200 && res.status < 300)
+			{
+				effectiveBody = res.body;
+				if (cached == null || (newEtag.length > 0 && newEtag != cached.etag) || effectiveBody != cached.rawJson)
+					shouldWriteDisk = true;
+			}
+			else if (res.status == 0 && cached != null && cached.rawJson.length > 0)
+			{
+				effectiveBody = cached.rawJson;
+			}
+			if (shouldWriteDisk && effectiveBody.length > 0)
+			{
+				var testParsed:Dynamic = try Json.parse(effectiveBody) catch (_:Dynamic) null;
+				if (testParsed != null && testParsed.ok != false)
+					writeDiskCache(clean, newEtag, effectiveBody);
+			}
+			CompetitiveClient.queueMain(function() {
+				if (fetchedForUrl != clean) return;
+				fetching = false;
+				var info:ServerInfoData = null;
+				if (effectiveBody.length > 0)
+				{
+					var parsed:Dynamic = try Json.parse(effectiveBody) catch (_:Dynamic) null;
+					if (parsed != null && parsed.ok != false)
+						info = parseInfo(parsed, clean);
+				}
+				current = info;
+				if (onUpdated != null) onUpdated();
+				if (onDone != null) onDone(info);
+			});
+		});
+		#else
+		fetching = false;
+		if (onDone != null) onDone(null);
+		#end
+	}
+
+	public static function postFormEndpointAsync(baseUrl:String, relPath:String, payloadObj:Dynamic, onDone:Bool->String->Dynamic->Void):Void
+	{
+		var safePath = sanitizeRelativeApiPath(relPath);
+		if (safePath.length == 0)
+		{
+			if (onDone != null) onDone(false, 'Invalid endpoint', null);
+			return;
+		}
+		#if sys
+		var clean = baseUrl != null ? baseUrl.trim() : '';
+		while (clean.endsWith('/')) clean = clean.substr(0, clean.length - 1);
+		var body = Json.stringify(payloadObj != null ? payloadObj : {});
+		Thread.create(function() {
+			var res = CompetitiveClient.httpRequest('POST', clean + safePath, body, 12.0);
+			CompetitiveClient.queueMain(function() {
+				var parsed:Dynamic = try Json.parse(res.body) catch (_:Dynamic) null;
+				if (res.error.length == 0 && res.status >= 200 && res.status < 300 && parsed != null && parsed.ok == true)
+				{
+					var msg = parsed.message != null ? Std.string(parsed.message) : '';
+					if (onDone != null) onDone(true, msg, parsed);
+				}
+				else
+				{
+					var err = parsed != null && parsed.error != null ? Std.string(parsed.error) : (res.error.length > 0 ? res.error : ('HTTP ' + res.status));
+					if (onDone != null) onDone(false, err, parsed);
+				}
+			});
+		});
+		#else
+		if (onDone != null) onDone(false, 'Unsupported platform', null);
+		#end
+	}
+
+	public static function executeButton(btn:ServerCustomButton, ?onToast:String->Void, ?formPayload:Dynamic, ?onPostDone:Bool->String->Dynamic->Void, ?openConfirm:flixel.FlxSubState->Void):Void
+	{
+		if (btn == null || btn.action == null) return;
+		var tgt = btn.target != null ? btn.target.trim() : '';
+		switch (btn.action)
+		{
+			case 'openUrl':
+				var safe = sanitizeSafeUrl(tgt);
+				if (safe.length > 0) flixel.FlxG.openURL(safe);
+			case 'showToast':
+				if (onToast != null && tgt.length > 0) onToast(tgt);
+			case 'sendPacket':
+				if (tgt.length > 0 && OnlineManager.connected && !OnlineManager.isLanMode)
+					OnlineServerExt.sendUiAct(tgt, '', '', '', '');
+			case 'uiView':
+				if (OnlineManager.connected && !OnlineManager.isLanMode)
+					OnlineServerExt.requestUiView(tgt, '');
+			case 'postEndpoint':
+				var safePath = sanitizeRelativeApiPath(tgt);
+				if (safePath.length > 0)
+					postFormEndpointAsync(OnlineManager.getConnectedHttpBaseUrl(), safePath, formPayload, onPostDone);
+			case 'installMod':
+				online.mods.CustomModInstaller.promptAndInstall(openConfirm, tgt, btn.sha256, btn.label, onToast);
+		}
+	}
+}

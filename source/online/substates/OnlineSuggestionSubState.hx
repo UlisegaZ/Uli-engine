@@ -30,6 +30,7 @@ class OnlineSuggestionSubState extends MusicBeatSubstate
 	var _counterTxt:FlxText;
 	var _statusTxt:FlxText;
 	var _sendBtn:MiuixButton;
+	var _dontAskBtn:MiuixButton;
 	var _laterBtn:MiuixButton;
 
 	public function new(item:OnlineSuggestionItem)
@@ -109,16 +110,22 @@ class OnlineSuggestionSubState extends MusicBeatSubstate
 		_statusTxt = MiuixUI.makeText(innerX, py + ph - 104, innerW, '', 13, OnlineUiKit.ACCENT_RED_TXT, true, LEFT, _camModal);
 		add(_statusTxt);
 
-		// buttons: later + send
+		// buttons: later + don't ask anymore + send
 		var btnY:Float = py + ph - 72;
-		var laterW = 196;
-		var sendW:Int = innerW - laterW - 16;
+		var laterW = 122;
+		var dontAskW = 198;
+		var gap = 12;
+		var sendW:Int = innerW - laterW - dontAskW - gap * 2;
 
 		_laterBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(innerX, btnY, laterW, 48, tr('sugg_btn_later', 'Later'), dismissForNow,
-			OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 14, 15, _camModal), 14);
+			OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.BTN_SECONDARY_TXT, 13, 15, _camModal), 14);
 		add(_laterBtn);
 
-		_sendBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(innerX + laterW + 16, btnY, sendW, 48, tr('sugg_btn_send', 'Send Response'), submitNow,
+		_dontAskBtn = OnlineUiKit.styleMiuixSecondary(new MiuixButton(innerX + laterW + gap, btnY, dontAskW, 48, tr('sugg_btn_dont_ask', "Don't ask anymore"), dismissForever,
+			OnlineUiKit.BTN_SECONDARY, OnlineUiKit.BTN_SECONDARY_HOVER, OnlineUiKit.TXT_MUTED, 12, 15, _camModal), 14);
+		add(_dontAskBtn);
+
+		_sendBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(innerX + laterW + gap + dontAskW + gap, btnY, sendW, 48, tr('sugg_btn_send', 'Send Response'), submitNow,
 			OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, FlxColor.WHITE, 14, 15, _camModal), 14);
 		add(_sendBtn);
 	}
@@ -160,6 +167,14 @@ class OnlineSuggestionSubState extends MusicBeatSubstate
 	{
 		if (_closing || _sending) return;
 		if (_item != null) OnlineManager.dismissSuggestionForSession(_item.id);
+		FlxG.sound.play(Paths.sound('cancelMenu', false));
+		finish();
+	}
+
+	function dismissForever()
+	{
+		if (_closing || _sending) return;
+		if (_item != null) OnlineManager.dismissSuggestionForever(_item.id);
 		FlxG.sound.play(Paths.sound('cancelMenu', false));
 		finish();
 	}

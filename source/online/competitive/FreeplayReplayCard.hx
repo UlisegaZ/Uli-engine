@@ -89,12 +89,18 @@ class FreeplayReplayCard extends FlxSpriteGroup
 	var _prevBtnBG:FlxSprite;
 	var _nextBtnBG:FlxSprite;
 	var _closeBtnBG:FlxSprite;
+	var _loadBtnBG:FlxSprite;
 	var _prevBtnTxt:FlxText;
 	var _nextBtnTxt:FlxText;
+	var _loadBtnTxt:FlxText;
 	var _closeBtnIcon:FlxSprite;
 	var _prevHov:Bool = false;
 	var _nextHov:Bool = false;
+	var _loadHov:Bool = false;
 	var _closeHov:Bool = false;
+	var _gfxLoadIdle:FlxGraphic;
+	var _gfxLoadHover:FlxGraphic;
+	var _fileDialog:states.editors.content.FileDialogHandler = null;
 	var _hoveredRow:Int = -1;
 
 	var _rowBgs:Array<FlxSprite> = [];
@@ -199,10 +205,26 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		add(hdrTrophy);
 		_boardParts.push(hdrTrophy);
 
-		var hdrTitle = new FlxText(39, 12, 165, Language.getPhrase('leaderboard_title', 'Leaderboard'), 14);
+		var hdrTitle = new FlxText(39, 12, 100, Language.getPhrase('leaderboard_title', 'Leaderboard'), 14);
 		hdrTitle.setFormat(Paths.font('vcr.ttf'), 14, 0xFFF8FAFC, LEFT);
 		add(hdrTitle);
 		_boardParts.push(hdrTitle);
+
+		// Center header pill: Load Replay (between title and pagination)
+		var loadBtnW:Int = 90;
+		var loadBtnH:Int = 22;
+		var loadBtnX:Int = Std.int((134 + (_cardW - 146) - loadBtnW) * 0.5);
+		_gfxLoadIdle = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, loadBtnW, loadBtnH, 11, 0x26277AF7, 0x6660A5FA, 1.0, 0.12));
+		_gfxLoadHover = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, loadBtnW, loadBtnH, 11, 0x52277AF7, 0xCC93C5FD, 1.1, 0.22));
+		_loadBtnBG = new FlxSprite(loadBtnX, 9);
+		if (_gfxLoadIdle != null) _loadBtnBG.loadGraphic(_gfxLoadIdle);
+		_loadBtnBG.antialiasing = true;
+		add(_loadBtnBG);
+		_boardParts.push(_loadBtnBG);
+		_loadBtnTxt = new FlxText(loadBtnX, 14, loadBtnW, Language.getPhrase('leaderboard_load_replay', 'Load Replay'), 9);
+		_loadBtnTxt.setFormat(Paths.font('vcr.ttf'), 9, 0xFFE0F2FE, CENTER);
+		add(_loadBtnTxt);
+		_boardParts.push(_loadBtnTxt);
 
 		var hdrDiv = new FlxSprite(14, HDR_H).makeGraphic(_cardW - 28, 1, 0x24FFFFFF);
 		add(hdrDiv);
@@ -742,10 +764,12 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		var canNext = (_curPage * MAX_ROWS < _totalScores || _curPage * MAX_ROWS < _allRows.length);
 		var pHov = canPrev && FlxG.mouse.overlaps(_prevBtnBG, camRef);
 		var nHov = canNext && FlxG.mouse.overlaps(_nextBtnBG, camRef);
+		var lHov = (_loadBtnBG != null) && FlxG.mouse.overlaps(_loadBtnBG, camRef);
 		var xHov = FlxG.mouse.overlaps(_closeBtnBG, camRef);
 
 		if (pHov != _prevHov) { _prevHov = pHov; _prevBtnBG.loadGraphic(pHov ? _gfxMiniHover : _gfxMiniIdle); }
 		if (nHov != _nextHov) { _nextHov = nHov; _nextBtnBG.loadGraphic(nHov ? _gfxMiniHover : _gfxMiniIdle); }
+		if (lHov != _loadHov) { _loadHov = lHov; if (_loadBtnBG != null) _loadBtnBG.loadGraphic(lHov ? _gfxLoadHover : _gfxLoadIdle); }
 		if (xHov != _closeHov) { _closeHov = xHov; _closeBtnBG.loadGraphic(xHov ? _gfxCloseHover : _gfxCloseIdle); }
 
 		_prevBtnBG.alpha = canPrev ? 1.0 : 0.35;
@@ -818,6 +842,10 @@ class FreeplayReplayCard extends FlxSpriteGroup
 			else if (_popOpen && wHov)
 			{
 				startWatchReplay();
+			}
+			else if (lHov)
+			{
+				openLoadReplayDialog();
 			}
 			else if (pHov)
 			{
@@ -994,9 +1022,119 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		}, reqPeriod);
 	}
 
+	function openLoadReplayDialog()
+	{
+		if (_fileDialog != null && !_fileDialog.completed) return;
+		if (_fileDialog == null) _fileDialog = new states.editors.content.FileDialogHandler();
+		try
+		{
+			var filters:Array<openfl.net.FileFilter> = [
+				new openfl.net.FileFilter('Replay (*.funkinreplay, *.json, *.gz)', 'funkinreplay;json;gz')
+			];
+			_fileDialog.open(null, Language.getPhrase('leaderboard_load_replay', 'Load Replay'), filters, function() {
+				if (_destroyed) return;
+				var rawPath:String = _fileDialog != null ? _fileDialog.path : null;
+				var rawData:String = _fileDialog != null ? _fileDialog.data : null;
+				var parsed:Dynamic = parseReplayFromPickedFile(rawPath, rawData);
+				if (parsed == null)
+				{
+					FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
+					if (_emptyTitleTxt != null)
+					{
+						_emptyTitleTxt.text = Language.getPhrase('leaderboard_invalid_replay', 'INVALID REPLAY FILE');
+						if (_allRows.length == 0) _emptyTitleTxt.visible = true;
+					}
+					return;
+				}
+				FlxG.sound.play(Paths.sound('confirmMenu'), 0.6);
+				if (_onWatchReplay != null)
+					_onWatchReplay(null, parsed);
+			});
+		}
+		catch (_:Dynamic)
+		{
+			FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
+		}
+	}
+
+	static function parseReplayFromPickedFile(filePath:String, textData:String):Dynamic
+	{
+		try
+		{
+			var jsonText:String = null;
+			#if sys
+			if (filePath != null && filePath.length > 0 && sys.FileSystem.exists(filePath))
+			{
+				var bytes = sys.io.File.getBytes(filePath);
+				if (bytes != null && bytes.length >= 2 && bytes.get(0) == 0x1F && bytes.get(1) == 0x8B)
+				{
+					jsonText = inflateGzipBytes(bytes);
+				}
+				else if (bytes != null)
+				{
+					jsonText = bytes.toString();
+				}
+			}
+			#end
+			if (jsonText == null || StringTools.trim(jsonText).length == 0)
+				jsonText = textData;
+			if (jsonText == null || StringTools.trim(jsonText).length == 0)
+				return null;
+			var parsed:Dynamic = haxe.Json.parse(jsonText);
+			if (parsed != null && parsed.replay != null && Std.isOfType(parsed.replay.inputs, Array))
+				parsed = parsed.replay;
+			if (parsed == null || !Std.isOfType(parsed.inputs, Array))
+				return null;
+			return parsed;
+		}
+		catch (_:Dynamic)
+		{
+			return null;
+		}
+	}
+
+	static function inflateGzipBytes(gz:haxe.io.Bytes):String
+	{
+		if (gz == null || gz.length < 18) return null;
+		var pos:Int = 10;
+		var flg:Int = gz.get(3);
+		if ((flg & 0x04) != 0)
+		{
+			if (pos + 2 > gz.length) return null;
+			var xlen:Int = gz.get(pos) | (gz.get(pos + 1) << 8);
+			pos += 2 + xlen;
+		}
+		if ((flg & 0x08) != 0)
+		{
+			while (pos < gz.length && gz.get(pos) != 0) pos++;
+			pos++;
+		}
+		if ((flg & 0x10) != 0)
+		{
+			while (pos < gz.length && gz.get(pos) != 0) pos++;
+			pos++;
+		}
+		if ((flg & 0x02) != 0) pos += 2;
+		if (pos >= gz.length - 8) return null;
+		var rawLen:Int = gz.length - 8 - pos;
+		var deflateData = gz.sub(pos, rawLen);
+		var dec = new haxe.zip.Uncompress(-15);
+		var out = haxe.io.Bytes.alloc(rawLen * 4 + 4096);
+		var res = dec.execute(deflateData, 0, out, 0);
+		dec.close();
+		if (res.done && res.write > 0)
+			return out.sub(0, res.write).toString();
+		return null;
+	}
+
 	override function destroy()
 	{
 		_destroyed = true;
+		if (_fileDialog != null)
+		{
+			try { _fileDialog.destroy(); } catch (_:Dynamic) {}
+			_fileDialog = null;
+		}
 		super.destroy();
 		for (g in _ownedGfxs)
 			Paths.destroyGraphic(g);

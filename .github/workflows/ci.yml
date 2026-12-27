@@ -69,6 +69,7 @@ jobs:
       - name: Syntax check
         run: |
           node --check server.js
+          node --check compatRoutes.js
           node --check accountStore.js
           node --check competitive.js
           node --check competitiveStore.js

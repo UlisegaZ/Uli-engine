@@ -1139,6 +1139,7 @@ class VSliceModCompat
 				strumAssetPath: strumPath,
 				strumScale: sScale,
 				strumIsPixel: (sObj != null && sObj.isPixel == true),
+				strumOffsets: parseVec2(sObj != null ? sObj.offsets : null, 0.0, 0.0),
 				strumStaticPrefixes: [
 					getPref(sData, 'leftStatic', 'arrowLEFT'),
 					getPref(sData, 'downStatic', 'arrowDOWN'),
@@ -6544,8 +6545,20 @@ class VSliceModCompat
 	{
 		if (trimmedSig == null) return '';
 		var lp:Int = trimmedSig.indexOf('(');
-		var rp:Int = trimmedSig.lastIndexOf(')');
-		if (lp < 0 || rp <= lp + 1) return '';
+		if (lp < 0) return '';
+		var depth = 0;
+		var rp = -1;
+		for (i in lp...trimmedSig.length)
+		{
+			var ch = trimmedSig.charAt(i);
+			if (ch == '(') depth++;
+			else if (ch == ')')
+			{
+				depth--;
+				if (depth == 0) { rp = i; break; }
+			}
+		}
+		if (rp <= lp + 1) return '';
 		var inner:String = trimmedSig.substr(lp + 1, rp - lp - 1).trim();
 		if (inner.length == 0) return '';
 		var parts:Array<String> = inner.split(',');
@@ -7095,7 +7108,13 @@ class VSliceModCompat
 						var ctorName = '__vsliceNew_' + ctorIndex;
 						ctorIndex++;
 						var cleanCtorParams:String = extractSanitizedCtorParams(trimmed);
-						out.push(ctorFullSigReg.replace(line, '$1function ' + ctorName + '(' + cleanCtorParams + ')'));
+						var ctorLine = ctorFullSigReg.replace(line, '$1function ' + ctorName + '(' + cleanCtorParams + ')');
+						if (ctorLine.contains('super'))
+						{
+							ctorLine = (~/\bsuper\.[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*;/g).replace(ctorLine, '{};');
+							ctorLine = (~/\bsuper\s*\([^;{}]*\)\s*;/g).replace(ctorLine, '{};');
+						}
+						out.push(ctorLine);
 						continue;
 					}
 					else
@@ -10734,6 +10753,35 @@ class VSliceStageProxy
 	}
 	public var members(get, never):Array<flixel.FlxBasic>;
 	inline function get_members():Array<flixel.FlxBasic> return (states.PlayState.instance != null && states.PlayState.instance.members != null) ? states.PlayState.instance.members : [];
+	public var group(get, never):Dynamic;
+	function get_group():Dynamic
+	{
+		var stageObjs:Array<flixel.FlxBasic> = [];
+		var ps = states.PlayState.instance;
+		if (ps != null && ps.members != null)
+		{
+			for (m in ps.members)
+			{
+				if (m == null || m == ps.uiGroup || m == ps.comboGroup || m == ps.noteGroup) continue;
+				if (VSliceModCompat.vsliceScriptStageObjs.exists(m))
+					stageObjs.push(m);
+			}
+		}
+		var self = this;
+		return {
+			members: stageObjs,
+			iterator: function() return stageObjs.iterator(),
+			remove: function(obj:flixel.FlxBasic, ?splice:Bool = false) {
+				stageObjs.remove(obj);
+				return self.remove(obj, splice == true);
+			},
+			add: function(obj:flixel.FlxBasic) return self.add(obj)
+		};
+	}
+	public function kill():Void {}
+	public function revive():Void {}
+	public function buildStage():Void {}
+	public function resetStage():Void {}
 	private var _cameras:Array<flixel.FlxCamera> = null;
 	public var cameras(get, set):Array<flixel.FlxCamera>;
 	function get_cameras():Array<flixel.FlxCamera>
@@ -13204,7 +13252,14 @@ class VSliceVideoCutscene
 		var ps = states.PlayState.instance;
 		var isEnding = (cutsceneType == 1 || Std.string(cutsceneType).toUpperCase() == 'ENDING');
 		if (isEnding)
+		{
 			ps.endingSong = true;
+			if (ps.isOnlineMatch() || ps.isNotesOnlyMode())
+			{
+				if (!ps._inEndSong) ps.endSong();
+				return;
+			}
+		}
 		var clean = filePath.replace('\\', '/');
 		var dot:Int = clean.lastIndexOf('.');
 		if (dot > 0) clean = clean.substr(0, dot);

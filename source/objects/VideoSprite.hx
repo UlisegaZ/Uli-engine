@@ -26,6 +26,8 @@ class VideoSprite extends FlxSpriteGroup {
 	var _lastCamW:Float = -1;
 	var _lastCamH:Float = -1;
 	var _lastVideoRate:Float = -1;
+	var _shouldLoop:Bool = false;
+	var _loadFailed:Bool = false;
 	public var canSkip(default, set):Bool = false;
 
 	private var videoName:String;
@@ -36,6 +38,7 @@ class VideoSprite extends FlxSpriteGroup {
 		super();
 
 		this.videoName = videoName;
+		this._shouldLoop = (shouldLoop == true);
 		scrollFactor.set();
 		cameras = [FlxG.cameras.list[FlxG.cameras.list.length - 1]];
 
@@ -82,7 +85,11 @@ class VideoSprite extends FlxSpriteGroup {
 		if(canSkip) this.canSkip = true;
 
 		// callbacks
-		if(!shouldLoop) videoSprite.bitmap.onEndReached.add(finishVideo);
+		if(!this._shouldLoop)
+		{
+			videoSprite.bitmap.onEndReached.add(finishVideo);
+			videoSprite.bitmap.onEncounteredError.add(function(_:String) finishVideo());
+		}
 		videoSprite.bitmap.onPlaying.add(function()
 		{
 			if (!alreadyDestroyed && videoSprite != null && videoSprite.bitmap != null && states.PlayState.instance != null)
@@ -118,7 +125,7 @@ class VideoSprite extends FlxSpriteGroup {
 		}
 
 		// start video and adjust resolution to screen size
-		videoSprite.load(videoName, shouldLoop ? ['input-repeat=65545'] : null);
+		_loadFailed = !videoSprite.load(videoName, this._shouldLoop ? ['input-repeat=65545'] : null);
 	}
 
 	override function set_cameras(Value:Array<flixel.FlxCamera>):Array<flixel.FlxCamera>
@@ -356,7 +363,17 @@ class VideoSprite extends FlxSpriteGroup {
 		if (cb != null) cb();
 	}
 
-	public function play() videoSprite?.play();
+	public function play()
+	{
+		if (_loadFailed)
+		{
+			if (!this._shouldLoop) finishVideo();
+			return;
+		}
+		var ok:Bool = (videoSprite != null) ? videoSprite.play() : false;
+		if (!ok && !this._shouldLoop)
+			finishVideo();
+	}
 	public function resume()
 	{
 		holdingTime = 0;

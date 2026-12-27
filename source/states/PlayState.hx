@@ -223,6 +223,12 @@ class PlayState extends MusicBeatState
 	function get_currentChart():Dynamic
 	{
 		return {
+			stage: currentStageId,
+			characters: {
+				player: (SONG != null && SONG.player1 != null) ? SONG.player1 : '',
+				girlfriend: (SONG != null && SONG.gfVersion != null) ? SONG.gfVersion : '',
+				opponent: (SONG != null && SONG.player2 != null) ? SONG.player2 : ''
+			},
 			scrollSpeed: songSpeed,
 			events: backend.VSliceModCompat.activeChartEvents
 		};
@@ -1628,6 +1634,12 @@ class PlayState extends MusicBeatState
 	var storyDifficultyText:String = "";
 	var detailsText:String = "";
 	var detailsPausedText:String = "";
+	static inline function formatDiscordSongState(songTitle:String, diff:String):String
+	{
+		var cleanSong:String = (songTitle != null) ? songTitle : '';
+		var cleanDiff:String = (diff != null) ? diff.trim() : '';
+		return (cleanDiff.length > 0) ? (cleanSong + " (" + cleanDiff + ")") : cleanSong;
+	}
 	#end
 
 	//Achievement shit
@@ -1930,6 +1942,15 @@ class PlayState extends MusicBeatState
 		if (isCnePending)
 		{
 			cne = backend.CNECompact.attachToPlayState(this);
+			#if DISCORD_ALLOWED
+			var cneDiff:String = (cne != null && cne.difficulty != null) ? cne.difficulty.trim() : '';
+			storyDifficultyText = (cneDiff.length > 0) ? cneDiff : Difficulty.getString();
+			if (isStoryMode)
+				detailsText = "Story Mode: " + (WeekData.getCurrentWeek() != null ? WeekData.getCurrentWeek().weekName : '');
+			else
+				detailsText = "Freeplay";
+			detailsPausedText = "Paused - " + detailsText;
+			#end
 			super.create();
 			if (touchHitbox != null) add(touchHitbox);
 			if (touchAuxButtons != null) add(touchAuxButtons);
@@ -3992,11 +4013,20 @@ class PlayState extends MusicBeatState
 	}
 
 	public var videoCutscene:VideoSprite = null;
+	var _endingVideoCutsceneFinished:Bool = false;
+	var _endingVideoReentryBlocked:Bool = false;
+	public var _inEndSong:Bool = false;
 	public function startVideo(name:String, forMidSong:Bool = false, canSkip:Bool = true, loop:Bool = false, playOnLoad:Bool = true)
 	{
-		if (isNotesOnlyMode())
+		if (isNotesOnlyMode() || (!forMidSong && endingSong && isOnlineMatch()))
 		{
-			if (!forMidSong) startAndEnd();
+			if (!forMidSong && !_inEndSong) startAndEnd();
+			return null;
+		}
+		if (!forMidSong && endingSong && _endingVideoCutsceneFinished)
+		{
+			_endingVideoReentryBlocked = true;
+			if (!_inEndSong) startAndEnd();
 			return null;
 		}
 		#if VIDEOS_ALLOWED
@@ -4033,6 +4063,7 @@ class PlayState extends MusicBeatState
 					videoCutscene = null;
 					canPause = true;
 					inCutscene = false;
+					if (endingSong) _endingVideoCutsceneFinished = true;
 					startAndEnd();
 				}
 				videoCutscene.finishCallback = onVideoEnd;
@@ -4066,6 +4097,7 @@ class PlayState extends MusicBeatState
 				videoCutscene = null;
 				canPause = true;
 				inCutscene = false;
+				if (endingSong) _endingVideoCutsceneFinished = true;
 				startAndEnd();
 			}
 		}
@@ -4973,13 +5005,21 @@ class PlayState extends MusicBeatState
 		if(autoUpdateRPC)
 		{
 			var iconName:String = (cne != null && cne.iconP2 != null) ? cne.iconP2.curCharacter : (iconP2 != null ? iconP2.getCharacter() : 'face');
-			DiscordClient.changePresence(detailsText, SONG.song + " (" + storyDifficultyText + ")", iconName, true, songLength);
+			DiscordClient.changePresence(detailsText, formatDiscordSongState(SONG.song, storyDifficultyText), iconName, true, songLength);
 		}
 		#end
 		setOnScripts('songLength', songLength);
 		if (gf != null && gf.vsliceNeneSpeaker != null)
 			gf.vsliceNeneSpeaker.onSongStart();
 		callOnScripts('onSongStart');
+		if (isVSliceSession() && lastStepHit < 0 && !startingSong)
+		{
+			curStep = 0;
+			curBeat = 0;
+			setOnScripts('curStep', 0);
+			setOnScripts('curBeat', 0);
+			stepHit();
+		}
 	}
 
 	private var noteTypes:Array<String> = [];
@@ -9381,7 +9421,7 @@ class PlayState extends MusicBeatState
 		if (!paused && health > 0 && autoUpdateRPC)
 		{
 			var iconName:String = (cne != null && cne.iconP2 != null) ? cne.iconP2.curCharacter : (iconP2 != null ? iconP2.getCharacter() : 'face');
-			DiscordClient.changePresence(detailsPausedText, SONG.song + " (" + storyDifficultyText + ")", iconName);
+			DiscordClient.changePresence(detailsPausedText, formatDiscordSongState(SONG.song, storyDifficultyText), iconName);
 		}
 		#end
 	}
@@ -9400,9 +9440,9 @@ class PlayState extends MusicBeatState
 		var curLen:Float = (cne != null) ? cne.songLength : songLength;
 
 		if (showTime)
-			DiscordClient.changePresence(dText, songTitle + " (" + dDiff + ")", iconName, true, curLen - curPos - ClientPrefs.data.noteOffset);
+			DiscordClient.changePresence(dText, formatDiscordSongState(songTitle, dDiff), iconName, true, curLen - curPos - ClientPrefs.data.noteOffset);
 		else
-			DiscordClient.changePresence(dText, songTitle + " (" + dDiff + ")", iconName);
+			DiscordClient.changePresence(dText, formatDiscordSongState(songTitle, dDiff), iconName);
 		#end
 	}
 
@@ -11216,7 +11256,7 @@ class PlayState extends MusicBeatState
 		if(autoUpdateRPC)
 		{
 			var iconName:String = (cne != null && cne.iconP2 != null) ? cne.iconP2.curCharacter : (iconP2 != null ? iconP2.getCharacter() : 'face');
-			DiscordClient.changePresence(detailsPausedText, SONG.song + " (" + storyDifficultyText + ")", iconName);
+			DiscordClient.changePresence(detailsPausedText, formatDiscordSongState(SONG.song, storyDifficultyText), iconName);
 		}
 		#end
 	}
@@ -11474,7 +11514,7 @@ class PlayState extends MusicBeatState
 				if(autoUpdateRPC)
 				{
 					var iconName:String = (cne != null && cne.iconP2 != null) ? cne.iconP2.curCharacter : (iconP2 != null ? iconP2.getCharacter() : 'face');
-					DiscordClient.changePresence("Game Over - " + detailsText, SONG.song + " (" + storyDifficultyText + ")", iconName);
+					DiscordClient.changePresence("Game Over - " + detailsText, formatDiscordSongState(SONG.song, storyDifficultyText), iconName);
 				}
 				#end
 				isDead = true;
@@ -12656,13 +12696,16 @@ public var transitioning = false;
 		deathCounter = 0;
 		seenCutscene = false;
 
+		_endingVideoReentryBlocked = false;
 		if (backend.VSliceModCompat.isActive())
 		{
 			var songEndEv:Dynamic = { cancelled: false, cancel: function():Void {}, cancelEvent: function():Void {} };
 			songEndEv.cancel = function():Void { songEndEv.cancelled = true; };
 			songEndEv.cancelEvent = songEndEv.cancel;
+			_inEndSong = true;
 			callOnHScript('onSongEnd', [songEndEv]);
-			if (songEndEv.cancelled)
+			_inEndSong = false;
+			if (songEndEv.cancelled && !isOnlineMatch() && !_endingVideoReentryBlocked)
 				return false;
 		}
 
@@ -12671,7 +12714,9 @@ public var transitioning = false;
 		checkForAchievement([weekNoMiss, 'ur_bad', 'ur_good', 'hype', 'two_keys', 'toastie' #if BASE_GAME_FILES, 'debugger' #end]);
 		#end
 
+		_inEndSong = true;
 		var ret:Dynamic = callOnScripts('onEndSong', null, true);
+		_inEndSong = false;
 		if (isOnlineMatch() && !transitioning)
 		{
 			if (!_onlineEndedSent)
@@ -12710,7 +12755,7 @@ public var transitioning = false;
 			}
 			return true;
 		}
-		if(ret != LuaUtils.Function_Stop && !transitioning)
+		if((ret != LuaUtils.Function_Stop || _endingVideoReentryBlocked) && !transitioning)
 		{
 			var songSicks:Int = ratingsData.length > 0 ? ratingsData[0].hits : 0;
 			var songGoods:Int = ratingsData.length > 1 ? ratingsData[1].hits : 0;

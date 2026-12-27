@@ -23,18 +23,24 @@ Every chart is serialized deterministically before hashing so Haxe, Node.js, and
 - `psych_v1` format stores `0..keys-1` as player directly; legacy charts flip by `mustHitSection`.
 - Hash is lowercase hex `SHA-256(UTF-8 canonical JSON)`.
 
-## 2. REST Endpoints
-Auth uses header `x-uli-token: <token>` (never query params).
+## 2. REST Endpoints & Auth Token Handshake
+Auth uses header `x-uli-token: <token>` (never query params for competitive writes).
+Tokens are scoped per server URL on the client so third-party servers never receive another server's session token.
+Over WebSocket (or `http_poll`), the client sends:
+- `hello`: `{ t: "hello", protocol, instanceId, name, skin, platform, version, authToken, deviceId, ... }`
+- `authTokenLogin`: `{ t: "authTokenLogin", token }` (sent automatically after an external `authForm` login returns `{ ok: true, token, account }`).
 
 | Method | Path | Purpose |
 |---|---|---|
+| `GET` | `/api/server/info` | Server metadata, `transports`, `theme`, optional `authForm`, `lobbySlot`, and `customButtons` (fallback: `/api/server-info`; supports `ETag` / `If-None-Match` -> `304 Not Modified`) |
 | `GET` | `/api/competitive/chart/:chartHash` | Chart metadata, `ranked`, and `mirrorUrl` |
-| `GET` | `/api/competitive/leaderboard?chartHash=<h>&page=1&keys=0` | Paginated chart leaderboard (20/page) |
-| `GET` | `/api/competitive/top-players?page=1&category=all|week` | Global FP leaderboard (25/page) |
+| `GET` | `/api/competitive/leaderboard?chartHash=<h>&page=1&keys=0` | Paginated chart leaderboard (20/page; optional `period=all|week|month`, `side=all|bf|dad`) |
+| `GET` | `/api/competitive/top-players?page=1&category=all|week|month` | Global FP leaderboard (25/page) |
 | `GET` | `/api/competitive/replay/:scoreId` | Saved replay JSON |
 | `POST` | `/api/competitive/score/submit` | Submit replay + canonical chart for server-side validation |
 | `POST` | `/api/competitive/mod-index` | Register chart hashes associated with an installed GameBanana or Google Drive mod URL |
 | `POST` | `/api/competitive/mod-match` | Match a local mod's chart hash set (`>= 80%` overlap for multi-song mods, `1:1` for single-song) to a registered `mirrorUrl` |
+| `GET` / `POST` | `/api/competitive/comments` | List or submit comments (`POST /api/competitive/comments/delete` removes own comment) |
 | `POST` | `/api/competitive/report` | Submit a score/comment report |
 
 ## 3. Server-Side Replay Validation

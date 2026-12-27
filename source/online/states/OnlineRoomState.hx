@@ -916,6 +916,7 @@ class OnlineRoomState extends MusicBeatState
 	var asymDescTxt:FlxText;
 	var asymEnableBtn:MiuixButton;
 	var syncModeBtn:MiuixButton;
+	var transferModeBtn:MiuixButton;
 	var streamOptBtn:MiuixButton;
 	var winCondBtn:MiuixButton;
 	var skinsAllowBtn:MiuixButton;
@@ -4016,8 +4017,11 @@ class OnlineRoomState extends MusicBeatState
 					x: cx, y: cy, width: cw, height: ch,
 					globalOffsets: [0.0, 0.0],
 					characterId: cid != null ? cid : '',
+					scrollFactor: { x: 1.0, y: 1.0, set: function(sx:Float, ?sy:Float) {} },
+					getCameraPosition: null,
 					setPosition: null
 				};
+				mc.getCameraPosition = function() return { x: mc.x + mc.width * 0.5, y: mc.y + mc.height * 0.5 };
 				mc.setPosition = function(nx:Float, ny:Float) { mc.x = nx; mc.y = ny; };
 				return mc;
 			};
@@ -4087,6 +4091,8 @@ class OnlineRoomState extends MusicBeatState
 
 			interp.variables.set('FlxSprite', PreviewStageMockSprite);
 			interp.variables.set('FunkinSprite', PreviewStageMockSprite);
+			interp.variables.set('FlxBackdrop', PreviewStageMockBackdrop);
+			interp.variables.set('FlxAxes', { X: 1, Y: 16, XY: 17 });
 			interp.variables.set('FlxText', PreviewStageMockSprite);
 			interp.variables.set('FlxTextBorderStyle', { NONE: 0, SHADOW: 1, OUTLINE: 2, OUTLINE_FAST: 3 });
 			interp.variables.set('FunkinMemory', { cacheTexture: function(?_:Dynamic) {}, cacheSound: function(?_:Dynamic) {}, clearCache: function() {} });
@@ -4116,13 +4122,29 @@ class OnlineRoomState extends MusicBeatState
 			interp.variables.set('Preferences', { downscroll: false, controlsScheme: 'Arrows' });
 			interp.variables.set('FlxMath', flixel.math.FlxMath);
 			interp.variables.set('add', addFn);
-			interp.variables.set('insert', function(_:Dynamic, obj:Dynamic) pushSpr(obj));
+			interp.variables.set('insert', function(pos:Dynamic, obj:Dynamic) {
+				if (Std.isOfType(obj, PreviewStageMockSprite) && pos != null && (Std.isOfType(pos, Int) || Std.isOfType(pos, Float)))
+				{
+					var s:PreviewStageMockSprite = cast obj;
+					if (s.zIndex == 0) s.zIndex = Std.int(pos);
+				}
+				pushSpr(obj);
+			});
 			interp.variables.set('remove', remFn);
 			interp.variables.set('refresh', refreshFn);
+			interp.variables.set('camFollow', {
+				x: 0.0, y: 0.0,
+				setPosition: function(?nx:Dynamic, ?ny:Dynamic) {},
+				getPosition: function() return { x: 0.0, y: 0.0 }
+			});
+			interp.variables.set('dad', mockDad);
+			interp.variables.set('boyfriend', mockBf);
+			interp.variables.set('gf', mockGf);
 			interp.variables.set('this', { add: addFn, remove: remFn, refresh: refreshFn });
 			interp.variables.set('FlxG', {
 				width: 1280, height: 720,
 				onMobile: false,
+				camera: { zoom: 1.0, focusOn: function(?_:Dynamic) {} },
 				sound: { play: function(?_:Dynamic, ?__:Dynamic) return null, music: null },
 				random: {
 					bool: function(?_:Dynamic):Bool return false,
@@ -4153,6 +4175,9 @@ class OnlineRoomState extends MusicBeatState
 				var cr = interp.variables.get('create');
 				if (Reflect.isFunction(cr))
 					try { Reflect.callMethod(null, cr, []); } catch (_:Dynamic) {}
+				var pcr = interp.variables.get('postCreate');
+				if (Reflect.isFunction(pcr))
+					try { Reflect.callMethod(null, pcr, []); } catch (_:Dynamic) {}
 			}
 			if (hxcMeta != null && ~/\bget(?:Boyfriend|Dad)\(\)\s*\.\s*(?:x|y|setPosition)\b/.match(raw))
 			{
@@ -4259,6 +4284,8 @@ class OnlineRoomState extends MusicBeatState
 			var pVsSharedHxc:String = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(root, 'shared/data/stages/$stageId.hxc');
 			var pVsScriptHxc:String = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(root, 'scripts/stages/$stageId.hxc');
 			var pCneXml:String = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(root, 'data/stages/$stageId.xml');
+			var pCneHx:String = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(root, 'data/stages/$stageId.hx');
+			if (pCneHx == null) pCneHx = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(root, 'data/stages/$stageId.hxc');
 			if (pPsych != null || pLua != null || pPsychHx != null)
 			{
 				foundRoot = root;
@@ -4284,7 +4311,7 @@ class OnlineRoomState extends MusicBeatState
 				isVSliceJson = true;
 				break;
 			}
-			if (FileSystem.exists(pCneXml)) { foundRoot = root; stageXmlPath = pCneXml; stageXmlPackRoot = root; break; }
+			if (FileSystem.exists(pCneXml)) { foundRoot = root; stageXmlPath = pCneXml; stageHxcPath = pCneHx; stageXmlPackRoot = root; break; }
 			// also scan Codename engine content/<pack>/data/stages/<stageId>.xml
 			var cDir = '$root/content';
 			if (FileSystem.exists(cDir) && FileSystem.isDirectory(cDir))
@@ -4299,6 +4326,8 @@ class OnlineRoomState extends MusicBeatState
 						{
 							foundRoot = root;
 							stageXmlPath = cx;
+							var chx = '$pk/data/stages/$stageId.hx';
+							if (FileSystem.exists(chx)) stageHxcPath = chx;
 							stageXmlPackRoot = pk;
 							break;
 						}
@@ -4334,18 +4363,31 @@ class OnlineRoomState extends MusicBeatState
 		if (stageXmlPath != null)
 		{
 			var cneData = extractCodenameXmlStage(stageXmlPath);
-			if (cneData == null || cneData.props == null || cneData.props.length == 0) return false;
-			propsList = cneData.props;
-			rawOriginBfX = cneData.bfX;
-			rawOriginBfY = cneData.bfY;
-			rawOriginDadX = cneData.dadX;
-			rawOriginDadY = cneData.dadY;
-			rawOriginGfX = cneData.gfX;
-			rawOriginGfY = cneData.gfY;
-			bfCharScale = cneData.bfScale;
-			dadCharScale = cneData.dadScale;
-			rawDefaultZoom = cneData.defaultZoom;
+			if (cneData != null)
+			{
+				propsList = cneData.props;
+				rawOriginBfX = cneData.bfX;
+				rawOriginBfY = cneData.bfY;
+				rawOriginDadX = cneData.dadX;
+				rawOriginDadY = cneData.dadY;
+				rawOriginGfX = cneData.gfX;
+				rawOriginGfY = cneData.gfY;
+				bfCharScale = cneData.bfScale;
+				dadCharScale = cneData.dadScale;
+				rawDefaultZoom = cneData.defaultZoom;
+			}
 			if (stageXmlPackRoot != null) foundRoot = stageXmlPackRoot;
+			#if HSCRIPT_ALLOWED
+			if ((propsList == null || propsList.length == 0) && stageHxcPath != null)
+			{
+				propsList = extractHxcStageProps(stageHxcPath, stageId, r.song, foundRoot, {
+					bfChar: songChars.p1, dadChar: songChars.p2,
+					bfX: rawOriginBfX, bfY: rawOriginBfY,
+					dadX: rawOriginDadX, dadY: rawOriginDadY
+				});
+			}
+			#end
+			if (propsList == null || propsList.length == 0) return false;
 
 			var bfM = computeNativeCharWorldFeet(modRootOrig, foundRoot, songChars.p1.length > 0 ? songChars.p1 : 'bf', true, true, rawOriginBfX, rawOriginBfY, bfCharScale);
 			var dadM = computeNativeCharWorldFeet(modRootOrig, foundRoot, songChars.p2.length > 0 ? songChars.p2 : 'dad', false, true, rawOriginDadX, rawOriginDadY, dadCharScale);
@@ -4706,7 +4748,7 @@ class OnlineRoomState extends MusicBeatState
 		var isCodenameXmlStage:Bool = (stageXmlPath != null);
 
 		var ordered:Array<Dynamic> = propsList.copy();
-		if (isVSliceJson)
+		if (isVSliceJson || (isCodenameXmlStage && stageHxcPath != null))
 		{
 			ordered.sort(function(a:Dynamic, b:Dynamic):Int
 			{
@@ -6798,14 +6840,17 @@ class OnlineRoomState extends MusicBeatState
 		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 10, 11, camUI);
 		settingsDrawerGroup.add(notesOnlyBtn);
 
-		var drawerModsBtn = OnlineUiKit.styleMiuixPrimary(new MiuixButton(dx + pad + colW + halfGap, r5Y, colW, 32, tr('online_drawer_mods_btn', 'Download Mods'), function()
+		transferModeBtn = new MiuixButton(dx + pad + colW + halfGap, r5Y, colW, 32, tr('online_drawer_transfer_link', 'Transfer: Link (if has)'), function()
 		{
-			PsychUIInputText.focusOn = null;
-			setSettingsDrawerOpen(false);
-			FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
-			MusicBeatState.switchState(new online.states.GameBananaBrowserState(true));
-		}, OnlineUiKit.ACCENT_BLUE, OnlineUiKit.ACCENT_BLUE_HOVER, FlxColor.WHITE, 10, 11, camUI), 10);
-		settingsDrawerGroup.add(drawerModsBtn);
+			if (OnlineManager.room == null) return;
+			var nextMode = (OnlineManager.room.transferMode == 'direct') ? 'link' : 'direct';
+			OnlineManager.updateRoomSettings(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, nextMode);
+			showNotice(nextMode == 'direct'
+				? tr('online_notice_transfer_direct', 'Transfer: Direct — sends directly first; falls back to mod link after 6/6 failed attempts.')
+				: tr('online_notice_transfer_link', 'Transfer: Link (if has) — uses mod download link first when available.'),
+				nextMode == 'direct' ? OnlineUiKit.ACCENT_AMBER_TXT : OnlineUiKit.ACCENT_BLUE_TXT);
+		}, roomInsetCol(), roomHoverCol(), OnlineUiKit.TXT_PRIMARY, 10, 11, camUI);
+		settingsDrawerGroup.add(transferModeBtn);
 
 		// row 6: live room password
 		settingsDrawerGroup.add(OnlineUiKit.makeDivider(dx + pad, r5Y + 38, dw - pad * 2, OnlineUiKit.BORDER_SUBTLE, camUI));
@@ -6854,7 +6899,7 @@ class OnlineRoomState extends MusicBeatState
 		settingsDrawerGroup.add(roomPassClearBtn);
 
 		// style all rule toggle buttons in the drawer with Miuix secondary squircle pills
-		for (btn in [winCondBtn, skinsAllowBtn, modchartsBtn, shadersRuleBtn, sideModeBtn, streamOptBtn, fairPlayBtn, syncModeBtn, notesOnlyBtn])
+		for (btn in [winCondBtn, skinsAllowBtn, modchartsBtn, shadersRuleBtn, sideModeBtn, streamOptBtn, fairPlayBtn, syncModeBtn, notesOnlyBtn, transferModeBtn])
 		{
 			if (btn != null)
 				OnlineUiKit.styleMiuixSecondary(btn, 10);
@@ -11628,6 +11673,18 @@ function spawnIsolatedLobbyChar(
 					notesOnlyOn ? OnlineUiKit.ACCENT_BLUE_TXT : OnlineUiKit.TXT_PRIMARY
 				);
 			}
+			if (transferModeBtn != null)
+			{
+				var isDirect = (r.transferMode == 'direct');
+				transferModeBtn.setText(isDirect
+					? tr('online_drawer_transfer_direct', 'Transfer: Direct')
+					: tr('online_drawer_transfer_link', 'Transfer: Link (if has)'));
+				transferModeBtn.setColors(
+					isDirect ? OnlineUiKit.ACCENT_AMBER_BG : OnlineUiKit.ACCENT_BLUE_BG,
+					isDirect ? OnlineUiKit.BTN_SECONDARY_HOVER : OnlineUiKit.ACCENT_BLUE,
+					isDirect ? OnlineUiKit.ACCENT_AMBER_TXT : OnlineUiKit.ACCENT_BLUE_TXT
+				);
+			}
 			// auto-sync host's gameplay "Turn countdown" setting to all players in the room
 			var hostCd = (ClientPrefs.data.turnCountdown != false);
 			if (_lastSyncedHostTurnCd != hostCd && (r.turnCountdown != false) != hostCd)
@@ -15890,6 +15947,7 @@ private class PreviewStageMockSprite
 	public var anims:Array<Dynamic> = [];
 	public var scale:{x:Float, y:Float, set:Float->?Float->Void};
 	public var scrollFactor:{x:Float, y:Float, set:Float->?Float->Void};
+	public var velocity:{x:Float, y:Float, set:Float->?Float->Void};
 	public var animation:{addByPrefix:String->String->?Int->?Bool->Void, addByIndices:String->String->Dynamic->?String->?Int->?Bool->Void, play:String->?Bool->Void};
 	public var frames(default, set):Dynamic = null;
 
@@ -15912,6 +15970,14 @@ private class PreviewStageMockSprite
 			set: function(sx:Float, ?sy:Float) {
 				self.scrollFactor.x = sx;
 				self.scrollFactor.y = (sy != null) ? sy : sx;
+			}
+		};
+		this.velocity = {
+			x: 0.0,
+			y: 0.0,
+			set: function(vx:Float, ?vy:Float) {
+				self.velocity.x = vx;
+				self.velocity.y = (vy != null) ? vy : vx;
 			}
 		};
 		this.animation = {
@@ -16003,6 +16069,28 @@ private class PreviewStageMockSprite
 			this.height = this.frameHeight * Math.abs(this.scale.y);
 		}
 	}
-	public function screenCenter(?_:Dynamic):PreviewStageMockSprite return this;
+	public function loadSprite(img:Dynamic, ?_:Dynamic, ?__:Dynamic):PreviewStageMockSprite return loadGraphic(img);
+	public function addAnim(name:String, prefix:String, ?fps:Float = 24, ?looped:Bool = false, ?_:Dynamic, ?__:Dynamic, ?___:Dynamic):Void
+	{
+		if (name != null && prefix != null)
+			this.anims.push({name: name, prefix: prefix, fps: fps != null ? Std.int(fps) : 24, loop: looped == true});
+	}
+	public function playAnim(?_:Dynamic, ?__:Dynamic, ?___:Dynamic, ?____:Dynamic, ?_____:Dynamic):Void {}
+	public function screenCenter(?axes:Dynamic):PreviewStageMockSprite
+	{
+		var ax:Int = (axes != null && Std.isOfType(axes, Int)) ? cast axes : 17;
+		if ((ax & 1) != 0) this.x = (1280.0 - this.width) * 0.5;
+		if ((ax & 16) != 0) this.y = (720.0 - this.height) * 0.5;
+		return this;
+	}
+}
+
+private class PreviewStageMockBackdrop extends PreviewStageMockSprite
+{
+	public function new(?img:Dynamic, ?repeatAxes:Dynamic, ?spacingX:Float = 0.0, ?spacingY:Float = 0.0)
+	{
+		super(0, 0);
+		if (img != null) loadGraphic(img);
+	}
 }
 #end

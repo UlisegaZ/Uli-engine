@@ -17,7 +17,7 @@ enum MainMenuColumn {
 class MainMenuState extends MusicBeatState
 {
 	public static var psychEngineVersion:String = '1.0.4'; // This is also used for Discord RPC
-	public static var ulisegasVersion:String = 'v5.5.2';
+	public static var ulisegasVersion:String = 'v5.5.3';
 	public static var curSelected:Int = 0;
 	public static var curColumn:MainMenuColumn = CENTER;
 	var allowMouse:Bool = true; //Turn this off to block mouse movement in menus
@@ -66,14 +66,23 @@ class MainMenuState extends MusicBeatState
 			magenta.updateHitbox();
 			magenta.screenCenter();
 		}
-		if (rightItem != null)
-			rightItem.x = FlxG.width - rightItem.width - 115 - Math.max(0, (FlxG.width - 1280) * 0.25);
-		if (_changelogBtnBg != null && _changelogBtnTxt != null)
+		var alignRightIcon = function(spr:FlxSprite)
 		{
-			_changelogBtnX = FlxG.width - _changelogBtnW - 16;
-			_changelogBtnY = FlxG.height - _changelogBtnH - 14;
-			_changelogBtnBg.setPosition(_changelogBtnX, _changelogBtnY);
-			_changelogBtnTxt.setPosition(_changelogBtnX, _changelogBtnY + 8);
+			if (spr == null) return;
+			FlxTween.cancelTweensOf(spr);
+			spr.alpha = 1;
+			spr.x = FlxG.width - spr.width - 32;
+		};
+		alignRightIcon(leftItem);
+		alignRightIcon(rightItem);
+		#if mobile
+		alignRightIcon(editorsItem);
+		#end
+		if (_changelogBtn != null)
+		{
+			_changelogBtnX = FlxG.width - _changelogBtnW - 18;
+			_changelogBtnY = FlxG.height - _changelogBtnH - 16;
+			_changelogBtn.setPosition(_changelogBtnX, _changelogBtnY);
 		}
 	}
 
@@ -219,22 +228,22 @@ class MainMenuState extends MusicBeatState
 		fnfVer.setFormat(Paths.font("vcr.ttf"), 16, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
 		add(fnfVer);
 
-		// Bottom-right button to open the Changelog popup anytime
-		var clW = 134;
-		var clH = 34;
-		_changelogBtnX = FlxG.width - clW - 16;
-		_changelogBtnY = FlxG.height - clH - 14;
+		// Bottom-right Miuix button to open the Changelog popup anytime
+		var clW = 136;
+		var clH = 36;
+		_changelogBtnX = FlxG.width - clW - 18;
+		_changelogBtnY = FlxG.height - clH - 16;
 		_changelogBtnW = clW;
 		_changelogBtnH = clH;
-		_changelogBtnBg = backend.ui.MiuixUI.makeRoundedSprite(_changelogBtnX, _changelogBtnY, clW, clH, 0xFFFFFFFF, 9, 0xFF07080F, 2.2);
-		_changelogBtnBg.color = 0xFF141A2C;
-		_changelogBtnBg.alpha = 0.92;
-		_changelogBtnBg.scrollFactor.set();
-		add(_changelogBtnBg);
-		_changelogBtnTxt = new FlxText(_changelogBtnX, _changelogBtnY + 8, clW, "Changelog", 15);
-		_changelogBtnTxt.scrollFactor.set();
-		_changelogBtnTxt.setFormat(Paths.font("vcr.ttf"), 15, FlxColor.WHITE, CENTER, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
-		add(_changelogBtnTxt);
+		_changelogBtn = new backend.ui.MiuixUI.MiuixButton(
+			_changelogBtnX, _changelogBtnY, clW, clH,
+			"Changelog",
+			openChangelogModal,
+			0xDC121622, 0xEE277AF7, 0xFFFFFFFF, 18, 14, FlxG.camera
+		);
+		online.OnlineUiKit.styleModernButton(_changelogBtn, 0xDC121622, 0xEE277AF7, 0x55FFFFFF, 0xFFFFFFFF, 18);
+		_changelogBtn.scrollFactor.set();
+		add(_changelogBtn);
 		changeItem();
 		online.OnlineManager.connectQuietMain();
 		#if sys
@@ -278,13 +287,11 @@ class MainMenuState extends MusicBeatState
 		FlxG.camera.follow(camFollow, null, 0.15);
 	}
 
-	var _changelogBtnBg:FlxSprite = null;
-	var _changelogBtnTxt:FlxText = null;
+	var _changelogBtn:backend.ui.MiuixUI.MiuixButton = null;
 	var _changelogBtnX:Float = 0;
 	var _changelogBtnY:Float = 0;
 	var _changelogBtnW:Float = 0;
 	var _changelogBtnH:Float = 0;
-	var _changelogBtnHovered:Bool = false;
 
 	function openChangelogModal()
 	{
@@ -395,22 +402,14 @@ class MainMenuState extends MusicBeatState
 				#end
 				timeNotMoving = 0;
 
-				// check bottom-right changelog button first so clicking it never triggers a menu option behind it
-				if (_changelogBtnBg != null && _changelogBtnW > 0)
+				// Ignore clicks over bottom-right Miuix changelog button so it never triggers an item behind it
+				if (_changelogBtn != null && _changelogBtnW > 0
+					&& ptrX >= _changelogBtnX && ptrX <= _changelogBtnX + _changelogBtnW
+					&& ptrY >= _changelogBtnY && ptrY <= _changelogBtnY + _changelogBtnH)
 				{
-					var overCl = (ptrX >= _changelogBtnX && ptrX <= _changelogBtnX + _changelogBtnW
-						&& ptrY >= _changelogBtnY && ptrY <= _changelogBtnY + _changelogBtnH);
-					if (overCl != _changelogBtnHovered)
-					{
-						_changelogBtnHovered = overCl;
-						_changelogBtnBg.color = overCl ? 0xFF2A7CF8 : 0xFF141A2C;
-						_changelogBtnBg.alpha = overCl ? 1.0 : 0.92;
-					}
-					if (overCl && pointerPressed)
-					{
+					if (pointerPressed)
 						openChangelogModal();
-						return;
-					}
+					return;
 				}
 
 				var hitCol:MainMenuColumn = CENTER;

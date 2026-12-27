@@ -6,6 +6,10 @@ import flixel.group.FlxGroup;
 
 class OnlineServerExt
 {
+	public static var srvSlot:Dynamic = null;
+	public static var srvViewData:Dynamic = null;
+	public static var onUiViewUpdated:Dynamic->Void = null;
+
 	public static function computeClientSig(ver:String, commitShort:String, srcHash:String, plat:String):String
 	{
 		return '';
@@ -88,4 +92,10 @@ class OnlineServerExt
 	public static function onTransferDiag(kind:String, summary:String, details:String) {}
 
 	public static function onEngineDiag(kind:String, summary:String, details:String) {}
+
+	public static function requestUiView(tab:String, q:String):Void {}
+
+	public static function sendUiAct(act:String, ref:String, input:String, tab:String, q:String):Void {}
+
+	public static function sendUiSet(id:String, val:Bool):Void {}
 }

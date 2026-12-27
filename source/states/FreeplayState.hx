@@ -1281,6 +1281,40 @@ class FreeplayState extends MusicBeatState
 			SCORE_CARD_W,
 			function(_row:online.competitive.CompetitiveClient.CompetitiveScoreRow, rep:Dynamic) {
 				if (subState != null || rep == null) return;
+				if (_row == null && rep.song != null)
+				{
+					var wantSong:String = backend.Paths.formatToSongPath(Std.string(rep.song));
+					var wantDiff:String = (rep.difficulty != null) ? StringTools.trim(Std.string(rep.difficulty)).toLowerCase() : '';
+					if (wantSong.length > 0 && songs != null && songs.length > 0)
+					{
+						var matchedIdx:Int = -1;
+						for (si in 0...songs.length)
+						{
+							if (songs[si] == null) continue;
+							if (backend.Paths.formatToSongPath(songs[si].songName) == wantSong)
+							{
+								matchedIdx = si;
+								break;
+							}
+						}
+						if (matchedIdx >= 0 && matchedIdx != curSelected)
+						{
+							curSelected = matchedIdx;
+							changeSelection(0, false);
+							if (wantDiff.length > 0 && backend.Difficulty.list != null)
+							{
+								for (di in 0...backend.Difficulty.list.length)
+								{
+									if (StringTools.trim(backend.Difficulty.list[di]).toLowerCase() == wantDiff)
+									{
+										curDifficulty = di;
+										break;
+									}
+								}
+							}
+						}
+					}
+				}
 				online.competitive.CompetitiveReplay.activeReplayData = rep;
 				online.competitive.CompetitiveReplay.pendingPlayMode = true;
 				if (!acceptSelectedSong())

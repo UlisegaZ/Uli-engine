@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('crypto');
+
 const MAX_WALL_MESSAGES = 30;
 const WALL_MAX_LEN = 240;
 const WALL_COOLDOWN_MS = 8000;
@@ -64,6 +66,31 @@ function createCompatHandler({ accountStore, competitiveStore, checkIpRateLimit,
     res.end(JSON.stringify(obj));
   }
 
+  function sendJsonWithEtag(req, res, status, obj, cacheControl = 'public, max-age=60, must-revalidate') {
+    const body = JSON.stringify(obj);
+    const etag = '"' + crypto.createHash('sha256').update(body).digest('hex').slice(0, 32) + '"';
+    if (status === 200) {
+      const inm = String(req.headers['if-none-match'] || '').trim();
+      if (inm) {
+        const matched = inm.split(',').some((tok) => {
+          const t = tok.trim().replace(/^W\//i, '');
+          return t === '*' || t === etag;
+        });
+        if (matched) {
+          res.writeHead(304, { ETag: etag, 'Cache-Control': cacheControl });
+          res.end();
+          return;
+        }
+      }
+    }
+    res.writeHead(status, {
+      'Content-Type': 'application/json',
+      ETag: etag,
+      'Cache-Control': cacheControl
+    });
+    res.end(body);
+  }
+
   function getAuthAccount(req) {
     const uliTok = String(req.headers['x-uli-token'] || '').trim();
     if (uliTok) return accountStore.verifyToken(uliTok);
@@ -83,21 +110,77 @@ function createCompatHandler({ accountStore, competitiveStore, checkIpRateLimit,
     return null;
   }
 
+  function sanitizeButtonDescriptor(rawBtn) {
+    if (!rawBtn || !rawBtn.id || !rawBtn.label) return null;
+    if (!['openUrl', 'showToast', 'sendPacket', 'uiView', 'postEndpoint', 'installMod'].includes(rawBtn.action)) return null;
+    const tgt = (rawBtn.action === 'openUrl' || rawBtn.action === 'installMod')
+      ? sanitizeHttpsUrl(rawBtn.target, rawBtn.action === 'installMod' ? 500 : 300)
+      : sanitizePlainText(rawBtn.target || '', 240);
+    if (rawBtn.action === 'openUrl' && !tgt) return null;
+    if (rawBtn.action === 'postEndpoint' && !tgt.startsWith('/api/')) return null;
+    if (rawBtn.action === 'installMod' && !tgt) return null;
+    const rawSha = rawBtn.sha256 != null ? String(rawBtn.sha256).trim().toLowerCase() : '';
+    if (rawBtn.action === 'installMod' && rawSha && !/^[0-9a-f]{64}$/.test(rawSha)) return null;
+    const out = {
+      id: sanitizePlainText(rawBtn.id, 40),
+      label: sanitizePlainText(rawBtn.label, 28),
+      action: rawBtn.action,
+      target: tgt
+    };
+    if (rawBtn.action === 'installMod' && rawSha) out.sha256 = rawSha;
+    return out;
+  }
+
   function buildServerInfo() {
-    const authModes = ['password'];
-    if (legacyBasicEnabled) authModes.push('legacy_basic');
+    let customButtons = [];
+    try {
+      const parsedBtns = JSON.parse(process.env.SERVER_CUSTOM_BUTTONS_JSON || '[]');
+      if (Array.isArray(parsedBtns)) {
+        customButtons = parsedBtns.slice(0, 256).map(sanitizeButtonDescriptor).filter(Boolean);
+      }
+    } catch (_) {}
+
+    let allowedModHosts = [];
+    try {
+      const rawHosts = JSON.parse(process.env.SERVER_ALLOWED_MOD_HOSTS_JSON || '[]');
+      if (Array.isArray(rawHosts)) {
+        allowedModHosts = rawHosts
+          .map((h) => String(h || '').trim().toLowerCase().replace(/^\*\./, '').replace(/\.+$/, ''))
+          .filter((h) => h.length > 0 && h.length <= 180 && h.includes('.') && /^[a-z0-9.-]+$/.test(h) && !h.includes('..') && h !== 'localhost')
+          .slice(0, 64);
+      }
+    } catch (_) {}
+
+    let authForm = null;
+    try {
+      const rawForm = process.env.SERVER_AUTH_FORM_JSON ? JSON.parse(process.env.SERVER_AUTH_FORM_JSON) : null;
+      if (rawForm && typeof rawForm === 'object' && Array.isArray(rawForm.fields) && rawForm.fields.length > 0) {
+        authForm = rawForm;
+      }
+    } catch (_) {}
+
+    let lobbySlot = null;
+    try {
+      const rawSlot = process.env.SERVER_LOBBY_SLOT_JSON ? JSON.parse(process.env.SERVER_LOBBY_SLOT_JSON) : null;
+      lobbySlot = sanitizeButtonDescriptor(rawSlot);
+    } catch (_) {}
+
     return {
       ok: true,
       name: sanitizePlainText(process.env.SERVER_NAME || 'Uli Online Server', 64),
       description: sanitizePlainText(process.env.SERVER_DESCRIPTION || 'Community Uli Engine server', 200),
       protocol: protocolVersion,
+      transports: process.env.ENABLE_HTTP_POLL === '1' ? ['websocket', 'http_poll'] : ['websocket'],
       theme: {
         accent: sanitizeHexColor(process.env.SERVER_THEME_ACCENT, '#3b82f6'),
         background: sanitizeHexColor(process.env.SERVER_THEME_BG, '#0b0e18')
       },
       rulesUrl: sanitizeHttpsUrl(process.env.SERVER_RULES_URL),
       modsSearchUrl: sanitizeHttpsUrl(process.env.SERVER_MODS_SEARCH_URL),
-      authModes,
+      allowedModHosts,
+      authForm,
+      lobbySlot,
+      customButtons,
       features: {
         periods: ['all', 'week', 'month'],
         sideFilter: true,
@@ -125,9 +208,9 @@ function createCompatHandler({ accountStore, competitiveStore, checkIpRateLimit,
       return true;
     };
 
-    if (req.method === 'GET' && pathname === '/api/server-info') {
+    if (req.method === 'GET' && (pathname === '/api/server/info' || pathname === '/api/server-info')) {
       if (!rl('compatRead', 60, 60000)) return true;
-      send(res, 200, buildServerInfo());
+      sendJsonWithEtag(req, res, 200, buildServerInfo());
       return true;
     }
 

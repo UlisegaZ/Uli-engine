@@ -112,6 +112,7 @@ private typedef LanRoom =
 	var hostNoteColorScope:String;
 	var winCondition:String;
 	var syncMode:String;
+	var transferMode:String;
 	var streamOptimized:Bool;
 	var streamOptExtreme:Bool;
 	var inGame:Bool;
@@ -492,6 +493,7 @@ class LanLocalServer
 				hostNoteColorScope: room.hostNoteColorScope,
 				winCondition: room.winCondition,
 				syncMode: room.syncMode,
+				transferMode: room.transferMode != null ? room.transferMode : 'link',
 				streamOptimized: room.streamOptimized,
 				streamOptExtreme: room.streamOptExtreme,
 				inGame: room.inGame,
@@ -1048,6 +1050,7 @@ class LanLocalServer
 					hostNoteColorScope: (msg.hostNoteColorScope == 'Mods Only' || msg.hostNoteColorScope == 'Base Game Only') ? Std.string(msg.hostNoteColorScope) : 'All',
 					winCondition: winCond,
 					syncMode: syncMode,
+					transferMode: (msg.transferMode == 'direct') ? 'direct' : 'link',
 					streamOptimized: msg.streamOptimized == true,
 					streamOptExtreme: (msg.streamOptimized == true) && (msg.streamOptExtreme == true),
 					inGame: false,
@@ -1268,6 +1271,7 @@ class LanLocalServer
 				if (msg.allowSkins != null) room.allowSkins = (msg.allowSkins == true);
 				if (msg.disableModcharts != null) room.disableModcharts = (msg.disableModcharts == true);
 				if (msg.notesOnly != null) room.notesOnly = (msg.notesOnly == true);
+				if (msg.transferMode != null) room.transferMode = (Std.string(msg.transferMode) == 'direct') ? 'direct' : 'link';
 				if (msg.turnCountdown != null) room.turnCountdown = (msg.turnCountdown == true);
 				if (msg.fairPlayLock != null) room.fairPlayLock = (msg.fairPlayLock == true);
 				if (msg.shadersPolicy != null)
@@ -1644,6 +1648,7 @@ class LanLocalServer
 					modFolder: room.modFolder,
 					fileCount: indices.length,
 					syncMode: room.syncMode,
+					transferMode: room.transferMode != null ? room.transferMode : 'link',
 					streamOptimized: room.streamOptimized,
 					streamOptExtreme: room.streamOptExtreme,
 					isBaseSong: room.isBaseSong
@@ -1655,6 +1660,7 @@ class LanLocalServer
 					guestName: c.name,
 					modFolder: room.modFolder,
 					syncMode: room.syncMode,
+					transferMode: room.transferMode != null ? room.transferMode : 'link',
 					streamOptimized: room.streamOptimized,
 					streamOptExtreme: room.streamOptExtreme,
 					files: indices
@@ -1842,6 +1848,7 @@ class LanLocalServer
 					portKeys: room.portKeys,
 					overchart: room.overchart,
 					syncMode: room.syncMode,
+					transferMode: room.transferMode != null ? room.transferMode : 'link',
 					streamOptimized: room.streamOptimized,
 					streamOptExtreme: room.streamOptExtreme,
 					noFail: room.noFail,
