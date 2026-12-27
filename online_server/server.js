@@ -1790,7 +1790,7 @@ function handleJsonMessage(client, msg) {
         }
 
         // 2. Restrict server strictly to official Uli Engine v5.5.2+ build commit + sourceHash
-        if (!isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) && !matchesDraftBetaAllowlist(rawVersion, rawCommit, rawSourceHash)) {
+        if ((process.env.REQUIRE_BUILD_SIG !== '0' && !isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) && !matchesDraftBetaAllowlist(rawVersion, rawCommit, rawSourceHash)) || (process.env.REQUIRE_BUILD_SIG === '0' && !isSupportedClientVersion(rawVersion))) {
           sendJson(client.ws, {
             t: 'error',
             code: 'OUTDATED_VERSION',
