@@ -96,10 +96,9 @@ function formatVersionLabel(v) {
 
 const REQUIRE_BUILD_SIG = false;
 const OFFICIAL_RELEASE_SOURCE_HASHES = [
-  '269b88f4efee707128afe7030e8c437516e2a2db89eae1a358c1939257db6cb9', // v5.5.2 Linux + Android (cf97e7fc / 9aa5bf87)
-  'f2afff33522b105b0aadd7ae7d949c5c2c31a3fef51f8c284b62bbb04281f3b7'  // v5.5.2 Windows (d5b37b17 / 7301fad8)
+  '1e9e4f68e88f44fbbad3971fb261714d1639d415f13d462f15e2227f989eabf3' // v5.5.3 Windows + Linux + Android (f99136be / a16bed04)
 ];
-const OFFICIAL_RELEASE_COMMITS = ['cf97e7fc', 'd5b37b17', '9aa5bf87', '7301fad8'];
+const OFFICIAL_RELEASE_COMMITS = ['f99136be', 'a16bed04'];
 
 function isSupportedClientVersion(rawVersion) {
   const clean = normalizeVersionKey(rawVersion);
@@ -108,7 +107,7 @@ function isSupportedClientVersion(rawVersion) {
   const major = parseInt(m[1], 10);
   const minor = parseInt(m[2], 10);
   const patch = m[3] !== undefined ? parseInt(m[3], 10) : 0;
-  return major > 5 || (major === 5 && (minor > 5 || (minor === 5 && patch >= 2)));
+  return major > 5 || (major === 5 && (minor > 5 || (minor === 5 && patch >= 3)));
 }
 
 function isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) {
@@ -1789,14 +1788,14 @@ function handleJsonMessage(client, msg) {
           }
         }
 
-        // 2. Restrict server strictly to official Uli Engine v5.5.2+ build commit + sourceHash
+        // 2. Restrict server strictly to official Uli Engine v5.5.3+ build commit + sourceHash
         if ((process.env.REQUIRE_BUILD_SIG !== '0' && !isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) && !matchesDraftBetaAllowlist(rawVersion, rawCommit, rawSourceHash)) || (process.env.REQUIRE_BUILD_SIG === '0' && !isSupportedClientVersion(rawVersion))) {
           sendJson(client.ws, {
             t: 'error',
             code: 'OUTDATED_VERSION',
-            message: `Update required! Only official Uli Engine v5.5.2 or newer builds can connect to Ulisegas Online (your build: ${rawVersion || 'unknown'}). Please update from the Main Menu.`
+            message: `Update required! Only official Uli Engine v5.5.3 or newer builds can connect to Ulisegas Online (your build: ${rawVersion || 'unknown'}). Please update from the Main Menu.`
           });
-          setTimeout(() => { try { client.ws.close(4001, 'Outdated or unverified build (requires v5.5.2+)'); } catch (_) {} }, 800);
+          setTimeout(() => { try { client.ws.close(4001, 'Outdated or unverified build (requires v5.5.3+)'); } catch (_) {} }, 800);
           return;
         }
 
