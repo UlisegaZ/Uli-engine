@@ -1,7 +1,7 @@
 package online.competitive;
 
 /**
- * Psych Online FP v4 calculation (exact songDensity-based formula).
+ * FP v4 calculation (exact songDensity-based formula).
  */
 class FunkinPoints
 {

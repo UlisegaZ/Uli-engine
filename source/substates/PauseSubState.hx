@@ -31,6 +31,7 @@ class PauseSubState extends MusicBeatSubstate
 
 	public static var songName:String = null;
 	public static var musicSuffix:String = null;
+	public static var MUSIC_FINAL_VOLUME:Float = 0.75;
 	var pauseCam:FlxCamera;
 	private var pauseAuxButtons:mobile.TouchAuxButtons = null;
 	private var cnePauseScript:backend.CNECompact.CneHScript = null;
@@ -101,17 +102,30 @@ class PauseSubState extends MusicBeatSubstate
 		difficultyChoices.push('BACK');
 
 		pauseMusic = new FlxSound();
+		var pauseMusicTargetVol:Float = 0.5;
+		var pauseMusicFadeRate:Float = 0.01;
 		if (!isOnline)
 		{
 			try
 			{
 				var pauseSong:String = getPauseSong();
-				if(pauseSong != null) pauseMusic.loadEmbedded(Paths.music(pauseSong), true, true);
+				if(pauseSong != null)
+				{
+					pauseMusic.loadEmbedded(Paths.music(pauseSong), true, true);
+					if (PlayState.instance != null && PlayState.instance.isVSliceSession())
+					{
+						var isCustomVsPause = (musicSuffix != null && musicSuffix.length > 0 && pauseSong.indexOf('breakfast$musicSuffix') >= 0);
+						pauseMusicTargetVol = isCustomVsPause ? 1.0 : 0.75;
+						pauseMusicFadeRate = isCustomVsPause ? 0.25 : 0.15;
+					}
+				}
 			}
 			catch(e:Dynamic) {}
 			pauseMusic.volume = 0;
 			pauseMusic.play(false, FlxG.random.int(0, Std.int(pauseMusic.length / 2)));
 		}
+		_pauseMusicTargetVol = pauseMusicTargetVol;
+		_pauseMusicFadeRate = pauseMusicFadeRate;
 
 		FlxG.sound.list.add(pauseMusic);
 
@@ -247,6 +261,8 @@ class PauseSubState extends MusicBeatSubstate
 		return (formattedSongName != '') ? formattedSongName : formattedPauseMusic;
 	}
 
+	var _pauseMusicTargetVol:Float = 0.5;
+	var _pauseMusicFadeRate:Float = 0.01;
 	var holdTime:Float = 0;
 	var cantUnpause:Float = 0.15;
 	var swipeActive:Bool = false;
@@ -255,8 +271,8 @@ class PauseSubState extends MusicBeatSubstate
 	override function update(elapsed:Float)
 	{
 		cantUnpause -= elapsed;
-		if (pauseMusic.volume < 0.5)
-			pauseMusic.volume += 0.01 * elapsed;
+		if (pauseMusic.volume < _pauseMusicTargetVol)
+			pauseMusic.volume = Math.min(_pauseMusicTargetVol, pauseMusic.volume + _pauseMusicFadeRate * elapsed);
 
 		super.update(elapsed);
 		if (cnePauseScript != null)

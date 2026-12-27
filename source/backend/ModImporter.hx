@@ -136,8 +136,239 @@ class ModImporter
 		catch (_:Dynamic) {}
 	}
 	#elseif desktop
+	#if linux
+	static var _linuxPickerActive:Bool = false;
+	static var _linuxOnUpdateHooked:Bool = false;
+	static var _linuxCloseHooked:Bool = false;
+	static var _linuxProcMutex:Mutex = new Mutex();
+	static var _linuxPickerProc:Process = null;
+
+	static function _onLinuxAppUpdate(_:Int):Void
+	{
+		pollMainThreadCallbacks();
+	}
+
+	static function _killActiveLinuxPicker():Void
+	{
+		_linuxProcMutex.acquire();
+		var p = _linuxPickerProc;
+		_linuxPickerProc = null;
+		_linuxProcMutex.release();
+		if (p != null)
+		{
+			try { p.kill(); } catch (_:Dynamic) {}
+			try { p.close(); } catch (_:Dynamic) {}
+		}
+	}
+
+	public static function openLinuxFileDialog(isSave:Bool, filterExts:String, defaultName:String, title:String,
+		onPicked:String->Void, onCancelled:Void->Void, onError:String->Void):Bool
+	{
+		if (_linuxPickerActive)
+			return true;
+
+		if (lime.app.Application.current != null)
+		{
+			if (!_linuxOnUpdateHooked)
+			{
+				_linuxOnUpdateHooked = true;
+				lime.app.Application.current.onUpdate.add(_onLinuxAppUpdate);
+			}
+			if (!_linuxCloseHooked && lime.app.Application.current.window != null)
+			{
+				_linuxCloseHooked = true;
+				lime.app.Application.current.window.onClose.add(_killActiveLinuxPicker);
+			}
+		}
+
+		_linuxPickerActive = true;
+		var prevAutoPause:Bool = flixel.FlxG.autoPause;
+		flixel.FlxG.autoPause = false;
+
+		var safeTitle:String = (title != null && title.trim().length > 0) ? title.trim() : (isSave ? 'Save File' : 'Open File');
+		var safeDefault:String = (defaultName != null) ? defaultName.trim() : '';
+		var exts:Array<String> = [];
+		if (filterExts != null && filterExts.trim().length > 0)
+		{
+			for (raw in filterExts.split(','))
+			{
+				var e = raw.trim().toLowerCase().replace('*.', '');
+				while (e.startsWith('.')) e = e.substr(1);
+				if (e.length > 0 && !exts.contains(e)) exts.push(e);
+			}
+		}
+
+		Thread.create(function() {
+			var resultPath:String = null;
+			var cancelled:Bool = false;
+			var errMsg:String = null;
+			var anyWorked:Bool = false;
+			var anyToolFound:Bool = false;
+
+			try
+			{
+				var home:String = Sys.getEnv('HOME');
+				var startDir:String = (home != null && home.length > 0 && FileSystem.exists(home)) ? home : Sys.getCwd();
+				if (!isSave)
+				{
+					var dl:String = Path.join([startDir, 'Downloads']);
+					if (FileSystem.exists(dl) && FileSystem.isDirectory(dl))
+						startDir = dl;
+				}
+				var startPath:String = (safeDefault.length > 0) ? Path.join([startDir, Path.withoutDirectory(safeDefault)]) : startDir;
+
+				var desk:String = (((Sys.getEnv('XDG_CURRENT_DESKTOP') != null) ? Sys.getEnv('XDG_CURRENT_DESKTOP') : '')
+					+ ' '
+					+ ((Sys.getEnv('XDG_SESSION_DESKTOP') != null) ? Sys.getEnv('XDG_SESSION_DESKTOP') : '')).toLowerCase();
+				var preferKde:Bool = desk.indexOf('kde') >= 0 || desk.indexOf('plasma') >= 0;
+
+				var order:Array<String> = preferKde ? ['kdialog', 'zenity', 'qarma'] : ['zenity', 'kdialog', 'qarma'];
+				var envBase:Array<String> = [
+					'-u', '__NV_PRIME_RENDER_OFFLOAD',
+					'-u', '__GLX_VENDOR_LIBRARY_NAME',
+					'-u', '__VK_LAYER_NV_optimus',
+					'-u', 'DRI_PRIME'
+				];
+
+				var kPatterns:Array<String> = [for (e in exts) '*.$e'];
+				var zPatterns:Array<String> = [];
+				for (e in exts)
+				{
+					zPatterns.push('*.$e');
+					var up = e.toUpperCase();
+					if (up != e) zPatterns.push('*.$up');
+				}
+
+				for (tool in order)
+				{
+					var chk = runProcessNoWindow('which', [tool]);
+					if (chk.code != 0 || chk.stdout.trim().length == 0)
+						continue;
+					anyToolFound = true;
+
+					var args:Array<String> = envBase.copy();
+					if (tool == 'kdialog')
+					{
+						args.push('kdialog');
+						args.push('--title');
+						args.push(safeTitle);
+						args.push(isSave ? '--getsavefilename' : '--getopenfilename');
+						args.push(isSave ? startPath : startDir);
+						if (kPatterns.length > 0)
+							args.push(kPatterns.join(' '));
+					}
+					else
+					{
+						if (tool == 'zenity')
+							args.push('GSK_RENDERER=cairo');
+						args.push(tool);
+						args.push('--file-selection');
+						args.push('--title=' + safeTitle);
+						if (isSave)
+						{
+							args.push('--save');
+							args.push('--filename=' + startPath);
+						}
+						else
+						{
+							args.push('--filename=' + (startDir.endsWith('/') ? startDir : (startDir + '/')));
+						}
+						if (zPatterns.length > 0)
+						{
+							args.push('--file-filter=Supported | ' + zPatterns.join(' '));
+							args.push('--file-filter=All files | *');
+						}
+					}
+
+					var proc:Process = null;
+					var outText:String = '';
+					var code:Int = -1;
+					try
+					{
+						proc = new Process('env', args);
+						_linuxProcMutex.acquire();
+						_linuxPickerProc = proc;
+						_linuxProcMutex.release();
+
+						try { outText = proc.stdout.readAll().toString(); } catch (_:Dynamic) {}
+						try { code = proc.exitCode(); } catch (_:Dynamic) { code = -1; }
+					}
+					catch (_:Dynamic)
+					{
+						code = -1;
+					}
+					_linuxProcMutex.acquire();
+					if (_linuxPickerProc == proc) _linuxPickerProc = null;
+					_linuxProcMutex.release();
+					if (proc != null)
+						try { proc.close(); } catch (_:Dynamic) {}
+
+					if (code == 0)
+					{
+						anyWorked = true;
+						var picked:String = '';
+						for (line in outText.replace('\r', '').split('\n'))
+						{
+							var trimmed = line.trim();
+							if (trimmed.length > 0)
+							{
+								picked = trimmed;
+								break;
+							}
+						}
+						if (picked.length > 0)
+							resultPath = picked;
+						else
+							cancelled = true;
+						break;
+					}
+					else if (code == 1)
+					{
+						anyWorked = true;
+						cancelled = true;
+						break;
+					}
+				}
+
+				if (!anyWorked)
+				{
+					errMsg = anyToolFound
+						? 'Linux file dialog failed to open.'
+						: 'No file dialog tool found (install kdialog or zenity).';
+				}
+			}
+			catch (e:Dynamic)
+			{
+				errMsg = 'Could not open file dialog: $e';
+			}
+
+			queueMainThread(function() {
+				_linuxPickerActive = false;
+				flixel.FlxG.autoPause = prevAutoPause;
+				if (errMsg != null)
+				{
+					if (onError != null) onError(errMsg);
+				}
+				else if (cancelled || resultPath == null || resultPath.length == 0)
+				{
+					if (onCancelled != null) onCancelled();
+				}
+				else
+				{
+					if (onPicked != null) onPicked(resultPath);
+				}
+			});
+		});
+		return true;
+	}
+	#end
+
 	public static function startPicker(onPicked:String->Void, onCancelled:Void->Void, onError:String->Void)
 	{
+		#if linux
+		openLinuxFileDialog(false, 'zip,rar,7z', null, Language.getPhrase('import_mod_dialog_title', 'Import Mod Archive (.zip / .rar)'), onPicked, onCancelled, onError);
+		return;
+		#end
 		try
 		{
 			var dlg = new FileDialog();

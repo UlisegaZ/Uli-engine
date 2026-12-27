@@ -470,6 +470,7 @@ class FreeplayState extends MusicBeatState
 	var previewPending:Bool = false;
 	var previewLoadId:Int = 0;
 	var _replayPreviewCard:online.competitive.FreeplayReplayCard = null;
+	var _gainToast:online.competitive.FreeplayGainToast = null;
 	var _rankPopupShown:Bool = false;
 	var _replayLookupGen:Int = 0;
 	var _verifiedModChecks:Map<String, Bool> = new Map<String, Bool>();
@@ -2610,7 +2611,7 @@ class FreeplayState extends MusicBeatState
 	function refreshAlbumArt()
 	{
 		if (albumArtSpr == null) return;
-		var hide:Bool = isPickerSelectMode() || (player != null && player.playingMusic) || isCurrentRandom() || curSelected < 0 || curSelected >= songs.length;
+		var hide:Bool = modchartSelectMode || (player != null && player.playingMusic) || isCurrentRandom() || curSelected < 0 || curSelected >= songs.length;
 		if (hide)
 		{
 			_albumHasArt = false;
@@ -2725,7 +2726,7 @@ class FreeplayState extends MusicBeatState
 	function layoutAlbumArt(cardX:Float, targetY:Float)
 	{
 		if (albumArtSpr == null) return;
-		var hide:Bool = !_albumHasArt || isPickerSelectMode() || (player != null && player.playingMusic) || isCurrentRandom();
+		var hide:Bool = !_albumHasArt || modchartSelectMode || (player != null && player.playingMusic) || isCurrentRandom();
 		albumArtSpr.visible = !hide;
 		if (albumTitleSpr != null) albumTitleSpr.visible = !hide && (_albumTitleOwnedGfx != null);
 		if (hide) return;
@@ -2809,11 +2810,21 @@ class FreeplayState extends MusicBeatState
 
 		pollAsyncInstPreview(elapsed);
 		online.competitive.CompetitiveClient.pollMainCallbacks();
-		if (online.competitive.CompetitiveClient.pendingPopup != null)
+		var pendingRankPop = online.competitive.CompetitiveClient.pendingPopup;
+		if (pendingRankPop != null && !pendingRankPop.submitting)
+		{
 			online.competitive.CompetitiveClient.pendingPopup = null;
+			if (pendingRankPop.ranked)
+			{
+				var gFP:Int = Math.floor(pendingRankPop.gainedPoints);
+				var gRk:Int = pendingRankPop.climbedRanks;
+				if (gFP > 0 || gRk > 0)
+					showGainToast(gFP, gRk);
+			}
+		}
 		if (albumArtSpr != null)
 		{
-			var hide:Bool = !_albumHasArt || isPickerSelectMode() || (player != null && player.playingMusic) || isCurrentRandom();
+			var hide:Bool = !_albumHasArt || modchartSelectMode || (player != null && player.playingMusic) || isCurrentRandom();
 			albumArtSpr.visible = !hide;
 			if (albumTitleSpr != null) albumTitleSpr.visible = !hide && (_albumTitleOwnedGfx != null);
 		}
@@ -3671,6 +3682,7 @@ updateTexts(elapsed);
 		if (change != 0)
 		{
 			refreshInstOnDifficultyChange();
+			updateReplayPreviewTarget();
 			if (sortMode == 'Difficulty' && Difficulty.list.length > 1)
 			{
 				var manualDiff:String = Difficulty.getString(curDifficulty, false);
@@ -3861,6 +3873,7 @@ updateTexts(elapsed);
 		positionHighscore();
 		updateClassicStarDisplay();
 		refreshInstOnDifficultyChange();
+		updateReplayPreviewTarget();
 	}
 
 	function ensureSelectionSettled()
@@ -4087,6 +4100,8 @@ updateTexts(elapsed);
 	function startAsyncReplayHash(modFolder:String, songName:String, diffIdx:Int, diffFile:String, gen:Int)
 	{
 		var songSlug = Paths.formatToSongPath(songName);
+		var activeVtRaw = backend.VSliceModCompat.activeVoiceTrack;
+		var hasActiveVt = (activeVtRaw != null && activeVtRaw.trim().length > 0);
 		// Keep Leaderboard hidden while checking unlinked mods; only auto-link via server-verified mirror match
 		var needsAutoLink = (modFolder.length > 0 && online.mods.GameBananaClient.getLocalModUrl(modFolder).length == 0);
 		if (needsAutoLink)
@@ -4110,7 +4125,7 @@ updateTexts(elapsed);
 				for (root in roots)
 				{
 					if (gen != _replayLookupGen) return;
-					if (chartHash.length == 0)
+					if (!hasActiveVt && chartHash.length == 0)
 					{
 						var rels = [
 							'data/' + songSlug + '/' + diffFile + '.json',
@@ -4162,11 +4177,14 @@ updateTexts(elapsed);
 					var vsModRoot = (modFolder.length > 0) ? (mobile.StorageUtil.getModsDirectory() + modFolder + '/') : '';
 					var vsRel = 'data/songs/' + songSlug + '/';
 					var vsExists = (vsModRoot.length > 0 && sys.FileSystem.exists(vsModRoot + vsRel));
+					var vsHasSongsDir = (vsModRoot.length > 0 && sys.FileSystem.exists(vsModRoot + 'data/songs/'));
 					#if (sys && !windows)
 					if (!vsExists && vsModRoot.length > 0)
 						vsExists = (Paths.resolveCaseInsensitiveInRoot(vsModRoot, vsRel) != null);
+					if (!vsHasSongsDir && vsModRoot.length > 0)
+						vsHasSongsDir = (Paths.resolveCaseInsensitiveInRoot(vsModRoot, 'data/songs/') != null);
 					#end
-					if (vsExists)
+					if (vsExists || vsHasSongsDir || hasActiveVt)
 					{
 						var prevModDir = Mods.currentModDirectory;
 						try
@@ -4227,7 +4245,7 @@ updateTexts(elapsed);
 				}
 				if (needsAutoLink)
 				{
-					if (hOut.length == 0) return;
+					if (hOut.length == 0 || hOut == 'ec8ff76dc2cf09fa7331139c2f7bf2c8fc5617880591cc58cd723236050dbb3a') return;
 					var checkKey = modFolder + '|' + hOut;
 					if (_verifiedModChecks.exists(checkKey)) return;
 					_verifiedModChecks.set(checkKey, true);
@@ -6220,8 +6238,31 @@ updateTexts(elapsed);
 		positionHighscore();
 	}
 
+	function showGainToast(gainedFP:Int, climbedRanks:Int)
+	{
+		if (_gainToast != null)
+		{
+			remove(_gainToast, true);
+			_gainToast.destroy();
+			_gainToast = null;
+		}
+		var selfToast:online.competitive.FreeplayGainToast = null;
+		selfToast = new online.competitive.FreeplayGainToast(gainedFP, climbedRanks, function() {
+			if (_gainToast == selfToast)
+			{
+				remove(selfToast, true);
+				selfToast.destroy();
+				_gainToast = null;
+			}
+		});
+		if (hudCam != null) selfToast.cameras = [hudCam];
+		_gainToast = selfToast;
+		add(selfToast);
+	}
+
 	override function destroy()
 	{
+		if (_gainToast != null) { try { _gainToast.destroy(); } catch (_:Dynamic) {} _gainToast = null; }
 		clearAlbumArtGraphics();
 		if (_albumPopTween != null) { try { _albumPopTween.cancel(); } catch (_:Dynamic) {} _albumPopTween = null; }
 		if (_favPopTween != null) { try { _favPopTween.cancel(); } catch (_:Dynamic) {} _favPopTween = null; }

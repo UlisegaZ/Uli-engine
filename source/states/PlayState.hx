@@ -270,6 +270,18 @@ class PlayState extends MusicBeatState
 	public var isGameOverState(get, never):Bool;
 	inline function get_isGameOverState():Bool return isDead;
 
+	@:keep public var currentCameraZoom(get, set):Float;
+	@:keep function get_currentCameraZoom():Float return FlxG.camera != null ? FlxG.camera.zoom : defaultCamZoom;
+	@:keep function set_currentCameraZoom(v:Float):Float
+	{
+		if (!Math.isNaN(v) && Math.isFinite(v) && v > 0)
+		{
+			defaultCamZoom = v;
+			if (FlxG.camera != null) FlxG.camera.zoom = v * cameraBopMultiplier;
+		}
+		return v;
+	}
+
 	public var comboPopUps:Dynamic = { offsets: [0.0, 0.0], noteStyle: null };
 
 	public function getVSliceComboNoteStyle():backend.VSliceModCompat.VSliceNoteStyle
@@ -338,6 +350,10 @@ class PlayState extends MusicBeatState
 	var _lastTimeBarType:String = '';
 	var _lastTimeTxtStr:String = '';
 	var _lastVSliceDispScore:Int = -2147483648;
+	var _vsliceHudVisCaptured:Bool = false;
+	var _vsliceCdHealthBarVis:Bool = true;
+	var _vsliceCdHealthBarBgVis:Bool = true;
+	var _vsliceCdScoreTxtVis:Bool = true;
 	var _iconP1Settled:Bool = false;
 	var _iconP2Settled:Bool = false;
 	var _modchartCamsCache:Array<FlxCamera> = null;
@@ -1048,7 +1064,10 @@ class PlayState extends MusicBeatState
 	var _onlineVoiceDuckLastApplied:Float = -1.0;
 	var _onlineVoiceDuckBaseVol:Float = 1.0;
 	var onlineRemoteCombo:Int = 0;
+	var onlineRemoteCombos:Map<String, Int> = new Map();
+	var onlineRemotePopupOwners:Map<FlxSprite, String> = new Map();
 	var onlineRemoteComboGroup:FlxSpriteGroup = null;
+	var onlineRemoteNameGroup:FlxTypedGroup<FlxText> = null;
 
 	public inline function isOnlineModchartLocked():Bool
 	{
@@ -1174,21 +1193,57 @@ class PlayState extends MusicBeatState
 	private var vsliceCanonicalStrums:Map<StrumNote, {x:Float, y:Float, scale:Float, w:Float, h:Float, alpha:Float}> = new Map();
 	public var vslicePlayerStrumScale:FlxPoint = null;
 	public var vsliceOppStrumScale:FlxPoint = null;
+	public var vslicePlayerStrumDirectScale:FlxPoint = null;
+	public var vsliceOppStrumDirectScale:FlxPoint = null;
 
-	public function getVSliceStrumlineScale(isPlayer:Bool):FlxPoint
+	public function getVSliceStrumlineScale(isPlayer:Bool, isDirect:Bool = false):FlxPoint
 	{
-		var pt:FlxPoint = isPlayer ? vslicePlayerStrumScale : vsliceOppStrumScale;
+		var pt:FlxPoint = isDirect
+			? (isPlayer ? vslicePlayerStrumDirectScale : vsliceOppStrumDirectScale)
+			: (isPlayer ? vslicePlayerStrumScale : vsliceOppStrumScale);
 		if (pt == null)
 		{
 			pt = new flixel.math.FlxPoint.FlxCallbackPoint(function(p:FlxPoint)
 			{
-				applyVSliceStrumlineScale(isPlayer, p.x, p.y);
+				if (isDirect)
+					applyVSliceStrumlineDirectScale(isPlayer, p.x, p.y);
+				else
+					applyVSliceStrumlineScale(isPlayer, p.x, p.y);
 			});
 			pt.set(1.0, 1.0);
-			if (isPlayer) vslicePlayerStrumScale = pt;
-			else vsliceOppStrumScale = pt;
+			if (isDirect)
+			{
+				if (isPlayer) vslicePlayerStrumDirectScale = pt;
+				else vsliceOppStrumDirectScale = pt;
+			}
+			else
+			{
+				if (isPlayer) vslicePlayerStrumScale = pt;
+				else vsliceOppStrumScale = pt;
+			}
 		}
 		return pt;
+	}
+
+	public function applyVSliceStrumlineDirectScale(isPlayer:Bool, rawSx:Float, rawSy:Float)
+	{
+		var sx:Float = (!Math.isFinite(rawSx) || rawSx < 0.01) ? 0.01 : rawSx;
+		var sy:Float = (!Math.isFinite(rawSy) || rawSy < 0.01) ? 0.01 : rawSy;
+		var grp = isPlayer ? playerStrums : opponentStrums;
+		if (grp != null && grp.members != null)
+		{
+			// Match FlxSpriteGroup.scaleTransform: overwrite child scale directly without altering lane spacing
+			for (sn in grp.members)
+			{
+				if (sn == null || sn.scale == null) continue;
+				if (Math.isNaN(sn.vsliceBaseScaleX) || sn.vsliceBaseScaleX <= 0.001)
+				{
+					sn.vsliceBaseScaleX = sn.scale.x;
+					sn.vsliceBaseScaleY = sn.scale.y;
+				}
+				sn.scale.set(sx, sy);
+			}
+		}
 	}
 
 	public function applyVSliceStrumScaleToNote(n:Note)
@@ -1313,6 +1368,47 @@ class PlayState extends MusicBeatState
 			camFairNotes.zoom = 1.0;
 			camFairNotes.x = 0;
 			camFairNotes.y = 0;
+			// Guard against scripts (e.g. Bonetravaganza shaders.hx) that remove & re-add camGame/camHUD/camOther
+			// in onCreate(), leaving camFairNotes buried underneath the opaque stage camera.
+			var cList = FlxG.cameras.list;
+			if (cList != null)
+			{
+				var fairIdx = cList.indexOf(camFairNotes);
+				var maxBaseIdx = -1;
+				for (bc in [camGame, camHUD, camOther])
+				{
+					if (bc != null)
+					{
+						var bi = cList.indexOf(bc);
+						if (bi > maxBaseIdx) maxBaseIdx = bi;
+					}
+				}
+				if (fairIdx >= 0 && maxBaseIdx >= 0 && fairIdx < maxBaseIdx)
+				{
+					cList.splice(fairIdx, 1);
+					if (maxBaseIdx > cList.length) maxBaseIdx = cList.length;
+					cList.insert(maxBaseIdx, camFairNotes);
+					try
+					{
+						if (FlxG.game != null && camFairNotes.flashSprite != null && FlxG.game.contains(camFairNotes.flashSprite))
+						{
+							var baseChildIdx:Int = (cList.length > 0 && cList[0] != null && cList[0].flashSprite != null && FlxG.game.contains(cList[0].flashSprite))
+								? FlxG.game.getChildIndex(cList[0].flashSprite) : 0;
+							for (ci in 0...cList.length)
+							{
+								var camObj = cList[ci];
+								if (camObj != null && camObj.flashSprite != null && FlxG.game.contains(camObj.flashSprite))
+								{
+									camObj.ID = ci;
+									var wantChild = Std.int(Math.min(FlxG.game.numChildren - 1, baseChildIdx + ci));
+									FlxG.game.setChildIndex(camObj.flashSprite, wantChild);
+								}
+							}
+						}
+					}
+					catch (_:Dynamic) {}
+				}
+			}
 		}
 		if (strumLineNotes != null)
 		{
@@ -1641,9 +1737,20 @@ class PlayState extends MusicBeatState
 			playbackRate = isOnlineMatch() ? 1.0 : ClientPrefs.getGameplaySetting('songspeed');
 		}
 
-		var wantPortKeys:Int = isOnlineMatch()
-			? online.OnlineManager.matchPortKeys
-			: (!chartingMode ? backend.ManiaUtil.getConfiguredPortKeys() : 0);
+		var wantPortKeys:Int = if (_isWatchingReplay && online.competitive.CompetitiveReplay.activeReplayData != null)
+		{
+			var rData:Dynamic = online.competitive.CompetitiveReplay.activeReplayData;
+			var rawPk:Dynamic = (rData.portkeys != null) ? rData.portkeys
+				: ((rData.gameplay_modifiers != null && rData.gameplay_modifiers.portkeys != null) ? rData.gameplay_modifiers.portkeys : 'Off');
+			var pkStr:String = Std.string(rawPk).trim().toLowerCase();
+			if (pkStr.endsWith('k')) pkStr = pkStr.substr(0, pkStr.length - 1);
+			var pkVal:Null<Int> = (pkStr.length > 0 && pkStr != 'off' && pkStr != '0') ? Std.parseInt(pkStr) : null;
+			(pkVal != null && pkVal >= 1 && pkVal <= 9) ? pkVal : 0;
+		}
+		else if (isOnlineMatch())
+			online.OnlineManager.matchPortKeys
+		else
+			(!chartingMode ? backend.ManiaUtil.getConfiguredPortKeys() : 0);
 		var prePortCanonical:String = null;
 		var prePortChartHash:String = null;
 		if (!chartingMode && !_isWatchingReplay && SONG != null)
@@ -1672,9 +1779,10 @@ class PlayState extends MusicBeatState
 		if (online.LocalCoopManager.isActiveInMatch())
 			online.LocalCoopManager.resetMatchStats();
 
-		var wantOverchart:Int = isOnlineMatch()
-			? online.OnlineManager.matchOverchart
-			: (!chartingMode ? backend.OverchartUtil.getConfiguredLevel() : 0);
+		var wantOverchart:Int = _isWatchingReplay ? 0
+			: (isOnlineMatch()
+				? online.OnlineManager.matchOverchart
+				: (!chartingMode ? backend.OverchartUtil.getConfiguredLevel() : 0));
 		if (SONG != null && wantOverchart > 0)
 		{
 			backend.OverchartUtil.applyToSong(SONG, wantOverchart);
@@ -1686,11 +1794,11 @@ class PlayState extends MusicBeatState
 			FlxG.sound.music.stop();
 
 		// Gameplay settings
-		healthGain = ClientPrefs.getGameplaySetting('healthgain');
-		healthLoss = ClientPrefs.getGameplaySetting('healthloss');
-		instakillOnMiss = ClientPrefs.getGameplaySetting('instakill');
-		practiceMode = ClientPrefs.getGameplaySetting('practice');
-		cpuControlled = ClientPrefs.getGameplaySetting('botplay');
+		healthGain = _isWatchingReplay ? 1.0 : ClientPrefs.getGameplaySetting('healthgain');
+		healthLoss = _isWatchingReplay ? 1.0 : ClientPrefs.getGameplaySetting('healthloss');
+		instakillOnMiss = _isWatchingReplay ? false : ClientPrefs.getGameplaySetting('instakill');
+		practiceMode = _isWatchingReplay ? false : ClientPrefs.getGameplaySetting('practice');
+		cpuControlled = _isWatchingReplay ? false : ClientPrefs.getGameplaySetting('botplay');
 		guitarHeroSustains = ClientPrefs.data.guitarHeroSustains;
 		if (isOnlineMatch())
 		{
@@ -1968,7 +2076,7 @@ class PlayState extends MusicBeatState
 		#end
 
 		_psMark('pre_chars');
-		var hideVSliceGf:Bool = (isVSliceSession() && (SONG.gfVersion == null || SONG.gfVersion.length < 1));
+		var hideVSliceGf:Bool = (isVSliceSession() && (backend.VSliceModCompat.activeHideGirlfriend || SONG.gfVersion == null || SONG.gfVersion.length < 1));
 		if (!stageData.hide_girlfriend && !hideVSliceGf)
 		{
 			if(SONG.gfVersion == null || SONG.gfVersion.length < 1) SONG.gfVersion = 'gf'; //Fix for the Chart Editor
@@ -2607,15 +2715,29 @@ class PlayState extends MusicBeatState
 				if (isNotesOnlyMode() && !isNotesOnlyAllowedScript(hScript))
 					continue;
 				var className:String = haxe.io.Path.withoutDirectory(haxe.io.Path.withoutExtension(hScript));
+				var normHScript:String = hScript.replace('\\', '/');
 				var prevLen:Int = hscriptArray.length;
 				initHScript(hScript);
-				var scriptInst:psychlua.HScript = (hscriptArray.length > prevLen) ? hscriptArray[hscriptArray.length - 1] : null;
+				var isNewHelper:Bool = (hscriptArray.length > prevLen);
+				var scriptInst:psychlua.HScript = isNewHelper ? hscriptArray[hscriptArray.length - 1] : null;
+				if (scriptInst == null)
+				{
+					for (existing in hscriptArray)
+					{
+						if (existing != null && existing.filePath != null && existing.filePath.replace('\\', '/') == normHScript)
+						{
+							scriptInst = existing;
+							break;
+						}
+					}
+				}
 				if (scriptInst != null)
 				{
 					_vsOkNames.push(className);
-					// Default to passive until inheritance resolution proves it extends Module/SongEvent/NoteKind
-					// (directly or transitively) or is a base class of the active stage/song/character script.
-					scriptInst.isPassiveHelperClass = true;
+					// Default newly loaded helpers to passive until inheritance resolution proves they extend
+					// Module/SongEvent/NoteKind (directly or transitively) or are a base class of active scripts.
+					if (isNewHelper)
+						scriptInst.isPassiveHelperClass = true;
 					vsliceLoadedHelpers.push({name: className, inst: scriptInst});
 					vsliceHelperMap.set(className, scriptInst);
 					if (className != 'QtOptionsCategory')
@@ -2836,7 +2958,7 @@ class PlayState extends MusicBeatState
 			_replayBadgeBG.scrollFactor.set();
 			_replayBadgeBG.cameras = [camOther];
 			add(_replayBadgeBG);
-			_replayBadgeTxt = new FlxText(_replayBadgeBG.x, 21, 260, 'REPLAY · $repOwner', 12);
+			_replayBadgeTxt = new FlxText(_replayBadgeBG.x, 21, 260, 'REPLAY · $repOwner · ${Math.round(playbackRate * 100) / 100}x', 12);
 			_replayBadgeTxt.setFormat(Paths.font('vcr.ttf'), 12, 0xFFF8FAFC, CENTER);
 			_replayBadgeTxt.scrollFactor.set();
 			_replayBadgeTxt.cameras = [camOther];
@@ -4099,13 +4221,13 @@ class PlayState extends MusicBeatState
 		}
 
 		if(startedCountdown) {
-			if (isOnlineMatch())
+		if (isOnlineMatch())
 			{
 				inCutscene = false;
 				setOnScripts('inCutscene', false);
 			}
 			callOnScripts('onStartCountdown');
-			if (isOnlineMatch())
+		if (isOnlineMatch())
 			{
 				inCutscene = false;
 				setOnScripts('inCutscene', false);
@@ -4142,7 +4264,7 @@ class PlayState extends MusicBeatState
 				dad.animation.curAnim.paused = false;
 		}
 		if(ret != LuaUtils.Function_Stop) {
-			if (isOnlineMatch())
+		if (isOnlineMatch())
 			{
 				if (!endingSong)
 				{
@@ -4199,7 +4321,7 @@ class PlayState extends MusicBeatState
 			initTurnCountdownWidget();
 
 			startedCountdown = true;
-			if (isOnlineMatch())
+		if (isOnlineMatch())
 			{
 				if (_onlineCountdownStartLocalMs <= 0)
 					_onlineCountdownStartLocalMs = online.OnlineManager.localMonotonicMs();
@@ -4212,10 +4334,14 @@ class PlayState extends MusicBeatState
 			callOnScripts('onCountdownStarted');
 			if (backend.VSliceModCompat.isActive())
 			{
-				if (isOnlineMatch())
+		if (isOnlineMatch())
 				{
-					var onlineCdEv:Dynamic = { eventCanceled: false, cancelled: false, cancel: function() {}, cancelEvent: function() {}, stopPropagation: function() {} };
+					var onlineCdEv:Dynamic = { eventCanceled: false, cancelled: false, cancel: null, cancelEvent: null, stopPropagation: function() {} };
+					onlineCdEv.cancel = function() { onlineCdEv.eventCanceled = true; onlineCdEv.cancelled = true; };
+					onlineCdEv.cancelEvent = onlineCdEv.cancel;
 					callOnHScript('onCountdownStart', [onlineCdEv]);
+					if (onlineCdEv.eventCanceled == true)
+						_onlineSilentCountdown = true;
 					backend.VSliceModCompat.applyStageZOrder(this);
 				}
 				else
@@ -4230,6 +4356,13 @@ class PlayState extends MusicBeatState
 				backend.VSliceModCompat.tryStartVSliceSongCutscene(this, countdownEv);
 				callOnHScript('onCountdownStart', [countdownEv]);
 				_inVSliceCountdownStart = false;
+				if (!_vsliceHudVisCaptured && isVSliceSession())
+				{
+					_vsliceHudVisCaptured = true;
+					_vsliceCdHealthBarVis = (healthBar != null) ? healthBar.visible : true;
+					_vsliceCdHealthBarBgVis = (healthBar != null && healthBar.bg != null) ? healthBar.bg.visible : true;
+					_vsliceCdScoreTxtVis = (scoreTxt != null) ? scoreTxt.visible : true;
+				}
 				if (countdownEv.eventCanceled == true && !inCutscene)
 					backend.VSliceModCompat.replayKapiTrafficStartIfFinished(this);
 				backend.VSliceModCompat.applyStageZOrder(this);
@@ -4243,7 +4376,7 @@ class PlayState extends MusicBeatState
 						_pendingVSliceCountdownRetry = false;
 						startedCountdown = true;
 						setOnScripts('startedCountdown', true);
-						if (isOnlineMatch())
+		if (isOnlineMatch())
 						{
 							_onlineSongZeroLocalMs = _onlineCountdownStartLocalMs;
 							Conductor.songPosition = Conductor.offset + Math.max(0.0, (online.OnlineManager.localMonotonicMs() - _onlineSongZeroLocalMs) * playbackRate);
@@ -4280,7 +4413,7 @@ class PlayState extends MusicBeatState
 			}
 			else if (skipCountdown)
 			{
-				if (isOnlineMatch())
+		if (isOnlineMatch())
 				{
 					_onlineSongZeroLocalMs = _onlineCountdownStartLocalMs;
 					Conductor.songPosition = Conductor.offset + Math.max(0.0, (online.OnlineManager.localMonotonicMs() - _onlineSongZeroLocalMs) * playbackRate);
@@ -4290,7 +4423,7 @@ class PlayState extends MusicBeatState
 				setSongTime(0);
 				return true;
 			}
-			if (isOnlineMatch())
+		if (isOnlineMatch())
 				_onlineSongZeroLocalMs = _onlineCountdownStartLocalMs + (Conductor.crochet * 5.0 / playbackRate);
 			if (!isCameraOnForcedPos && vsliceCamFollowTween == null && !(backend.VSliceModCompat.isActive() && (_vsliceChartHasFocusEvents || _vsliceScriptOwnsCameraFollow)))
 				moveCameraSection();
@@ -5541,9 +5674,9 @@ class PlayState extends MusicBeatState
 		if (Std.isOfType(camCutouts, backend.WidescreenUtil.WideHudCamera))
 			cast(camCutouts, backend.WidescreenUtil.WideHudCamera).ensureWideCentered();
 
-		if (boyfriend != null) { boyfriend.specialAnim = false; boyfriend.stunned = false; boyfriend.dance(true); }
-		if (dad != null) { dad.specialAnim = false; dad.stunned = false; dad.dance(true); }
-		if (gf != null) { gf.specialAnim = false; gf.stunned = false; gf.dance(true); }
+		if (boyfriend != null && boyfriend.alive && boyfriend.active && boyfriend.visible) { boyfriend.specialAnim = false; boyfriend.stunned = false; boyfriend.dance(true); }
+		if (dad != null && dad.alive && dad.active && dad.visible) { dad.specialAnim = false; dad.stunned = false; dad.dance(true); }
+		if (gf != null && gf.alive && gf.active && gf.visible) { gf.specialAnim = false; gf.stunned = false; gf.dance(true); }
 		if (gf == null && !(curStage == 'sserafim' || backend.VSliceModCompat.isActive() || (girlfriendCameraOffset[0] == 0 && girlfriendCameraOffset[1] == 0)))
 		{
 			camFollow.setPosition(girlfriendCameraOffset[0], girlfriendCameraOffset[1]);
@@ -5572,9 +5705,15 @@ class PlayState extends MusicBeatState
 
 		reloadLuaScriptsForVSliceRestart();
 		comboPopUps = { offsets: [0.0, 0.0], noteStyle: null };
+		resetVSliceScriptsOnRestart();
 		stagesFunc(function(stage:BaseStage) stage.onSongRetry());
 		callOnScripts('onSongRetry', []);
-		resetVSliceScriptsOnRestart();
+		if (camCutscene != null)
+		{
+			@:privateAccess
+			if (camCutscene._fxFadeDuration > 0 && camCutscene._fxFadeDuration <= 0.01 && !camCutscene._fxFadeIn)
+				camCutscene.update(0.016);
+		}
 		stagesFunc(function(stage:BaseStage) stage.createPost());
 		callOnScripts('onCreatePost', []);
 		backend.VSliceModCompat.applyStageZOrder(this);
@@ -5603,6 +5742,16 @@ class PlayState extends MusicBeatState
 					var dunceNote:Note = unspawnNotes.shift();
 					notes.insert(0, dunceNote);
 					dunceNote.spawned = true;
+					if (isVSliceSession() && !isOnlineModchartLocked() && !isVSliceMobile())
+					{
+						var rStrumGrp = dunceNote.mustPress ? playerStrums : opponentStrums;
+						var rStrum:StrumNote = (rStrumGrp != null && dunceNote.noteData >= 0 && dunceNote.noteData < rStrumGrp.members.length)
+							? rStrumGrp.members[dunceNote.noteData] : null;
+						@:privateAccess
+						var rCams:Array<FlxCamera> = (rStrum != null) ? rStrum._cameras : null;
+						if (rCams != null && rCams.length > 0 && rCams != FlxG.cameras.list)
+							syncVSliceObjCameras(dunceNote, rCams);
+					}
 					if (!dunceNote.isSustainNote && isVSliceSession())
 						dispatchVSliceNoteIncoming(dunceNote);
 					if (isVSliceMobile())
@@ -5748,8 +5897,12 @@ class PlayState extends MusicBeatState
 		}
 		else if (_initialBfChar.length > 0 && boyfriendMap.exists(_initialBfChar))
 		{
-			for (ch in boyfriendMap) if (ch != null) { ch.alpha = 0.00001; ch.visible = false; ch.active = false; }
-			boyfriend = boyfriendMap.get(_initialBfChar);
+			var initBf = boyfriendMap.get(_initialBfChar);
+			if (initBf != null && initBf.alive && initBf.animation != null)
+			{
+				for (ch in boyfriendMap) if (ch != null && ch.alive && ch.animation != null) { ch.alpha = 0.00001; ch.visible = false; ch.active = false; }
+				boyfriend = initBf;
+			}
 		}
 		if (_onlineLockedDadChar != null)
 		{
@@ -5759,13 +5912,21 @@ class PlayState extends MusicBeatState
 		}
 		else if (_initialDadChar.length > 0 && dadMap.exists(_initialDadChar))
 		{
-			for (ch in dadMap) if (ch != null) { ch.alpha = 0.00001; ch.visible = false; ch.active = false; }
-			dad = dadMap.get(_initialDadChar);
+			var initDad = dadMap.get(_initialDadChar);
+			if (initDad != null && initDad.alive && initDad.animation != null)
+			{
+				for (ch in dadMap) if (ch != null && ch.alive && ch.animation != null) { ch.alpha = 0.00001; ch.visible = false; ch.active = false; }
+				dad = initDad;
+			}
 		}
 		if (gf != null && _initialGfChar.length > 0 && gfMap.exists(_initialGfChar))
 		{
-			for (ch in gfMap) if (ch != null) { ch.alpha = 0.00001; ch.visible = false; ch.active = false; }
-			gf = gfMap.get(_initialGfChar);
+			var initGf = gfMap.get(_initialGfChar);
+			if (initGf != null && initGf.alive && initGf.animation != null)
+			{
+				for (ch in gfMap) if (ch != null && ch.alive && ch.animation != null) { ch.alpha = 0.00001; ch.visible = false; ch.active = false; }
+				gf = initGf;
+			}
 		}
 
 		if (boyfriendGroup != null) boyfriendGroup.setPosition(BF_X, BF_Y);
@@ -5774,7 +5935,7 @@ class PlayState extends MusicBeatState
 
 		for (ch in [boyfriend, dad, gf])
 		{
-			if (ch == null) continue;
+			if (ch == null || !ch.alive || ch.animation == null) continue;
 			FlxTween.cancelTweensOf(ch);
 			ch.active = true;
 			ch.visible = true;
@@ -5788,7 +5949,7 @@ class PlayState extends MusicBeatState
 			ch.stunned = false;
 			ch.holdTimer = 0;
 			ch.heyTimer = 0;
-			if (ch.animation != null) ch.animation.paused = false;
+			ch.animation.paused = false;
 			if (ch.isAnimateAtlas && ch.atlas != null && ch.atlas.anim != null) ch.atlas.anim.resume();
 			if (ch.colorTransform != null)
 			{
@@ -5802,7 +5963,7 @@ class PlayState extends MusicBeatState
 			ch.recalculateDanceIdle();
 		}
 		_autoHidGfForDad = false;
-		if (dad != null && dad.curCharacter.startsWith('gf') && gf != null)
+		if (dad != null && dad.alive && dad.curCharacter.startsWith('gf') && gf != null && gf.alive)
 		{
 			if (gf.visible) _autoHidGfForDad = true;
 			gf.visible = false;
@@ -5810,8 +5971,10 @@ class PlayState extends MusicBeatState
 
 		var vsliceHideBfR = backend.VSliceModCompat.isActive() && backend.VSliceModCompat.activeHideBoyfriend;
 		var vsliceHideDadR = backend.VSliceModCompat.isActive() && backend.VSliceModCompat.activeHideOpponent;
-		if (vsliceHideBfR && boyfriend != null) { boyfriend.visible = false; boyfriend.active = false; }
-		if (vsliceHideDadR && dad != null) { dad.visible = false; dad.active = false; }
+		var vsliceHideGfR = backend.VSliceModCompat.isActive() && backend.VSliceModCompat.activeHideGirlfriend;
+		if ((vsliceHideBfR || isNotesOnlyMode()) && boyfriend != null && boyfriend.alive) { boyfriend.visible = false; boyfriend.active = false; }
+		if ((vsliceHideDadR || isNotesOnlyMode()) && dad != null && dad.alive) { dad.visible = false; dad.active = false; }
+		if ((vsliceHideGfR || isNotesOnlyMode()) && gf != null && gf.alive) { gf.visible = false; gf.active = false; }
 
 		if (iconP1 != null && boyfriend != null)
 		{
@@ -5839,11 +6002,14 @@ class PlayState extends MusicBeatState
 		}
 		if (healthBar != null)
 		{
-			healthBar.visible = !isHudHidden();
+			var keepHbVis:Bool = !isHudHidden() && (!isVSliceSession() || !_vsliceHudVisCaptured || _vsliceCdHealthBarVis);
+			var keepHbBgVis:Bool = !isHudHidden() && (!isVSliceSession() || !_vsliceHudVisCaptured || _vsliceCdHealthBarBgVis);
+			healthBar.visible = keepHbVis;
+			if (healthBar.bg != null) healthBar.bg.visible = keepHbBgVis;
 			healthBar.alpha = ClientPrefs.data.healthBarAlpha;
 			reloadHealthBarColors();
 		}
-		if (scoreTxt != null) scoreTxt.visible = !isHudHidden();
+		if (scoreTxt != null) scoreTxt.visible = !isHudHidden() && (!isVSliceSession() || !_vsliceHudVisCaptured || _vsliceCdScoreTxtVis);
 		var showTime = (!isNotesOnlyMode() && ClientPrefs.data.timeBarType != 'Disabled' && !ClientPrefs.data.vsliceHud);
 		if (timeBar != null) timeBar.visible = showTime;
 		if (timeTxt != null) timeTxt.visible = showTime;
@@ -6041,6 +6207,8 @@ class PlayState extends MusicBeatState
 		refreshOnlineOppHud(true);
 
 		onlineRemoteCombo = 0;
+		onlineRemoteCombos.clear();
+		onlineRemotePopupOwners.clear();
 		if (onlineRemoteComboGroup != null)
 		{
 			remove(onlineRemoteComboGroup, true);
@@ -6049,6 +6217,14 @@ class PlayState extends MusicBeatState
 		onlineRemoteComboGroup = new FlxSpriteGroup();
 		onlineRemoteComboGroup.cameras = [camHUD];
 		add(onlineRemoteComboGroup);
+		if (onlineRemoteNameGroup != null)
+		{
+			remove(onlineRemoteNameGroup, true);
+			onlineRemoteNameGroup.destroy();
+		}
+		onlineRemoteNameGroup = new FlxTypedGroup<FlxText>();
+		onlineRemoteNameGroup.cameras = [camHUD];
+		add(onlineRemoteNameGroup);
 
 		// Miuix frosted-glass sync/wait capsule & ultra-compact starting pill (placed on camMobile so mod camOther loaders never cover it)
 		initOnlineWaitBanner(camMobile);
@@ -7030,6 +7206,7 @@ class PlayState extends MusicBeatState
 		if (uiGroup != null) uiGroup.visible = false;
 		if (comboGroup != null) comboGroup.visible = false;
 		if (onlineRemoteComboGroup != null) onlineRemoteComboGroup.visible = false;
+		if (onlineRemoteNameGroup != null) onlineRemoteNameGroup.visible = false;
 		if (boyfriendGroup != null) boyfriendGroup.visible = false;
 		if (dadGroup != null) dadGroup.visible = false;
 		if (gfGroup != null) gfGroup.visible = false;
@@ -7385,7 +7562,7 @@ class PlayState extends MusicBeatState
 		if (origChar != null) try { origChar.destroy(); } catch (_:Dynamic) {}
 	}
 
-	function applyRemoteNoteHitToNote(matchedNote:Note, ?remoteRating:String = '')
+	function applyRemoteNoteHitToNote(matchedNote:Note, ?remoteRating:String = '', ?fromPlayerId:String = '', ?fromBfSide:Null<Bool> = null)
 	{
 		if (matchedNote == null || !matchedNote.exists || matchedNote.wasGoodHit) return;
 		if (songName != 'tutorial')
@@ -7450,11 +7627,20 @@ class PlayState extends MusicBeatState
 			}
 		}
 
-		if (!matchedNote.isSustainNote && !matchedNote.hitCausesMiss && isOnlineMatch() && onlineForcedSingleSide == 0 && !isHudHidden())
+		if (!matchedNote.isSustainNote && !matchedNote.hitCausesMiss && isOnlineMatch() && !isHudHidden())
 		{
-			onlineRemoteCombo++;
-			if (onlineRemoteCombo > 9999) onlineRemoteCombo = 9999;
-			popUpRemoteScore(effRat, onlineRemoteCombo);
+			var effFrom:String = (fromPlayerId != null && fromPlayerId.length > 0)
+				? fromPlayerId
+				: (matchedNote.extraData != null && matchedNote.extraData.exists('onlinePendingFrom') ? Std.string(matchedNote.extraData.get('onlinePendingFrom')) : '');
+			var effBf:Bool = (fromBfSide != null)
+				? fromBfSide
+				: (matchedNote.extraData != null && matchedNote.extraData.exists('onlinePendingBf') ? (matchedNote.extraData.get('onlinePendingBf') == true) : matchedNote.mustPress);
+			var pKey:String = (effFrom.length > 0) ? effFrom : '__opp__';
+			var pCombo:Int = (onlineRemoteCombos.exists(pKey) ? onlineRemoteCombos.get(pKey) : 0) + 1;
+			if (pCombo > 9999) pCombo = 9999;
+			onlineRemoteCombos.set(pKey, pCombo);
+			onlineRemoteCombo = pCombo;
+			popUpRemoteScore(effRat, pCombo, effFrom, effBf);
 		}
 
 		if (!matchedNote.isSustainNote)
@@ -7465,26 +7651,110 @@ class PlayState extends MusicBeatState
 		setRemoteVocalsVolume(1);
 	}
 
-	function popUpRemoteScore(ratingName:String, oppCombo:Int)
+	function getRemoteDisplayName(playerId:String):String
+	{
+		if (playerId == null || playerId.length == 0) return '';
+		var live = online.OnlineManager.liveScores.get(playerId);
+		if (live != null && live.name != null && live.name.trim().length > 0)
+			return live.name.trim();
+		if (online.OnlineManager.room != null && online.OnlineManager.room.members != null)
+		{
+			for (m in online.OnlineManager.room.members)
+			{
+				if (m != null && m.id == playerId && m.name != null && m.name.trim().length > 0)
+					return m.name.trim();
+			}
+		}
+		return '';
+	}
+
+	function collectRemotePopupSlots():Array<{id:String, bfSide:Bool, slotIndex:Int}>
+	{
+		var out:Array<{id:String, bfSide:Bool, slotIndex:Int}> = [];
+		var seen:Map<String, Bool> = new Map();
+		var myId:String = online.OnlineManager.myId != null ? online.OnlineManager.myId : '';
+		if (online.OnlineManager.room != null && online.OnlineManager.room.members != null)
+		{
+			for (m in online.OnlineManager.room.members)
+			{
+				if (m == null || m.isSpectator || m.id == null || m.id.length == 0 || m.id == myId) continue;
+				if (seen.exists(m.id)) continue;
+				seen.set(m.id, true);
+				var ls = online.OnlineManager.liveScores.get(m.id);
+				out.push({
+					id: m.id,
+					bfSide: (ls != null) ? ls.bfSide : m.bfSide,
+					slotIndex: (ls != null) ? ls.slotIndex : 0
+				});
+			}
+		}
+		for (ls in online.OnlineManager.liveScores)
+		{
+			if (ls == null || ls.id == null || ls.id.length == 0 || ls.id == myId || seen.exists(ls.id)) continue;
+			seen.set(ls.id, true);
+			out.push({id: ls.id, bfSide: ls.bfSide, slotIndex: ls.slotIndex});
+		}
+		out.sort(function(a, b):Int {
+			if (a.bfSide != b.bfSide) return a.bfSide ? 1 : -1;
+			if (a.slotIndex != b.slotIndex) return a.slotIndex - b.slotIndex;
+			return Reflect.compare(a.id, b.id);
+		});
+		return out;
+	}
+
+	function popUpRemoteScore(ratingName:String, oppCombo:Int, ?playerId:String = '', ?isBfSide:Null<Bool> = null)
 	{
 		if (onlineRemoteComboGroup == null || isHudHidden()) return;
 
+		var ownerKey:String = (playerId != null && playerId.length > 0) ? playerId : '__opp__';
+		var effBf:Bool = (isBfSide != null) ? isBfSide : !onlinePlaysAsBF();
+		var slots = collectRemotePopupSlots();
+		var totalRemotes:Int = slots.length;
+		var showMulti:Bool = (totalRemotes >= 2);
+		var maxCap:Int = Std.int(Math.min(96, 24 * Math.max(1, totalRemotes)));
+
 		if (!ClientPrefs.data.comboStacking && onlineRemoteComboGroup.members.length > 0)
 		{
-			while (onlineRemoteComboGroup.members.length > 0)
+			var i = onlineRemoteComboGroup.members.length - 1;
+			while (i >= 0)
 			{
-				var spr = onlineRemoteComboGroup.members[onlineRemoteComboGroup.members.length - 1];
-				if (spr == null) { onlineRemoteComboGroup.members.pop(); continue; }
-				releaseComboSprite(spr, onlineRemoteComboGroup);
+				var spr = onlineRemoteComboGroup.members[i];
+				if (spr == null) { onlineRemoteComboGroup.members.splice(i, 1); i--; continue; }
+				var prevOwner:String = onlineRemotePopupOwners.get(spr);
+				if (!showMulti || prevOwner == ownerKey)
+				{
+					onlineRemotePopupOwners.remove(spr);
+					releaseComboSprite(spr, onlineRemoteComboGroup);
+				}
+				i--;
+			}
+			if (onlineRemoteNameGroup != null)
+			{
+				var ni = onlineRemoteNameGroup.members.length - 1;
+				while (ni >= 0)
+				{
+					var lbl = onlineRemoteNameGroup.members[ni];
+					if (lbl == null) { onlineRemoteNameGroup.members.splice(ni, 1); ni--; continue; }
+					if (!showMulti || onlineRemotePopupOwners.get(lbl) == ownerKey)
+					{
+						FlxTween.cancelTweensOf(lbl);
+						onlineRemotePopupOwners.remove(lbl);
+						onlineRemoteNameGroup.remove(lbl, true);
+						lbl.destroy();
+					}
+					ni--;
+				}
 			}
 		}
-		else if (onlineRemoteComboGroup.members.length > 24)
+		else if (onlineRemoteComboGroup.members.length > maxCap)
 		{
-			// Cap active stacked opponent popups on ultra-dense spam charts to avoid GC spikes
-			while (onlineRemoteComboGroup.members.length > 20)
+			// Cap active stacked remote popups proportional to player count to avoid GC spikes
+			var trimTo = maxCap - 4;
+			while (onlineRemoteComboGroup.members.length > trimTo)
 			{
 				var oldest = onlineRemoteComboGroup.members[0];
 				if (oldest == null) { onlineRemoteComboGroup.members.shift(); continue; }
+				onlineRemotePopupOwners.remove(oldest);
 				releaseComboSprite(oldest, onlineRemoteComboGroup);
 			}
 		}
@@ -7509,13 +7779,14 @@ class PlayState extends MusicBeatState
 		var hudW:Int = getHudWidth();
 		var hudOffX:Float = backend.WidescreenUtil.getHudOffsetX();
 		var vsliceMode:Bool = isVSliceMobile();
-		var rStrums = getRemoteStrums();
-		var anchorX:Float = vsliceMode ? (-hudOffX + 138.0) : (onlinePlaysAsBF() ? (hudW * 0.24) : (hudW * 0.76));
-		if (rStrums != null && rStrums.length > 0)
+		var isSameSide:Bool = (effBf == onlinePlaysAsBF());
+		var targetStrums = isSameSide ? getLocalStrums() : getRemoteStrums();
+		var anchorX:Float = vsliceMode ? (-hudOffX + 138.0) : (effBf ? (hudW * 0.76) : (hudW * 0.24));
+		if (targetStrums != null && targetStrums.length > 0)
 		{
 			var minX = 99999.0;
 			var maxX = -99999.0;
-			for (st in rStrums)
+			for (st in targetStrums)
 			{
 				if (st != null && st.exists)
 				{
@@ -7526,10 +7797,69 @@ class PlayState extends MusicBeatState
 			if (maxX > minX)
 				anchorX = (minX + maxX) * 0.5;
 		}
-		// place compactly beneath top-left opponent strums in V-Slice mobile, or beside opponent's lane otherwise
+		// place compactly beneath top-left opponent strums in V-Slice mobile, or beside each player's lane otherwise
 		var baseY:Float = vsliceMode ? 176.0 : (isEffectiveDownScroll() ? (FlxG.height * 0.36) : (FlxG.height * 0.42));
-		var oppAlpha:Float = vsliceMode ? 0.65 : 0.56;
+		if (isSameSide && !vsliceMode)
+			baseY = isEffectiveDownScroll() ? (FlxG.height * 0.22) : (FlxG.height * 0.62);
+
+		if (showMulti)
+		{
+			var sidePeers:Array<String> = [];
+			for (s in slots)
+			{
+				if (s.bfSide == effBf)
+					sidePeers.push(s.id);
+			}
+			var slotIdx:Int = (playerId != null && playerId.length > 0) ? sidePeers.indexOf(playerId) : 0;
+			if (slotIdx < 0) slotIdx = 0;
+			var slotCount:Int = sidePeers.length;
+			if (slotCount >= 2)
+			{
+				var cols:Int = Std.int(Math.min(slotCount, 3));
+				var rowCount:Int = Math.ceil(slotCount / cols);
+				var colIdx:Int = slotIdx % cols;
+				var rowIdx:Int = Math.floor(slotIdx / cols);
+				var colGap:Float = Math.min(180.0, (hudW * 0.44) / cols);
+				var rowGap:Float = 108.0;
+				anchorX += (colIdx - (cols - 1) * 0.5) * colGap;
+				baseY += (rowIdx - (rowCount - 1) * 0.5) * rowGap;
+			}
+		}
+
+		var oppAlpha:Float = vsliceMode ? 0.65 : (showMulti ? 0.68 : 0.56);
 		var minScreenX:Float = vsliceMode ? (-hudOffX + 10.0) : 8.0;
+		var maxScreenX:Float = vsliceMode ? (hudW + hudOffX - 10.0) : (hudW - 8.0);
+		anchorX = Math.max(minScreenX + 52.0, Math.min(maxScreenX - 52.0, anchorX));
+		baseY = Math.max(66.0, Math.min(FlxG.height - 86.0, baseY));
+		var popScale:Float = showMulti ? (vsliceMode ? 0.36 : 0.41) : (vsliceMode ? 0.42 : 0.50);
+		var numScale:Float = showMulti ? (vsliceMode ? 0.27 : 0.30) : (vsliceMode ? 0.31 : 0.36);
+
+		if (showMulti && onlineRemoteNameGroup != null)
+		{
+			var dName:String = getRemoteDisplayName(playerId);
+			if (dName.length > 0)
+			{
+				if (dName.length > 14) dName = dName.substr(0, 13) + '.';
+				var nameTxt = new FlxText(0, 0, 0, dName, 13);
+				nameTxt.setFormat(Paths.font('vcr.ttf'), 13, isSameSide ? 0xFF7DD3FC : 0xFFFDE68A, CENTER, FlxTextBorderStyle.OUTLINE, 0xFF000000);
+				nameTxt.borderSize = 1.5;
+				nameTxt.scrollFactor.set();
+				nameTxt.alpha = Math.min(0.90, oppAlpha + 0.18);
+				nameTxt.x = Math.max(minScreenX, Math.min(maxScreenX - nameTxt.width, anchorX - nameTxt.width * 0.5));
+				nameTxt.y = baseY - (vsliceMode ? 54 : 62);
+				onlineRemotePopupOwners.set(nameTxt, ownerKey);
+				onlineRemoteNameGroup.add(nameTxt);
+				FlxTween.tween(nameTxt, {alpha: 0, y: nameTxt.y - 12}, 0.28 / playbackRate, {
+					startDelay: Conductor.crochet * 0.0014 / playbackRate,
+					onComplete: function(_)
+					{
+						onlineRemotePopupOwners.remove(nameTxt);
+						if (onlineRemoteNameGroup != null) onlineRemoteNameGroup.remove(nameTxt, true);
+						nameTxt.destroy();
+					}
+				});
+			}
+		}
 
 		var rGfx = getCachedPopUpGraphic(uiFolder + imgName + uiPostfix, imgName);
 		if (rGfx != null)
@@ -7537,11 +7867,11 @@ class PlayState extends MusicBeatState
 			var rating:FlxSprite = acquireComboSprite();
 			rating.loadGraphic(rGfx);
 			if (!PlayState.isPixelStage)
-				rating.setGraphicSize(Std.int(rating.width * (vsliceMode ? 0.42 : 0.50)));
+				rating.setGraphicSize(Std.int(rating.width * popScale));
 			else
-				rating.setGraphicSize(Std.int(rating.width * daPixelZoom * (vsliceMode ? 0.52 : 0.62)));
+				rating.setGraphicSize(Std.int(rating.width * daPixelZoom * (showMulti ? 0.48 : (vsliceMode ? 0.52 : 0.62))));
 			rating.updateHitbox();
-			rating.x = Math.max(minScreenX, anchorX - rating.width * 0.5);
+			rating.x = Math.max(minScreenX, Math.min(maxScreenX - rating.width, anchorX - rating.width * 0.5));
 			rating.y = baseY - rating.height * 0.5 - (vsliceMode ? 18 : 24);
 			rating.alpha = oppAlpha;
 			rating.antialiasing = antialias;
@@ -7549,12 +7879,14 @@ class PlayState extends MusicBeatState
 			rating.acceleration.y = 480 * playbackRate * playbackRate;
 			rating.velocity.y = -FlxG.random.int(115, 145) * playbackRate;
 			rating.velocity.x = FlxG.random.float(-8, 8) * playbackRate;
+			onlineRemotePopupOwners.set(rating, ownerKey);
 			onlineRemoteComboGroup.add(rating);
 
 			FlxTween.tween(rating, {alpha: 0}, 0.20 / playbackRate, {
 				startDelay: Conductor.crochet * 0.001 / playbackRate,
 				onComplete: function(_)
 				{
+					onlineRemotePopupOwners.remove(rating);
 					releaseComboSprite(rating, onlineRemoteComboGroup);
 				}
 			});
@@ -7563,9 +7895,9 @@ class PlayState extends MusicBeatState
 		if (oppCombo > 0)
 		{
 			var sep:String = Std.string(oppCombo).lpad('0', 3);
-			var digitStep:Float = vsliceMode ? 25.0 : 31.0;
+			var digitStep:Float = showMulti ? 22.0 : (vsliceMode ? 25.0 : 31.0);
 			var totalW:Float = sep.length * digitStep;
-			var startX = Math.max(minScreenX, anchorX - totalW * 0.5);
+			var startX = Math.max(minScreenX, Math.min(maxScreenX - totalW, anchorX - totalW * 0.5));
 			for (i in 0...sep.length)
 			{
 				var dInt = Std.parseInt(sep.charAt(i));
@@ -7575,24 +7907,26 @@ class PlayState extends MusicBeatState
 				var numSpr:FlxSprite = acquireComboSprite();
 				numSpr.loadGraphic(nGfx);
 				if (!PlayState.isPixelStage)
-					numSpr.setGraphicSize(Std.int(numSpr.width * (vsliceMode ? 0.31 : 0.36)));
+					numSpr.setGraphicSize(Std.int(numSpr.width * numScale));
 				else
-					numSpr.setGraphicSize(Std.int(numSpr.width * daPixelZoom * (vsliceMode ? 0.60 : 0.72)));
+					numSpr.setGraphicSize(Std.int(numSpr.width * daPixelZoom * (showMulti ? 0.54 : (vsliceMode ? 0.60 : 0.72))));
 				numSpr.updateHitbox();
 				numSpr.x = startX + i * digitStep;
-				numSpr.y = baseY + (vsliceMode ? 18 : 26);
+				numSpr.y = baseY + (showMulti ? 12 : (vsliceMode ? 18 : 26));
 				numSpr.alpha = oppAlpha * 0.96;
 				numSpr.antialiasing = antialias;
 				numSpr.scrollFactor.set();
 				numSpr.acceleration.y = FlxG.random.int(180, 260) * playbackRate * playbackRate;
 				numSpr.velocity.y = -FlxG.random.int(115, 138) * playbackRate;
 				numSpr.velocity.x = FlxG.random.float(-4, 4) * playbackRate;
+				onlineRemotePopupOwners.set(numSpr, ownerKey);
 				onlineRemoteComboGroup.add(numSpr);
 
 				FlxTween.tween(numSpr, {alpha: 0}, 0.20 / playbackRate, {
 					startDelay: Conductor.crochet * 0.0018 / playbackRate,
 					onComplete: function(_)
 					{
+						onlineRemotePopupOwners.remove(numSpr);
 						releaseComboSprite(numSpr, onlineRemoteComboGroup);
 					}
 				});
@@ -7603,15 +7937,19 @@ class PlayState extends MusicBeatState
 	function handleRemoteNoteHit(msg:Dynamic)
 	{
 		if (msg == null) return;
-		var isOppositeSide:Bool = (onlineForcedSingleSide == 0) && ((msg.bfSide == null) ? true : ((msg.bfSide == true) != onlinePlaysAsBF()));
+		var msgFromId:String = msg.from != null ? Std.string(msg.from) : '';
+		var msgFromBf:Bool = (msg.bfSide != null) ? (msg.bfSide == true) : !onlinePlaysAsBF();
+		var isOppositeSide:Bool = (onlineForcedSingleSide == 0) && (msgFromBf != onlinePlaysAsBF());
 		var msgNoteTime:Float = msg.time != null ? Std.parseFloat(Std.string(msg.time)) : -1.0;
+		var msgIsSus:Bool = (msg.sus == true);
+		var msgRating:String = msg.rating != null ? Std.string(msg.rating) : '';
 		var matchedNoAnim = false;
 		if (isOppositeSide)
 		{
 			var nTime:Float = msgNoteTime >= 0 ? msgNoteTime : 0;
 			var nData:Int = msg.data != null ? Std.int(msg.data) : 0;
-			var isSus = msg.sus == true;
-			var nRating:String = msg.rating != null ? Std.string(msg.rating) : '';
+			var isSus = msgIsSus;
+			var nRating:String = msgRating;
 			var localOff:Float = ClientPrefs.data.noteOffset;
 
 			var matchedNote:Note = null;
@@ -7645,6 +7983,8 @@ class PlayState extends MusicBeatState
 					{
 						uNote.extraData.set('onlinePendingHit', true);
 						if (nRating.length > 0) uNote.extraData.set('onlinePendingRating', nRating);
+						if (msgFromId.length > 0) uNote.extraData.set('onlinePendingFrom', msgFromId);
+						uNote.extraData.set('onlinePendingBf', msgFromBf);
 						queuedUnspawn = true;
 						break;
 					}
@@ -7659,10 +7999,12 @@ class PlayState extends MusicBeatState
 				{
 					matchedNote.extraData.set('onlinePendingHit', true);
 					if (nRating.length > 0) matchedNote.extraData.set('onlinePendingRating', nRating);
+					if (msgFromId.length > 0) matchedNote.extraData.set('onlinePendingFrom', msgFromId);
+					matchedNote.extraData.set('onlinePendingBf', msgFromBf);
 				}
 				else
 				{
-					applyRemoteNoteHitToNote(matchedNote, nRating);
+					applyRemoteNoteHitToNote(matchedNote, nRating, msgFromId, msgFromBf);
 				}
 			}
 			else if (!queuedUnspawn)
@@ -7696,11 +8038,14 @@ class PlayState extends MusicBeatState
 						spr.resetAnim = Conductor.stepCrochet * 1.25 / 1000 / playbackRate;
 					}
 				}
-				if (!isSus && isOnlineMatch() && onlineForcedSingleSide == 0 && !isHudHidden())
+				if (!isSus && isOnlineMatch() && !isHudHidden())
 				{
-					onlineRemoteCombo++;
-					if (onlineRemoteCombo > 9999) onlineRemoteCombo = 9999;
-					popUpRemoteScore(nRating, onlineRemoteCombo);
+					var pKey:String = (msgFromId.length > 0) ? msgFromId : '__opp__';
+					var pCombo:Int = (onlineRemoteCombos.exists(pKey) ? onlineRemoteCombos.get(pKey) : 0) + 1;
+					if (pCombo > 9999) pCombo = 9999;
+					onlineRemoteCombos.set(pKey, pCombo);
+					onlineRemoteCombo = pCombo;
+					popUpRemoteScore(nRating, pCombo, msgFromId, msgFromBf);
 				}
 				if (nData >= 0 && !matchedNoAnim)
 				{
@@ -7726,6 +8071,15 @@ class PlayState extends MusicBeatState
 				_onlineOppMissedTimer = 0;
 				setRemoteVocalsVolume(1);
 			}
+		}
+		else if (!msgIsSus && isOnlineMatch() && !isHudHidden())
+		{
+			// Also show judgements & independent combos for teammates on our same side and in single-side rooms
+			var pKeySame:String = (msgFromId.length > 0) ? msgFromId : '__same__';
+			var pComboSame:Int = (onlineRemoteCombos.exists(pKeySame) ? onlineRemoteCombos.get(pKeySame) : 0) + 1;
+			if (pComboSame > 9999) pComboSame = 9999;
+			onlineRemoteCombos.set(pKeySame, pComboSame);
+			popUpRemoteScore(msgRating, pComboSame, msgFromId, msgFromBf);
 		}
 		// fused sing animation piggybacked inside noteHit (1 packet instead of 3, 1:1 animation parity)
 		if (msg.anim != null && !matchedNoAnim)
@@ -7772,6 +8126,8 @@ class PlayState extends MusicBeatState
 		{
 			char.color = FlxColor.WHITE;
 			char.playAnim(missAnim, true);
+			if (!char.isAnimateAtlas && char.animation != null && char.animation.curAnim != null)
+				char.animation.curAnim.resume();
 			char.holdTimer = 0;
 			return missAnim;
 		}
@@ -7779,6 +8135,8 @@ class PlayState extends MusicBeatState
 		{
 			char.color = FlxColor.WHITE;
 			char.playAnim(baseSing + 'miss', true);
+			if (!char.isAnimateAtlas && char.animation != null && char.animation.curAnim != null)
+				char.animation.curAnim.resume();
 			char.holdTimer = 0;
 			return baseSing + 'miss';
 		}
@@ -7793,6 +8151,12 @@ class PlayState extends MusicBeatState
 			var rgbTwn:FlxTween = FlxTween.num(0.0, 1.0, 0.35, {
 				onComplete: function(_) {
 					if (_missRgbTweens != null) _missRgbTweens.remove(char);
+					if (char != null && char.exists)
+					{
+						char.color = FlxColor.WHITE;
+						if (!char.isAnimateAtlas && char.animation != null && char.animation.curAnim != null)
+							char.animation.curAnim.resume();
+					}
 				}
 			}, function(t:Float) {
 				if (char != null && char.exists)
@@ -7811,6 +8175,8 @@ class PlayState extends MusicBeatState
 		var fromBf:Bool = (msg.bfSide != null) ? (msg.bfSide == true) : !onlinePlaysAsBF();
 		var isOppositeSide = (onlineForcedSingleSide == 0) && (fromBf != onlinePlaysAsBF());
 		var nData:Int = msg.data != null ? Std.int(msg.data) : 0;
+		var missKey:String = (fromId.length > 0) ? fromId : (isOppositeSide ? '__opp__' : '__same__');
+		onlineRemoteCombos.set(missKey, 0);
 		if (isOppositeSide)
 		{
 			onlineRemoteCombo = 0;
@@ -8211,7 +8577,7 @@ class PlayState extends MusicBeatState
 				babyArrow.vsliceBaseX = babyArrow.x;
 				babyArrow.vsliceBaseY = babyArrow.y;
 				vsliceCanonicalStrums.set(babyArrow, {x: babyArrow.x, y: babyArrow.y, scale: babyArrow.scale.x, w: babyArrow.width, h: babyArrow.height, alpha: babyArrow.alpha});
-				if (isOnlineMatch())
+		if (isOnlineMatch())
 					onlineCanonicalStrums.set(babyArrow, {x: babyArrow.x, y: babyArrow.y, scaleX: babyArrow.scale.x, scaleY: babyArrow.scale.y, w: babyArrow.width, h: babyArrow.height, alpha: babyArrow.alpha, downScroll: true, direction: 90, isLocal: isLocalSide});
 			}
 			return;
@@ -8266,7 +8632,7 @@ class PlayState extends MusicBeatState
 			babyArrow.playerPosition();
 			babyArrow.vsliceBaseX = babyArrow.x;
 			babyArrow.vsliceBaseY = babyArrow.y;
-			if (isOnlineMatch())
+		if (isOnlineMatch())
 				onlineCanonicalStrums.set(babyArrow, {x: babyArrow.x, y: babyArrow.y, scaleX: babyArrow.scale.x, scaleY: babyArrow.scale.y, w: babyArrow.width, h: babyArrow.height, alpha: targetAlpha, downScroll: ClientPrefs.data.downScroll, direction: 90, isLocal: isLocalSideNormal});
 		}
 	}
@@ -8332,7 +8698,8 @@ class PlayState extends MusicBeatState
 		if (cnt < 2) return false;
 		var curSpan:Float = mxX - mnX;
 		var canSpan = Math.max(220.0, canMxX - canMnX);
-		return (curSpan > canSpan + 280.0 && maxAdjGap > 280.0);
+		return (curSpan > canSpan + 280.0 && maxAdjGap > 280.0)
+			|| (curSpan > canSpan + 180.0 && maxAdjGap > 170.0);
 	}
 
 	// checks if either active side had all its lanes collapsed OFF-SCREEN or HIDDEN onto one spot
@@ -8410,13 +8777,28 @@ class PlayState extends MusicBeatState
 						var plrMaxY:Float = Math.NEGATIVE_INFINITY;
 						if (allCleanFlatRow)
 						{
+							var oppMinX:Float = Math.POSITIVE_INFINITY;
+							var oppMaxX:Float = Math.NEGATIVE_INFINITY;
+							var oppCanMinX:Float = Math.POSITIVE_INFINITY;
+							var oppCanMaxX:Float = Math.NEGATIVE_INFINITY;
+							var plrMinX:Float = Math.POSITIVE_INFINITY;
+							var plrMaxX:Float = Math.NEGATIVE_INFINITY;
+							var plrCanMinX:Float = Math.POSITIVE_INFINITY;
+							var plrCanMaxX:Float = Math.NEGATIVE_INFINITY;
 							for (strum => cfg in onlineCanonicalStrums)
 							{
 								if (strum == null || !strum.exists || cfg.alpha < 0.2) continue;
 								var vw = Math.max(24, strum.width);
 								var vh = Math.max(24, strum.height);
 								var minAlphaOk:Float = cfg.isLocal ? 0.50 : 0.15;
+								var stCam:FlxCamera = (strum.cameras != null && strum.cameras.length > 0) ? strum.cameras[0] : camHUD;
+								var offHudCam:Bool = (stCam != null && stCam != camHUD && stCam != camFairNotes);
 								if (!strum.visible || strum.alpha < minAlphaOk
+									|| Math.abs(strum.alpha - cfg.alpha) > 0.15
+									|| offHudCam
+									|| strum.scrollFactor.x != 0 || strum.scrollFactor.y != 0
+									|| Math.abs(Math.abs(strum.scale.x) - cfg.scaleX) > 0.08
+									|| Math.abs(Math.abs(strum.scale.y) - cfg.scaleY) > 0.08
 									|| strum.x < (minValidX - 8) || (strum.x + vw) > (maxValidX + 8)
 									|| strum.y < -8 || (strum.y + vh) > (FlxG.height + 8)
 									|| Math.abs(strum.angle) > 0.5
@@ -8430,12 +8812,27 @@ class PlayState extends MusicBeatState
 								{
 									if (strum.y < plrMinY) plrMinY = strum.y;
 									if (strum.y > plrMaxY) plrMaxY = strum.y;
+									if (strum.x < plrMinX) plrMinX = strum.x;
+									if (strum.x > plrMaxX) plrMaxX = strum.x;
+									if (cfg.x < plrCanMinX) plrCanMinX = cfg.x;
+									if (cfg.x > plrCanMaxX) plrCanMaxX = cfg.x;
 								}
 								else
 								{
 									if (strum.y < oppMinY) oppMinY = strum.y;
 									if (strum.y > oppMaxY) oppMaxY = strum.y;
+									if (strum.x < oppMinX) oppMinX = strum.x;
+									if (strum.x > oppMaxX) oppMaxX = strum.x;
+									if (cfg.x < oppCanMinX) oppCanMinX = cfg.x;
+									if (cfg.x > oppCanMaxX) oppCanMaxX = cfg.x;
 								}
+							}
+							if (allCleanFlatRow)
+							{
+								if (oppMinX <= oppMaxX && (oppMaxX - oppMinX) > Math.max(220.0, oppCanMaxX - oppCanMinX) + 120.0)
+									allCleanFlatRow = false;
+								if (plrMinX <= plrMaxX && (plrMaxX - plrMinX) > Math.max(220.0, plrCanMaxX - plrCanMinX) + 120.0)
+									allCleanFlatRow = false;
 							}
 						}
 						if (allCleanFlatRow)
@@ -8475,6 +8872,8 @@ class PlayState extends MusicBeatState
 				var plrHasLiveNote = false;
 				var oppHasVisibleNotes = false;
 				var plrHasVisibleNotes = false;
+				var oppHasHiddenLiveNote = false;
+				var plrHasHiddenLiveNote = false;
 				var sideLookAheadMs = 2600.0;
 				var liveLookAheadMs = 1350.0;
 				if (notes != null)
@@ -8485,17 +8884,20 @@ class PlayState extends MusicBeatState
 						var dtMs:Float = n.strumTime - Conductor.songPosition;
 						var noteVis = (!n.isSustainNote && n.visible && n.alpha >= 0.15
 							&& (n.x + n.width >= minValidX - 40) && (n.x <= maxValidX + 40));
+						var noteHiddenLive = (!n.isSustainNote && (!isVSliceMobile() || isLocalNote(n)) && dtMs <= 650.0 && dtMs >= -120.0 && (!n.visible || n.alpha < 0.08));
 						if (n.mustPress)
 						{
 							if (dtMs <= sideLookAheadMs) plrHasNotesSoon = true;
 							if (dtMs <= liveLookAheadMs) plrHasLiveNote = true;
 							if (noteVis) plrHasVisibleNotes = true;
+							if (noteHiddenLive) plrHasHiddenLiveNote = true;
 						}
 						else
 						{
 							if (dtMs <= sideLookAheadMs) oppHasNotesSoon = true;
 							if (dtMs <= liveLookAheadMs) oppHasLiveNote = true;
 							if (noteVis) oppHasVisibleNotes = true;
+							if (noteHiddenLive) oppHasHiddenLiveNote = true;
 						}
 					}
 				}
@@ -8595,23 +8997,28 @@ class PlayState extends MusicBeatState
 					var hidden = strumInvisible && (!sideNotesVisible || (cfg.isLocal && (!onlinePlaysAsBF() || midOn) && strum.alpha <= 0.20));
 
 					// Allow custom note cameras, direction curves, angles & camera spins (e.g. Voiid Chronicles / Detected);
-					// only flag the active camera if it is truly hidden or thrown far off-screen
+					// only flag the active camera if it is truly hidden, thrown far off-screen, or zoomed away from HUD scale
 					var activeCam:FlxCamera = (strum.cameras != null && strum.cameras.length > 0 && strum.cameras[0] != null) ? strum.cameras[0] : camHUD;
 					var camTargetX:Float = (activeCam == camHUD) ? hudTargetX : 0.0;
+					var camZoomedOffHud:Bool = (activeCam != null && activeCam != camHUD && activeCam != camFairNotes && Math.abs(activeCam.zoom - 1.0) > 0.15);
 					var camUnplayable:Bool = (activeCam != null) && (!activeCam.visible || activeCam.alpha < 0.08
 						|| Math.abs(activeCam.x - camTargetX) > hudW * 0.85
-						|| Math.abs(activeCam.y) > FlxG.height * 0.85);
+						|| Math.abs(activeCam.y) > FlxG.height * 0.85
+						|| camZoomedOffHud);
 
+					var notesDirectlyHidden:Bool = (isPlrStrum ? plrHasHiddenLiveNote : oppHasHiddenLiveNote);
 					if (outX || outY)
 						anyExtremeOffscreen = true;
-					if (cfg.isLocal && (hidden || outX || outY))
+					if (cfg.isLocal && (hidden || outX || outY || camUnplayable || notesDirectlyHidden))
 						anySevereLocalHidden = true;
-					if (cfg.isLocal && !onlinePlaysAsBF() && sideHasLiveNote && outX && hidden)
+					if (camZoomedOffHud)
+						anySevereLocalHidden = true;
+					if (cfg.isLocal && !onlinePlaysAsBF() && sideHasLiveNote && ((outX && hidden) || camUnplayable))
 						localSabotagedImmediate = true;
-					if (outX || outY || hidden || camUnplayable)
+					if (outX || outY || hidden || camUnplayable || notesDirectlyHidden)
 					{
 						anyUnplayable = true;
-						break;
+						if (anySevereLocalHidden && localSabotagedImmediate) break;
 					}
 				}
 
@@ -8624,8 +9031,8 @@ class PlayState extends MusicBeatState
 				{
 					_onlineModchartBadTimer += elapsed;
 					// Faster lock (0.42s) when local player's own lanes are hidden/offscreen/collapsed while notes approach
-					// so the glide animation finishes with time to hit notes; gentler 1.25s otherwise
-					var lockThresh:Float = anySevereLocalHidden ? 0.42 : 1.25;
+					// or when a script splits either side / puts strums on a zoomed world camera
+					var lockThresh:Float = (anySevereLocalHidden || oppSplit || plrSplit) ? 0.42 : 1.25;
 					if (_onlineModchartBadTimer >= lockThresh)
 						triggerOnlineFairPlayLock();
 				}
@@ -8696,6 +9103,10 @@ class PlayState extends MusicBeatState
 			strum.visible = cfg.alpha > 0.01;
 			strum.downScroll = cfg.downScroll;
 			strum.direction = cfg.direction;
+			if (strum.scrollFactor.x != 0 || strum.scrollFactor.y != 0)
+				strum.scrollFactor.set(0, 0);
+			strum.vsliceBaseX = cfg.x;
+			strum.vsliceBaseY = cfg.y;
 		}
 
 		if (camHUD != null)
@@ -8710,6 +9121,8 @@ class PlayState extends MusicBeatState
 			}
 			else
 			{
+				if (!camHUD.visible || Math.abs(camHUD.alpha - 1.0) > 0.05)
+					FlxTween.cancelTweensOf(camHUD);
 				camHUD.alpha = 1.0;
 				camHUD.angle = 0;
 				camHUD.x = hudTargetX;
@@ -8758,10 +9171,24 @@ class PlayState extends MusicBeatState
 					daNote.offset.set(0, 0);
 					daNote.centerOffsets();
 				}
+				if (!Math.isNaN(daNote.vsliceBaseScaleX) && daNote.vsliceBaseScaleX > 0.05)
+				{
+					var wantScX:Float = daNote.vsliceBaseScaleX;
+					var wantScY:Float = daNote.isSustainNote ? daNote.scale.y : ((!Math.isNaN(daNote.vsliceBaseScaleY) && daNote.vsliceBaseScaleY > 0.05) ? daNote.vsliceBaseScaleY : wantScX);
+					if (Math.abs(Math.abs(daNote.scale.x) - wantScX) > 0.005 || (!daNote.isSustainNote && Math.abs(Math.abs(daNote.scale.y) - wantScY) > 0.005))
+					{
+						daNote.scale.set(wantScX, wantScY);
+						daNote.updateHitbox();
+					}
+				}
+				daNote._vsliceLockedXFrame = -1;
+				daNote._vsliceLockedYFrame = -1;
 				if (st != null)
 				{
 					if (startedCountdown)
 						daNote.followStrumNote(st, fakeCrochet, getSideSongSpeed(daNote.mustPress) / playbackRate);
+					if (!daNote.isSustainNote && daNote.multAlpha < 0.15)
+						daNote.multAlpha = 1.0;
 					daNote.alpha = st.alpha * daNote.multAlpha;
 				}
 				if (mcDisabled && !daNote.isSustainNote && daNote.alpha < 0.9)
@@ -9979,6 +10406,16 @@ class PlayState extends MusicBeatState
 					if (dunceNote.isSustainNote)
 						dunceNote.angle = 0;
 				}
+				else if (isVSliceSession())
+				{
+					var spStrumGrp = dunceNote.mustPress ? playerStrums : opponentStrums;
+					var spStrum:StrumNote = (spStrumGrp != null && dunceNote.noteData >= 0 && dunceNote.noteData < spStrumGrp.members.length)
+						? spStrumGrp.members[dunceNote.noteData] : null;
+					@:privateAccess
+					var spCams:Array<FlxCamera> = (spStrum != null) ? spStrum._cameras : null;
+					if (spCams != null && spCams.length > 0 && spCams != FlxG.cameras.list)
+						syncVSliceObjCameras(dunceNote, spCams);
+				}
 
 				var noteUsesVSlice:Bool = shouldUseVSliceSustainForNote(dunceNote);
 				var hiddenByStrumline:Bool = !isOnlineMatch() && ((dunceNote.mustPress && playerStrums != null && !playerStrums.visible) || (!dunceNote.mustPress && opponentStrums != null && !opponentStrums.visible));
@@ -10060,6 +10497,20 @@ class PlayState extends MusicBeatState
 			{
 				if (_isWatchingReplay && online.competitive.CompetitiveReplay.activePlayer != null && !startingSong && !paused && !endingSong)
 				{
+					if (FlxG.keys.justPressed.RIGHT || FlxG.keys.justPressed.LEFT)
+					{
+						var deltaSpd:Float = FlxG.keys.justPressed.RIGHT ? 0.25 : -0.25;
+						var nextSpd:Float = Math.round(Math.max(0.25, Math.min(3.0, playbackRate + deltaSpd)) * 100) / 100;
+						if (nextSpd != playbackRate)
+						{
+							playbackRate = nextSpd;
+							if (_replayBadgeTxt != null && online.competitive.CompetitiveReplay.activeReplayData != null)
+							{
+								var repOwner = Std.string(online.competitive.CompetitiveReplay.activeReplayData.player != null ? online.competitive.CompetitiveReplay.activeReplayData.player : 'Player');
+								_replayBadgeTxt.text = 'REPLAY · $repOwner · ${playbackRate}x';
+							}
+						}
+					}
 					var replayClock:Float = (FlxG.sound.music != null && FlxG.sound.music.playing)
 						? (FlxG.sound.music.time + Conductor.offset)
 						: Conductor.songPosition;
@@ -10111,6 +10562,7 @@ class PlayState extends MusicBeatState
 					{
 						var fakeCrochet:Float = (60 / SONG.bpm) * 1000;
 						var vsliceMobileNow:Bool = isVSliceMobile();
+						var vsliceSessionNow:Bool = isVSliceSession();
 						var onlineMatchNow:Bool = isOnlineMatch();
 						var onlineRemoteOppNow = onlineMatchNow && online.OnlineManager.hasRemoteOpponent() && onlineForcedSingleSide == 0;
 						var modchartActiveNow:Bool = (modchartRuntime != null && modchartRuntime.isActive && !startingSong && modchartRuntime.baselinesCaptured && !isOnlineModchartLocked());
@@ -10129,9 +10581,39 @@ class PlayState extends MusicBeatState
 							}
 
 							var strumGroup:FlxTypedGroup<StrumNote> = daNote.mustPress ? playerStrums : opponentStrums;
-							var strum:StrumNote = strumGroup.members[daNote.noteData];
+							var strum:StrumNote = (strumGroup != null && strumGroup.members != null && daNote.noteData >= 0 && daNote.noteData < strumGroup.members.length)
+								? strumGroup.members[daNote.noteData] : null;
 							var isMine:Bool = isLocalNote(daNote);
 							var hiddenByTrail:Bool = isNoteHiddenByVSliceTrail(daNote);
+							if (vsliceSessionNow && !vsliceMobileNow && !isOnlineModchartLocked() && strum != null)
+							{
+								@:privateAccess
+								var sCams:Array<FlxCamera> = strum._cameras;
+								if (sCams != null && sCams.length > 0 && sCams != FlxG.cameras.list)
+								{
+									syncVSliceObjCameras(daNote, sCams);
+									if (daNote.scrollFactor.x != strum.scrollFactor.x || daNote.scrollFactor.y != strum.scrollFactor.y)
+										daNote.scrollFactor.copyFrom(strum.scrollFactor);
+									if (!daNote.mustPress && !daNote.isSustainNote && variables != null && !variables.exists('_vs_dbg_oppcam'))
+									{
+										variables.set('_vs_dbg_oppcam', true);
+										@:privateAccess
+										var nCams = daNote._cameras;
+										@:privateAccess
+										var tCams = (daNote.vsliceTrail != null) ? daNote.vsliceTrail._cameras : null;
+										backend.DebugTrace.code('VS:OPP_CAM',
+											'sCam=' + (sCams[0] != null ? FlxG.cameras.list.indexOf(sCams[0]) : -1)
+											+ ' nCam=' + (nCams != null && nCams.length > 0 ? FlxG.cameras.list.indexOf(nCams[0]) : -1)
+											+ ' tCam=' + (tCams != null && tCams.length > 0 ? FlxG.cameras.list.indexOf(tCams[0]) : -1)
+											+ ' hud=' + FlxG.cameras.list.indexOf(camHUD)
+											+ ' game=' + FlxG.cameras.list.indexOf(camGame)
+											+ ' sf=' + daNote.scrollFactor.x + ',' + daNote.scrollFactor.y
+											+ ' sy=' + strum.y + ' ny=' + daNote.y
+											+ ' sScroll=' + (sCams[0] != null ? Std.string(Math.round(sCams[0].scroll.x)) + ',' + Std.string(Math.round(sCams[0].scroll.y)) : '?')
+											+ ' sz=' + (sCams[0] != null ? Std.string(sCams[0].zoom) : '?'));
+									}
+								}
+							}
 							if (vsliceMobileNow)
 							{
 								daNote.copyX = true;
@@ -10141,15 +10623,21 @@ class PlayState extends MusicBeatState
 								daNote.visible = (isMine || isLocalCoopActive()) && !hiddenByTrail;
 							}
 							var noteSpeedNow:Float = daNote.mustPress ? plrSpeedNow : oppSpeedNow;
-							daNote.followStrumNote(strum, fakeCrochet, noteSpeedNow);
-							if (daNote._vsliceLockedXFrame == _vsliceUpdateTick)
-								daNote.x = daNote._vsliceLockedX;
-							if (daNote._vsliceLockedYFrame == _vsliceUpdateTick)
-								daNote.y = daNote._vsliceLockedY;
+							if (strum != null)
+								daNote.followStrumNote(strum, fakeCrochet, noteSpeedNow);
+							else
+								daNote.visible = false;
+							if (!isOnlineModchartLocked())
+							{
+								if (daNote._vsliceLockedXFrame == _vsliceUpdateTick)
+									daNote.x = daNote._vsliceLockedX;
+								if (daNote._vsliceLockedYFrame == _vsliceUpdateTick)
+									daNote.y = daNote._vsliceLockedY;
+							}
 							if (!Math.isFinite(daNote.x)) daNote.x = strum != null ? strum.x : 0;
 							if (!Math.isFinite(daNote.y)) daNote.y = strum != null ? strum.y : 0;
 							if (!Math.isFinite(daNote.angle)) daNote.angle = 0;
-							if (modchartActiveNow)
+							if (modchartActiveNow && strum != null)
 								modchartRuntime.applyToNote(daNote, strum, Conductor.songPosition, noteSpeedNow, hudWidthNow, screenHeightNow);
 							daNote._vslicePreLuaX = daNote.x;
 							daNote._vslicePreLuaY = daNote.y;
@@ -10179,13 +10667,14 @@ class PlayState extends MusicBeatState
 							else if (daNote.wasGoodHit && !daNote.hitByOpponent && !daNote.ignoreNote)
 								opponentNoteHit(daNote);
 
-							if(daNote.isSustainNote && strum.sustainReduce) daNote.clipToStrumNote(strum);
+							if(daNote.isSustainNote && strum != null && strum.sustainReduce) daNote.clipToStrumNote(strum);
 							if (hiddenByTrail) daNote.visible = false;
 
 							// Kill extremely late notes and cause misses
 							if (Conductor.songPosition - daNote.strumTime > noteKillOffset)
 							{
-								if (isMine && !cpuControlled && !daNote.ignoreNote && !endingSong && (daNote.tooLate || !daNote.wasGoodHit))
+								var onlineNonScoreableLeft:Bool = (isOnlineMatch() && !onlinePlaysAsBF() && !daNote.vsliceScoreable && !daNote.hitCausesMiss);
+								if (isMine && !cpuControlled && !daNote.ignoreNote && !onlineNonScoreableLeft && !endingSong && (daNote.tooLate || !daNote.wasGoodHit))
 									noteMiss(daNote);
 								else if (!isMine && isLocalCoopActive() && !daNote.ignoreNote && !endingSong && (daNote.tooLate || !daNote.wasGoodHit))
 									localCoopP2NoteMiss(daNote);
@@ -10882,6 +11371,11 @@ class PlayState extends MusicBeatState
 	public var gameOverTimer:FlxTimer;
 	public var inOnGameOver:Bool = false;
 	function doDeathCheck(?skipHealthCheck:Bool = false) {
+		if (_isWatchingReplay)
+		{
+			if (health < 0.05) health = 0.05;
+			return false;
+		}
 		if (isOnlineMatch())
 		{
 			// total anti-death protection in online matches
@@ -11160,7 +11654,7 @@ class PlayState extends MusicBeatState
 						if (hadExact || (playedAnim != null && !playedAnim.startsWith('idle') && !playedAnim.startsWith('dance')))
 						{
 							char.specialAnim = true;
-							if (isOnlineMatch()) _onlineSpecialAnimSongPos.set(char, Conductor.songPosition);
+		if (isOnlineMatch()) _onlineSpecialAnimSongPos.set(char, Conductor.songPosition);
 						}
 						if (isOnlineMatch() && playedAnim != null && playedAnim.length > 0)
 							broadcastOnlineScriptCharAnim(char, playedAnim, true);
@@ -12354,11 +12848,12 @@ public var transitioning = false;
 				}
 				else if (resCharKey != null)
 				{
+					var submittedPopup:online.competitive.CompetitiveClient.PendingRankPopup = null;
 					if (online.competitive.CompetitiveReplay.activeRecorder != null)
 					{
 						try
 						{
-							online.competitive.CompetitiveReplay.activeRecorder.finalizeAndSubmit(
+							submittedPopup = online.competitive.CompetitiveReplay.activeRecorder.finalizeAndSubmit(
 								songScore,
 								ratingPercent,
 								songSicks,
@@ -12369,7 +12864,7 @@ public var transitioning = false;
 								onlineMaxCombo,
 								totalNotesHit,
 								playbackRate,
-								false
+								true
 							);
 						}
 						catch (_:Dynamic) {}
@@ -12390,7 +12885,8 @@ public var transitioning = false;
 						missed: songMisses,
 						maxCombo: onlineMaxCombo,
 						totalNotesHit: songHits,
-						totalNotes: songHits + songMisses
+						totalNotes: songHits + songMisses,
+						rankPopup: submittedPopup
 					};
 					playResultsCenterTransition(function()
 					{
@@ -12417,7 +12913,7 @@ public var transitioning = false;
 								onlineMaxCombo,
 								totalNotesHit,
 								playbackRate,
-								false
+								true
 							);
 						}
 						catch (_:Dynamic) {}
@@ -13009,6 +13505,70 @@ public var transitioning = false;
 		}
 	}
 
+	public function displayVSliceCombo(comboVal:Int = 0):Void
+	{
+		if (isHudHidden() || comboGroup == null || !comboGroup.visible || !showComboNum) return;
+		var ns = getVSliceComboNoteStyle();
+		if (ns == null) return;
+
+		var popOffX = 0.0;
+		var popOffY = 0.0;
+		if (comboPopUps != null && comboPopUps.offsets != null && Std.isOfType(comboPopUps.offsets, Array))
+		{
+			var po:Array<Dynamic> = cast comboPopUps.offsets;
+			if (po.length > 0 && po[0] != null) popOffX = Std.parseFloat(Std.string(po[0]));
+			if (po.length > 1 && po[1] != null) popOffY = Std.parseFloat(Std.string(po[1]));
+			if (Math.isNaN(popOffX)) popOffX = 0.0;
+			if (Math.isNaN(popOffY)) popOffY = 0.0;
+		}
+
+		var hudW:Float = getHudWidth();
+		var hudH:Float = FlxG.height;
+		var baseX:Float = (hudW * 0.474) + popOffX + ClientPrefs.data.comboOffset[0];
+		var baseY:Float = (hudH * 0.45 - 60) + popOffY - ClientPrefs.data.comboOffset[1];
+
+		var strCombo = Std.string(comboVal < 0 ? 0 : comboVal);
+		while (strCombo.length < 3) strCombo = '0' + strCombo;
+		var digits:Array<String> = strCombo.split('');
+		var daLoop = 0;
+		for (dStr in digits)
+		{
+			var dParsed:Null<Int> = Std.parseInt(dStr);
+			var dInt:Int = (dParsed != null && dParsed >= 0 && dParsed <= 9) ? dParsed : 0;
+			var nIsPx:Bool = ns.isComboNumSpritePixel(dInt);
+			var nPath:String = ns.getComboNumAssetPath(dInt);
+			var nFallback:String = nIsPx ? ('pixelUI/num' + dInt + '-pixel') : ('num' + dInt);
+			var nGfx = getCachedPopUpGraphic(nPath, nFallback);
+			if (nGfx == null && nIsPx)
+				nGfx = getCachedPopUpGraphic('weeb/pixelUI/num' + dInt + '-pixel', nFallback);
+			if (nGfx != null)
+			{
+				var nOff:Array<Float> = ns.getComboNumOffsets(dInt);
+				var numScore:FlxSprite = acquireComboSprite();
+				numScore.loadGraphic(nGfx);
+				var nScale:Float = ns.getComboNumScale(dInt);
+				numScore.scale.set(nScale, nScale);
+				numScore.updateHitbox();
+				numScore.antialiasing = !nIsPx && ClientPrefs.data.antialiasing;
+				numScore.scrollFactor.set(0.2, 0.2);
+				numScore.x = baseX - 90 + (43 * daLoop) + (nOff != null && nOff.length > 0 ? nOff[0] : 0.0) + ClientPrefs.data.comboOffset[2];
+				numScore.y = baseY + 80 + (nOff != null && nOff.length > 1 ? nOff[1] : 0.0) - ClientPrefs.data.comboOffset[3];
+				numScore.acceleration.y = FlxG.random.int(250, 300) * playbackRate * playbackRate;
+				numScore.velocity.y = -FlxG.random.int(130, 150) * playbackRate;
+				numScore.velocity.x = FlxG.random.float(-5, 5) * playbackRate;
+				numScore.cameras = comboGroup.cameras;
+				comboGroup.add(numScore);
+
+				FlxTween.tween(numScore, {alpha: 0}, 0.2 / playbackRate, {
+					startDelay: (Conductor.crochet * 0.002) / playbackRate,
+					ease: nIsPx ? backend.VSliceModCompat.easeStepped(2) : null,
+					onComplete: function(_) { releaseComboSprite(numScore, comboGroup); }
+				});
+			}
+			daLoop++;
+		}
+	}
+
 	private function getCachedPopUpGraphic(primaryKey:String, fallbackKey:String):flixel.graphics.FlxGraphic
 	{
 		var ctx = '$stageUI|$uiPrefix|$uiPostfix|${backend.VSliceModCompat.isActive() ? 1 : 0}';
@@ -13221,7 +13781,7 @@ public var transitioning = false;
 			else
 			{
 				songScore += score;
-				if (isOnlineMatch()) onlineScoreAccum = songScore;
+		if (isOnlineMatch()) onlineScoreAccum = songScore;
 			}
 			if(!note.ratingDisabled)
 			{
@@ -13496,7 +14056,7 @@ public var transitioning = false;
 		{
 			spr.playAnim('pressed');
 			spr.resetAnim = 0;
-			if (isOnlineMatch()) online.OnlineManager.sendStrumPlay('pressed', key, 0);
+		if (isOnlineMatch()) online.OnlineManager.sendStrumPlay('pressed', key, 0);
 		}
 		callOnScripts('onKeyPress', [key]);
 	}
@@ -13549,7 +14109,7 @@ public var transitioning = false;
 		{
 			spr.playAnim('static');
 			spr.resetAnim = 0;
-			if (isOnlineMatch()) online.OnlineManager.sendStrumPlay('static', key, 0);
+		if (isOnlineMatch()) online.OnlineManager.sendStrumPlay('static', key, 0);
 		}
 		callOnScripts('onKeyRelease', [key]);
 	}
@@ -13940,7 +14500,7 @@ public var transitioning = false;
 		else
 		{
 			songScore -= 10;
-			if (isOnlineMatch()) onlineScoreAccum = songScore;
+		if (isOnlineMatch()) onlineScoreAccum = songScore;
 		}
 		if(!endingSong) songMisses++;
 		totalPlayed++;
@@ -14139,6 +14699,22 @@ public var transitioning = false;
 			if(result == LuaUtils.Function_Stop && !legacyPreStop) return;
 		}
 
+		var vslicePlayerDispatchedPre = false;
+		if (!isOnlineDadHit && backend.VSliceModCompat.isActive())
+		{
+			// Official Funkin dispatches onNoteHit before singing, strum confirm, combo, vocals, and health changes
+			// so NoteKind/song scripts can cancel the normal hit (and optionally call strumline.hitNote themselves).
+			var vsliceHitEv:Dynamic = backend.VSliceModCompat.makeNoteHitEvent(note, true);
+			callOnHScript('onNoteHit', [vsliceHitEv]);
+			vslicePlayerDispatchedPre = true;
+			if (vsliceHitEv.eventCanceled == true)
+			{
+				if (note.isSustainNote && note.alive && note.exists)
+					note.wasGoodHit = true;
+				return;
+			}
+		}
+
 		note.wasGoodHit = true;
 
 		if (note.hitsoundVolume > 0 && !note.hitsoundDisabled)
@@ -14325,7 +14901,7 @@ public var transitioning = false;
 				result = callLuaNoteCallback('goodNoteHit', notes.members.indexOf(note), leData, leType, isSus, !_onlineInLocalGoodNoteHit);
 			});
 			if(result != LuaUtils.Function_Stop && result != LuaUtils.Function_StopHScript && result != LuaUtils.Function_StopAll) callOnHScript('goodNoteHit', [note]);
-			if (backend.VSliceModCompat.isActive())
+			if (backend.VSliceModCompat.isActive() && !vslicePlayerDispatchedPre)
 				callOnHScript('onNoteHit', [backend.VSliceModCompat.makeNoteHitEvent(note, true)]);
 		}
 		if (vsliceSustains && !note.isSustainNote && !note.hitCausesMiss && note.vsliceTrail != null && note.vsliceTrail.alive)
@@ -14463,6 +15039,8 @@ public var transitioning = false;
 		backend.MusicBeatState.isResettingState = false;
 		if (vslicePlayerStrumScale != null) { try { FlxTween.cancelTweensOf(vslicePlayerStrumScale); vslicePlayerStrumScale.destroy(); } catch (_:Dynamic) {} vslicePlayerStrumScale = null; }
 		if (vsliceOppStrumScale != null) { try { FlxTween.cancelTweensOf(vsliceOppStrumScale); vsliceOppStrumScale.destroy(); } catch (_:Dynamic) {} vsliceOppStrumScale = null; }
+		if (vslicePlayerStrumDirectScale != null) { try { FlxTween.cancelTweensOf(vslicePlayerStrumDirectScale); vslicePlayerStrumDirectScale.destroy(); } catch (_:Dynamic) {} vslicePlayerStrumDirectScale = null; }
+		if (vsliceOppStrumDirectScale != null) { try { FlxTween.cancelTweensOf(vsliceOppStrumDirectScale); vsliceOppStrumDirectScale.destroy(); } catch (_:Dynamic) {} vsliceOppStrumDirectScale = null; }
 		#end
 		stagesFunc(function(stage:BaseStage) stage.destroy());
 		stages = [];
@@ -14866,6 +15444,8 @@ public var transitioning = false;
 		cameraZoomRateOffset = 0.0;
 		if (vslicePlayerStrumScale != null) { try { FlxTween.cancelTweensOf(vslicePlayerStrumScale); } catch (_:Dynamic) {} vslicePlayerStrumScale.set(1.0, 1.0); }
 		if (vsliceOppStrumScale != null) { try { FlxTween.cancelTweensOf(vsliceOppStrumScale); } catch (_:Dynamic) {} vsliceOppStrumScale.set(1.0, 1.0); }
+		if (vslicePlayerStrumDirectScale != null) { try { FlxTween.cancelTweensOf(vslicePlayerStrumDirectScale); } catch (_:Dynamic) {} vslicePlayerStrumDirectScale.set(1.0, 1.0); }
+		if (vsliceOppStrumDirectScale != null) { try { FlxTween.cancelTweensOf(vsliceOppStrumDirectScale); } catch (_:Dynamic) {} vsliceOppStrumDirectScale.set(1.0, 1.0); }
 
 		if (FlxG.camera != null)
 		{
@@ -14888,12 +15468,20 @@ public var transitioning = false;
 			camCutscene.stopFX();
 		}
 
+		var vsliceHideBfS = backend.VSliceModCompat.isActive() && backend.VSliceModCompat.activeHideBoyfriend;
+		var vsliceHideDadS = backend.VSliceModCompat.isActive() && backend.VSliceModCompat.activeHideOpponent;
+		var vsliceHideGfS = backend.VSliceModCompat.isActive() && backend.VSliceModCompat.activeHideGirlfriend;
 		for (ch in [boyfriend, dad, gf])
 		{
-			if (ch == null || !ch.alive) continue;
+			if (ch == null || !ch.alive || ch.animation == null) continue;
 			FlxTween.cancelTweensOf(ch);
 			ch.resetVSliceDanceState();
-			ch.visible = true;
+			var shouldHide:Bool = isNotesOnlyMode()
+				|| (ch == boyfriend && vsliceHideBfS)
+				|| (ch == dad && vsliceHideDadS)
+				|| (ch == gf && (vsliceHideGfS || _autoHidGfForDad));
+			ch.visible = !shouldHide;
+			ch.active = !shouldHide;
 			ch.alpha = 1;
 			if (ch.colorTransform != null)
 			{
@@ -14934,7 +15522,7 @@ public var transitioning = false;
 						s.visible = true;
 					}
 				}
-				if (script.exists('onRestart'))
+				if (!script.exists('onSongRetry') && script.exists('onRestart'))
 				{
 					var sig:Dynamic = script.get('onRestart');
 					if (sig != null && Reflect.hasField(sig, 'dispatch'))

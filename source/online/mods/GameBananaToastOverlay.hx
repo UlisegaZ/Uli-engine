@@ -28,6 +28,9 @@ class GameBananaToastOverlay
 	static var _listening:Bool = false;
 	static var _lastUiHash:String = '';
 	static var _forcedNoAutoPause:Bool = false;
+	static var _cardRects:Array<{x:Float, y:Float, w:Float, h:Float, bx:Float, by:Float, bw:Float, bh:Float, task:GBDownloadTask}> = [];
+	static var _absorbedDown:Bool = false;
+	static var _absorbedClick:Bool = false;
 
 	static inline final FINISHED_HOLD_SEC:Float = 4.5;
 	static inline final ERROR_HOLD_SEC:Float = 7.0;
@@ -40,6 +43,74 @@ class GameBananaToastOverlay
 		if (st == null) return;
 		_listening = true;
 		st.addEventListener(Event.ENTER_FRAME, onEnterFrame);
+		st.addEventListener(MouseEvent.MOUSE_DOWN, onStageMouseDownCapture, true, 1000);
+		st.addEventListener(MouseEvent.MOUSE_UP, onStageMouseUpCapture, true, 1000);
+		st.addEventListener(MouseEvent.CLICK, onStageClickCapture, true, 1000);
+	}
+
+	static function cancelTask(capTask:GBDownloadTask)
+	{
+		if (capTask == null) return;
+		var req = GameBananaClient.pendingRarPrompt;
+		if (req != null && req.task == capTask)
+		{
+			GameBananaClient.pendingRarPrompt = null;
+			GameBananaClient.failDownloadTask(req.task, req.archivePath, 'cancelled');
+		}
+		else
+			capTask.cancel();
+		_lastUiHash = '';
+	}
+
+	public static function isPointerOverToast():Bool
+	{
+		if (_root == null || !_root.visible || _cardRects.length == 0) return false;
+		var st = Lib.current != null ? Lib.current.stage : null;
+		if (st == null) return false;
+		var mx = st.mouseX;
+		var my = st.mouseY;
+		for (r in _cardRects)
+			if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h)
+				return true;
+		return false;
+	}
+
+	static function onStageMouseDownCapture(e:MouseEvent)
+	{
+		_absorbedDown = false;
+		_absorbedClick = false;
+		if (_root == null || !_root.visible || _cardRects.length == 0) return;
+		var mx = e.stageX;
+		var my = e.stageY;
+		for (r in _cardRects)
+		{
+			if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h)
+			{
+				_absorbedDown = true;
+				_absorbedClick = true;
+				if (mx >= r.bx && mx <= r.bx + r.bw && my >= r.by && my <= r.by + r.bh)
+					cancelTask(r.task);
+				e.stopImmediatePropagation();
+				e.stopPropagation();
+				return;
+			}
+		}
+	}
+
+	static function onStageMouseUpCapture(e:MouseEvent)
+	{
+		if (!_absorbedDown && !isPointerOverToast()) return;
+		_absorbedDown = false;
+		e.stopImmediatePropagation();
+		e.stopPropagation();
+	}
+
+	static function onStageClickCapture(e:MouseEvent)
+	{
+		if (!_absorbedClick && !isPointerOverToast()) return;
+		_absorbedClick = false;
+		e.stopImmediatePropagation();
+		e.stopPropagation();
 	}
 
 	static function syncAutoPause()
@@ -80,9 +151,17 @@ class GameBananaToastOverlay
 			if (_listening)
 			{
 				var st = Lib.current != null ? Lib.current.stage : null;
-				if (st != null) st.removeEventListener(Event.ENTER_FRAME, onEnterFrame);
+				if (st != null)
+				{
+					st.removeEventListener(Event.ENTER_FRAME, onEnterFrame);
+					st.removeEventListener(MouseEvent.MOUSE_DOWN, onStageMouseDownCapture, true);
+					st.removeEventListener(MouseEvent.MOUSE_UP, onStageMouseUpCapture, true);
+					st.removeEventListener(MouseEvent.CLICK, onStageClickCapture, true);
+				}
 				_listening = false;
 			}
+			_absorbedDown = false;
+			_absorbedClick = false;
 		}
 	}
 
@@ -122,6 +201,7 @@ class GameBananaToastOverlay
 			_root = null;
 		}
 		_lastUiHash = '';
+		_cardRects = [];
 	}
 
 	static function onEnterFrame(_:Event)
@@ -236,6 +316,7 @@ class GameBananaToastOverlay
 			if (_root.parent != null) _root.parent.removeChild(_root);
 		}
 		_root = new Sprite();
+		_cardRects = [];
 		st.addChild(_root);
 
 		var cardW = Std.int(Math.round(350.0 * uiScale));
@@ -347,11 +428,13 @@ class GameBananaToastOverlay
 			fillView.y = barY;
 			card.addChild(fillView);
 
-			// Miuix circular glass X button
+			// Miuix circular glass X button (handled in stage capture listener to block click-through)
 			var btnSize = Std.int(Math.round(24.0 * uiScale));
+			var btnX = cardW - btnSize - 12.0 * uiScale;
+			var btnY = 10.0 * uiScale;
 			var btn = new Sprite();
-			btn.x = cardW - btnSize - 12.0 * uiScale;
-			btn.y = 10.0 * uiScale;
+			btn.x = btnX;
+			btn.y = btnY;
 			btn.buttonMode = true;
 			var btnBg = new Bitmap(MiuixUI.makeRoundedBitmap(btnSize, btnSize, isDark ? 0x2CFFFFFF : 0x1C0F172A, btnSize * 0.5, rimCol, 1.0));
 			btnBg.smoothing = true;
@@ -367,19 +450,21 @@ class GameBananaToastOverlay
 			btnTf.defaultTextFormat = bFmt;
 			btnTf.text = '×';
 			btn.addChild(btnTf);
-			var capTask = task;
-			btn.addEventListener(MouseEvent.CLICK, function(_:MouseEvent) {
-				var req = GameBananaClient.pendingRarPrompt;
-				if (req != null && req.task == capTask)
-				{
-					GameBananaClient.pendingRarPrompt = null;
-					GameBananaClient.failDownloadTask(req.task, req.archivePath, 'cancelled');
-				}
-				else
-					capTask.cancel();
-				_lastUiHash = '';
-			});
 			card.addChild(btn);
+
+			// Generous hit padding around the circular X button
+			var pad = 6.0 * uiScale;
+			_cardRects.push({
+				x: cardX,
+				y: y,
+				w: cardW,
+				h: cardH,
+				bx: cardX + btnX - pad,
+				by: y + btnY - pad,
+				bw: btnSize + pad * 2,
+				bh: btnSize + pad * 2,
+				task: task
+			});
 
 			_root.addChild(card);
 			y += cardH + gap;

@@ -523,6 +523,8 @@ class Main extends Sprite
 
 		#if windows
 		backend.WindowsAudioHotSwitch.start();
+		#elseif (linux && cpp)
+		backend.LinuxAudioHotSwitch.start();
 		#end
 
 		// shader coords fix

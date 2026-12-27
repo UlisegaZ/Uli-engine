@@ -44,6 +44,7 @@ typedef ResultsSubStateParams =
 	var maxCombo:Int;
 	var totalNotesHit:Int;
 	var totalNotes:Int;
+	var ?rankPopup:online.competitive.CompetitiveClient.PendingRankPopup;
 }
 
 enum abstract ResultsRank(String) from String to String
@@ -159,6 +160,9 @@ class ResultsSubState extends MusicBeatSubstate
 	var bgFlash:FlxSprite;
 	var blackTopBar:FlxSprite;
 	var songName:FlxBitmapText;
+	var fpGainTxt:FlxText;
+	var _lastRankRev:Int = -1;
+	var _hasFpGain:Bool = false;
 	var difficulty:FlxSprite;
 	var customDiffTxt:FlxText;
 	var clearPercentSmall:ResultsClearPercentCounter;
@@ -387,6 +391,13 @@ class ResultsSubState extends MusicBeatSubstate
 		songName.visible = false;
 		songName.cameras = [cameraEverything];
 
+		fpGainTxt = new FlxText(0, 0, 0, '', 30);
+		fpGainTxt.setFormat(Paths.font('vcr.ttf'), 30, 0xFF86EFAC, LEFT, FlxTextBorderStyle.OUTLINE, 0xFF000000);
+		fpGainTxt.borderSize = 3;
+		fpGainTxt.angle = -4.4;
+		fpGainTxt.visible = false;
+		fpGainTxt.cameras = [cameraEverything];
+
 		difficulty = new FlxSprite(555, 0);
 		difficulty.cameras = [cameraEverything];
 		var diffKey:String = (params.difficultyName != null) ? params.difficultyName.trim().toLowerCase() : 'normal';
@@ -422,6 +433,7 @@ class ResultsSubState extends MusicBeatSubstate
 		if (customDiffTxt != null) add(customDiffTxt);
 		add(clearPercentSmall);
 		add(songName);
+		add(fpGainTxt);
 
 		// black angled top bar
 		blackTopBar = new FlxSprite(0, 0);
@@ -1240,8 +1252,25 @@ class ResultsSubState extends MusicBeatSubstate
 				customDiffTxt.x += speedX;
 				customDiffTxt.y += speedY;
 			}
-			if (songName.x + songName.width < 100)
+			if (songName.x + songName.width + (_hasFpGain && fpGainTxt != null ? fpGainTxt.width + 18 : 0) < 100)
 				timerThenSongName();
+		}
+
+		if (params.rankPopup != null && params.rankPopup.updateRev != _lastRankRev)
+		{
+			_lastRankRev = params.rankPopup.updateRev;
+			var rp = params.rankPopup;
+			var gainedInt:Int = (!rp.submitting && rp.ranked) ? Math.floor(rp.gainedPoints) : 0;
+			if (gainedInt > 0 && fpGainTxt != null)
+			{
+				fpGainTxt.text = '+$gainedInt FP';
+				_hasFpGain = true;
+			}
+			else
+			{
+				_hasFpGain = false;
+				if (fpGainTxt != null) fpGainTxt.visible = false;
+			}
 		}
 
 		if (songName != null && songName.visible)
@@ -1255,6 +1284,29 @@ class ResultsSubState extends MusicBeatSubstate
 			{
 				sr.set(clipLeft, 0, FlxG.width, clipH);
 				songName.clipRect = sr;
+			}
+			if (_hasFpGain && fpGainTxt != null)
+			{
+				var angRad:Float = songName.angle * FlxAngle.TO_RAD;
+				var scX:Float = songName.x + songName.width * 0.5;
+				var scY:Float = songName.y + songName.height * 0.5;
+				var fw:Float = fpGainTxt.width;
+				var fh:Float = fpGainTxt.height;
+				var gap:Float = 14;
+				var distFromCenter:Float = (songName.width * 0.5) + gap + (fw * 0.5);
+				fpGainTxt.x = scX + distFromCenter * Math.cos(angRad) - fw * 0.5;
+				fpGainTxt.y = scY + distFromCenter * Math.sin(angRad) - fh * 0.5;
+				fpGainTxt.visible = true;
+				var fClipLeft = Math.max(0, 520 - fpGainTxt.x);
+				var fClipH:Float = fh + 8;
+				var fr:FlxRect = fpGainTxt.clipRect;
+				if (fr == null)
+					fpGainTxt.clipRect = FlxRect.get(fClipLeft, 0, FlxG.width, fClipH);
+				else if (fr.x != fClipLeft || fr.width != FlxG.width || fr.height != fClipH)
+				{
+					fr.set(fClipLeft, 0, FlxG.width, fClipH);
+					fpGainTxt.clipRect = fr;
+				}
 			}
 		}
 		if (clearPercentSmall != null && clearPercentSmall.visible && clearPercentSmall.members != null)

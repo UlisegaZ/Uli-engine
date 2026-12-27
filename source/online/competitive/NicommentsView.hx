@@ -8,7 +8,7 @@ import flixel.util.FlxColor;
 import online.competitive.CompetitiveClient.CompetitiveComment;
 
 /**
- * Psych Online-style scrolling mid-song comments (NicommentsView).
+ * Scrolling mid-song comments overlay (NicommentsView).
  * Displays timestamped comments flying horizontally across PlayState at their `at` song time.
  */
 class NicommentsView extends FlxTypedGroup<Nicomment>

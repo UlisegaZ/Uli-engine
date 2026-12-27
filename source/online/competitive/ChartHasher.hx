@@ -190,7 +190,10 @@ class ChartHasher
 			if (jsonPath == null || !FileSystem.exists(jsonPath) || FileSystem.isDirectory(jsonPath)) return '';
 			var raw = File.getContent(jsonPath);
 			var parsed = Json.parse(raw);
-			return hashCanonical(canonicalizeChart(parsed, keyCount, 0));
+			var canonical = canonicalizeChart(parsed, keyCount, 0);
+			if (canonical.indexOf('"notes":[]') >= 0 || canonical.indexOf('"lengthMs":0') >= 0)
+				return '';
+			return hashCanonical(canonical);
 		}
 		catch (_:Dynamic) {}
 		#end
@@ -322,7 +325,9 @@ class ChartHasher
 							if (cChart == null) continue;
 							var cCanon = backend.CNECompact.toCanonicalSwagSong(cChart);
 							if (cCanon == null) continue;
-							var h = hashChart(cCanon, 0, 0, true).hash;
+							var res = hashChart(cCanon, 0, 0, true);
+							if (res.canonical.indexOf('"notes":[]') >= 0 || res.canonical.indexOf('"lengthMs":0') >= 0) continue;
+							var h = res.hash;
 							if (h.length == 64 && !seen.exists(h))
 							{
 								seen.set(h, true);

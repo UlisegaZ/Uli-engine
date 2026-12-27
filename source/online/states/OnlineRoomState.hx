@@ -39,6 +39,7 @@ import openfl.media.Sound;
 #if sys
 import sys.FileSystem;
 import sys.io.File;
+import sys.thread.Mutex;
 import sys.thread.Thread;
 #end
 #if LUA_ALLOWED
@@ -218,6 +219,15 @@ class OnlineRoomState extends MusicBeatState
 	var _lobbyRimShaders:Array<{sh:backend.VSliceModCompat.VSliceDropShadowShader, sp:FlxSprite}> = [];
 	var _lastLobbyShaderSig:String = '';
 	var _stageBgLoadGen:Int = 0;
+	var _stageResolveGen:Int = 0;
+	var _stageResolveDebounceTimer:Float = 0.0;
+	var _stageResolvePendingRoom:OnlineRoomData = null;
+	var _stageResolvePendingKey:String = '';
+	var _stageResolvePendingCanRead:Bool = false;
+	#if sys
+	var _stageResolveMutex:Mutex = new Mutex();
+	var _stageResolveResult:{gen:Int, key:String, canRead:Bool, stageId:String, room:OnlineRoomData} = null;
+	#end
 	var _activeSongStageKey:String = '';
 	var _activeSongIdentityKey:String = '';
 	var _usingSongStageBg:Bool = false;
@@ -1733,29 +1743,21 @@ class OnlineRoomState extends MusicBeatState
 				}
 				OnlineManager.runOnMain(function()
 				{
-					if (!exists || !alive || !_stateAlive || myGen != _stageBgLoadGen) return;
-					var prevB = Paths.bypassMods;
-					Paths.bypassMods = true;
-					for (d in decoded)
+					if (!exists || !alive || !_stateAlive || myGen != _stageBgLoadGen)
 					{
-						if (!Paths.isGraphicValid(Paths.currentTrackedAssets.get(d.cacheKey)))
-						{
-							try
-							{
-								var bmp = BitmapData.fromImage(d.img);
-								if (bmp != null)
-								{
-									Paths.cacheBitmap(d.rawKey, null, bmp, true, d.cacheKey);
-									_pendingLobbyStageKeepKeys.set(d.cacheKey, true);
-								}
-							}
-							catch (_:Dynamic) {}
-						}
-						else
-							_pendingLobbyStageKeepKeys.set(d.cacheKey, true);
+						for (d in decoded) d.img = null;
+						return;
 					}
-					Paths.bypassMods = prevB;
-					finishOneBatch();
+					if (decoded.length == 0)
+					{
+						finishOneBatch();
+						return;
+					}
+					clearPendingStageUploadQueue();
+					_pendingStageUploadGen = myGen;
+					_pendingStageUploadOnDone = finishOneBatch;
+					for (d in decoded)
+						_pendingStageUploadQueue.push({img: d.img, rawKey: d.rawKey, cacheKey: d.cacheKey, bypass: true, markKeep: true});
 				});
 			});
 		}
@@ -1792,6 +1794,66 @@ class OnlineRoomState extends MusicBeatState
 	}
 
 	var _pendingLobbyStageKeepKeys:Map<String, Bool> = new Map();
+	var _pendingStageUploadQueue:Array<{img:Image, rawKey:String, cacheKey:String, bypass:Bool, markKeep:Bool}> = [];
+	var _pendingStageUploadGen:Int = -1;
+	var _pendingStageUploadOnDone:Void->Void = null;
+
+	function clearPendingStageUploadQueue()
+	{
+		for (item in _pendingStageUploadQueue)
+			if (item != null) item.img = null;
+		_pendingStageUploadQueue = [];
+		_pendingStageUploadGen = -1;
+		_pendingStageUploadOnDone = null;
+	}
+
+	function tickPendingStageUploads()
+	{
+		if (_pendingStageUploadQueue.length == 0) return;
+		if (!exists || !alive || !_stateAlive || _pendingStageUploadGen != _stageBgLoadGen)
+		{
+			clearPendingStageUploadQueue();
+			return;
+		}
+		var uploadedPx:Float = 0;
+		var uploadedCount:Int = 0;
+		while (_pendingStageUploadQueue.length > 0 && uploadedCount < 2 && uploadedPx < 1048576.0)
+		{
+			var item = _pendingStageUploadQueue.shift();
+			if (item == null || item.img == null) continue;
+			var px:Float = 1.0 * item.img.width * item.img.height;
+			if (!Paths.isGraphicValid(Paths.currentTrackedAssets.get(item.cacheKey)))
+			{
+				var prevB = Paths.bypassMods;
+				Paths.bypassMods = item.bypass;
+				try
+				{
+					var bmp = BitmapData.fromImage(item.img);
+					if (bmp != null)
+					{
+						Paths.cacheBitmap(item.rawKey, null, bmp, true, item.cacheKey);
+						if (item.markKeep) _pendingLobbyStageKeepKeys.set(item.cacheKey, true);
+					}
+				}
+				catch (_:Dynamic) {}
+				Paths.bypassMods = prevB;
+			}
+			else if (item.markKeep)
+			{
+				_pendingLobbyStageKeepKeys.set(item.cacheKey, true);
+			}
+			item.img = null;
+			uploadedCount++;
+			uploadedPx += px;
+		}
+		if (_pendingStageUploadQueue.length == 0)
+		{
+			var cb = _pendingStageUploadOnDone;
+			_pendingStageUploadOnDone = null;
+			_pendingStageUploadGen = -1;
+			if (cb != null) cb();
+		}
+	}
 
 	function buildRandomLobbyStage(forcedIdx:Int = -1)
 	{
@@ -2581,23 +2643,11 @@ class OnlineRoomState extends MusicBeatState
 		return {baseSlug: baseSlug, mixTag: mixTag};
 	}
 
-	function resolveSelectedSongStageId(r:OnlineRoomData):String
+	function resolveSelectedSongStageRoots(r:OnlineRoomData, mixTag:String):Array<String>
 	{
-		if (r == null || r.song == null || r.song.trim().length == 0) return '';
-		var slug:String = Paths.formatToSongPath((r.songPath != null && r.songPath.trim().length > 0) ? r.songPath : r.song);
-		var rawSongTitleLow:String = (r.song != null) ? r.song.trim().toLowerCase() : '';
-		var rawPathLow:String = (r.songPath != null && r.songPath.trim().length > 0) ? r.songPath.trim().toLowerCase() : '';
-		var rawSlugLow:String = (rawSongTitleLow.length > 0 && rawSongTitleLow != slug) ? rawSongTitleLow : ((rawPathLow.length > 0 && rawPathLow != slug) ? rawPathLow : slug);
-		if (slug == null || slug.length == 0) return '';
-		var diff:String = (r.diff != null && r.diff.trim().length > 0) ? r.diff.trim() : 'Hard';
-		var diffLow = diff.toLowerCase();
-		var roomVtLow:String = OnlineManager.resolveRoomVoiceTrack(r).trim().toLowerCase();
-		var mixInfo = extractVSliceMixInfo(r.song, r.songPath, diff, roomVtLow);
-		var baseSlug:String = mixInfo.baseSlug;
-		var mixTag:String = mixInfo.mixTag;
-
-		#if sys
 		var roots:Array<String> = [];
+		#if sys
+		if (r == null) return roots;
 		if (!r.isBaseSong && r.modFolder != null && r.modFolder.trim().length > 0)
 		{
 			var safeMod:String = OnlineModSync.sanitizeModFolder(r.modFolder);
@@ -2619,6 +2669,41 @@ class OnlineRoomState extends MusicBeatState
 			roots.push(mobile.StorageUtil.getModsDirectory() + OnlineModSync.BASE_ONLINE_MOD_FOLDER);
 			roots.push('assets/shared');
 			roots.push('assets/full_game/shared');
+		}
+		#end
+		return roots;
+	}
+
+	function resolveSelectedSongStageId(r:OnlineRoomData, ?prebuiltRoots:Array<String>, ?roomVtOverride:String):String
+	{
+		if (r == null) return '';
+		return resolveStageIdFromFields(r.song, r.songPath, r.diff, r.modFolder, r.isBaseSong,
+			roomVtOverride != null ? roomVtOverride : OnlineManager.resolveRoomVoiceTrack(r), prebuiltRoots);
+	}
+
+	function resolveStageIdFromFields(song:String, songPath:String, diffRaw:String, modFolder:String, isBaseSong:Bool, roomVtRaw:String, ?prebuiltRoots:Array<String>):String
+	{
+		if (song == null || song.trim().length == 0) return '';
+		var slug:String = Paths.formatToSongPath((songPath != null && songPath.trim().length > 0) ? songPath : song);
+		var rawSongTitleLow:String = (song != null) ? song.trim().toLowerCase() : '';
+		var rawPathLow:String = (songPath != null && songPath.trim().length > 0) ? songPath.trim().toLowerCase() : '';
+		var rawSlugLow:String = (rawSongTitleLow.length > 0 && rawSongTitleLow != slug) ? rawSongTitleLow : ((rawPathLow.length > 0 && rawPathLow != slug) ? rawPathLow : slug);
+		if (slug == null || slug.length == 0) return '';
+		var diff:String = (diffRaw != null && diffRaw.trim().length > 0) ? diffRaw.trim() : 'Hard';
+		var diffLow = diff.toLowerCase();
+		var roomVtLow:String = (roomVtRaw != null ? roomVtRaw : '').trim().toLowerCase();
+		var mixInfo = extractVSliceMixInfo(song, songPath, diff, roomVtLow);
+		var baseSlug:String = mixInfo.baseSlug;
+		var mixTag:String = mixInfo.mixTag;
+
+		#if sys
+		var roots:Array<String> = (prebuiltRoots != null) ? prebuiltRoots : [];
+		if (roots.length == 0 && !isBaseSong && modFolder != null && modFolder.trim().length > 0)
+		{
+			var safeMod:String = OnlineModSync.sanitizeModFolder(modFolder);
+			roots.push(OnlineModSync.getGuestTargetRoot(safeMod, true));
+			roots.push(OnlineModSync.getHostOptMirrorRoot(safeMod));
+			roots.push(mobile.StorageUtil.getModsDirectory() + safeMod);
 		}
 
 		for (root in roots)
@@ -2824,7 +2909,7 @@ class OnlineRoomState extends MusicBeatState
 				}
 				catch (_:Dynamic) {}
 			}
-			var rawSongLow:String = r.song.trim().toLowerCase();
+			var rawSongLow:String = song.trim().toLowerCase();
 			for (pk in cnePacks)
 			{
 				var songsDir = '$pk/songs';
@@ -3881,7 +3966,7 @@ class OnlineRoomState extends MusicBeatState
 	#end
 
 	#if (sys && HSCRIPT_ALLOWED)
-	public static function extractHxcStageProps(hxcPath:String):Array<Dynamic>
+	public static function extractHxcStageProps(hxcPath:String, ?stageId:String = '', ?songName:String = '', ?modRoot:String = '', ?hxcMeta:Dynamic = null):Array<Dynamic>
 	{
 		if (hxcPath == null || !FileSystem.exists(hxcPath)) return null;
 		try
@@ -3924,6 +4009,82 @@ class OnlineRoomState extends MusicBeatState
 				}
 			}
 
+			var mockHudCam:Dynamic = { zoom: 1.0, __isMockHudCam: true };
+			var mockGameCam:Dynamic = { zoom: 1.0 };
+			var mkMockChar = function(cid:String, cx:Float, cy:Float, cw:Float, ch:Float):Dynamic {
+				var mc:Dynamic = {
+					x: cx, y: cy, width: cw, height: ch,
+					globalOffsets: [0.0, 0.0],
+					characterId: cid != null ? cid : '',
+					setPosition: null
+				};
+				mc.setPosition = function(nx:Float, ny:Float) { mc.x = nx; mc.y = ny; };
+				return mc;
+			};
+			var initBfX:Float = (hxcMeta != null && hxcMeta.bfX != null) ? hxcMeta.bfX : 770.0;
+			var initBfY:Float = (hxcMeta != null && hxcMeta.bfY != null) ? hxcMeta.bfY : 450.0;
+			var initDadX:Float = (hxcMeta != null && hxcMeta.dadX != null) ? hxcMeta.dadX : 100.0;
+			var initDadY:Float = (hxcMeta != null && hxcMeta.dadY != null) ? hxcMeta.dadY : 100.0;
+			var initBfW:Float = (hxcMeta != null && hxcMeta.bfW != null) ? hxcMeta.bfW : 412.0;
+			var initBfH:Float = (hxcMeta != null && hxcMeta.bfH != null) ? hxcMeta.bfH : 412.0;
+			var initDadW:Float = (hxcMeta != null && hxcMeta.dadW != null) ? hxcMeta.dadW : 400.0;
+			var initDadH:Float = (hxcMeta != null && hxcMeta.dadH != null) ? hxcMeta.dadH : 460.0;
+			var mockBf:Dynamic = mkMockChar(hxcMeta != null ? hxcMeta.bfChar : 'bf', initBfX, initBfY, initBfW, initBfH);
+			var mockDad:Dynamic = mkMockChar(hxcMeta != null ? hxcMeta.dadChar : 'dad', initDadX, initDadY, initDadW, initDadH);
+			var mockGf:Dynamic = mkMockChar('gf', 400.0, 100.0, 400.0, 400.0);
+			var addFn = function(obj:Dynamic) pushSpr(obj);
+			var remFn = function(obj:Dynamic, ?_:Dynamic) {
+				if (Std.isOfType(obj, PreviewStageMockSprite)) added.remove(cast obj);
+			};
+			var refreshFn = function() {};
+			var mockStage:Dynamic = {
+				add: addFn, remove: remFn, refresh: refreshFn,
+				getBoyfriend: function() return mockBf,
+				getDad: function() return mockDad,
+				getGirlfriend: function() return mockGf
+			};
+			interp.variables.set('getBoyfriend', mockStage.getBoyfriend);
+			interp.variables.set('getDad', mockStage.getDad);
+			interp.variables.set('getGirlfriend', mockStage.getGirlfriend);
+			interp.variables.set('BfExists', function() return true);
+			interp.variables.set('DadExists', function() return true);
+			interp.variables.set('GfExists', function() return false);
+			var mockHealthBg = new PreviewStageMockSprite();
+			var mockPlayState:Dynamic = {
+				currentStage: mockStage,
+				currentChart: { songName: songName != null ? songName : '', stage: stageId != null ? stageId : '' },
+				healthBarBG: mockHealthBg,
+				healthBar: { barWidth: 593, barHeight: 11, y: 644, updateFilledBar: function() {} },
+				camHUD: mockHudCam,
+				camGame: mockGameCam,
+				add: addFn, remove: remFn, refresh: refreshFn
+			};
+			var readPngDims = function(imgKey:String):{w:Int, h:Int} {
+				if (modRoot == null || modRoot.length == 0 || imgKey == null || imgKey.length == 0) return null;
+				var cleanKey = backend.VSliceModCompat.stripLibraryPrefix(imgKey).trim();
+				if (cleanKey.length == 0) return null;
+				for (base in [modRoot, '$modRoot/shared'])
+				{
+					var p = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(base, 'images/$cleanKey.png');
+					if (p == null) continue;
+					try
+					{
+						var f = sys.io.File.read(p, true);
+						var hdr = haxe.io.Bytes.alloc(24);
+						var got = f.readBytes(hdr, 0, 24);
+						f.close();
+						if (got >= 24 && hdr.get(0) == 0x89 && hdr.get(1) == 0x50 && hdr.get(2) == 0x4E && hdr.get(3) == 0x47)
+						{
+							var pw = (hdr.get(16) << 24) | (hdr.get(17) << 16) | (hdr.get(18) << 8) | hdr.get(19);
+							var ph = (hdr.get(20) << 24) | (hdr.get(21) << 16) | (hdr.get(22) << 8) | hdr.get(23);
+							if (pw > 0 && ph > 0) return { w: pw, h: ph };
+						}
+					}
+					catch (_:Dynamic) {}
+				}
+				return null;
+			};
+
 			interp.variables.set('FlxSprite', PreviewStageMockSprite);
 			interp.variables.set('FunkinSprite', PreviewStageMockSprite);
 			interp.variables.set('FlxText', PreviewStageMockSprite);
@@ -3931,8 +4092,16 @@ class OnlineRoomState extends MusicBeatState
 			interp.variables.set('FunkinMemory', { cacheTexture: function(?_:Dynamic) {}, cacheSound: function(?_:Dynamic) {}, clearCache: function() {} });
 			interp.variables.set('CharacterDataParser', { fetchCharacter: function(?_:Dynamic) return null, fetchCharacterData: function(?_:Dynamic) return null });
 			interp.variables.set('CharacterType', { BF: 0, DAD: 1, GF: 2, OTHER: 3 });
+			interp.variables.set('FullScreenScaleMode', { wideScale: { x: 1.0, y: 1.0 }, fixedScale: { x: 1.0, y: 1.0 } });
+			interp.variables.set('Save', { instance: { modOptions: new haxe.ds.StringMap<Dynamic>() } });
+			interp.variables.set('ControlsHandler', { usingExternalInputDevice: false });
+			interp.variables.set('StageRegistry', { instance: { fetchEntry: function(?_:Dynamic) return mockStage } });
 			interp.variables.set('Paths', {
-				image: function(k:Dynamic, ?_:Dynamic):String return k != null ? Std.string(k) : '',
+				image: function(k:Dynamic, ?_:Dynamic):Dynamic {
+					var ks = k != null ? Std.string(k) : '';
+					var d = readPngDims(ks);
+					return d != null ? ({ __isMockImg: true, key: ks, w: d.w, h: d.h } : Dynamic) : ks;
+				},
 				file: function(k:Dynamic, ?_:Dynamic):String return k != null ? Std.string(k) : '',
 				font: function(k:Dynamic):String return k != null ? Std.string(k) : '',
 				sound: function(k:Dynamic, ?_:Dynamic):String return k != null ? Std.string(k) : '',
@@ -3942,15 +4111,10 @@ class OnlineRoomState extends MusicBeatState
 				exists: function(?k:Dynamic, ?_:Dynamic):Bool return k != null && Std.string(k).trim().length > 0
 			});
 			interp.variables.set('StringMap', haxe.ds.StringMap);
-			interp.variables.set('PlayState', { instance: null });
+			interp.variables.set('PlayState', { instance: mockPlayState });
 			interp.variables.set('Conductor', { instance: { currentStep: 0, currentBeat: 0, songPosition: 0.0 } });
-			interp.variables.set('Preferences', { downscroll: false });
+			interp.variables.set('Preferences', { downscroll: false, controlsScheme: 'Arrows' });
 			interp.variables.set('FlxMath', flixel.math.FlxMath);
-			var addFn = function(obj:Dynamic) pushSpr(obj);
-			var remFn = function(obj:Dynamic, ?_:Dynamic) {
-				if (Std.isOfType(obj, PreviewStageMockSprite)) added.remove(cast obj);
-			};
-			var refreshFn = function() {};
 			interp.variables.set('add', addFn);
 			interp.variables.set('insert', function(_:Dynamic, obj:Dynamic) pushSpr(obj));
 			interp.variables.set('remove', remFn);
@@ -3959,6 +4123,7 @@ class OnlineRoomState extends MusicBeatState
 			interp.variables.set('FlxG', {
 				width: 1280, height: 720,
 				onMobile: false,
+				sound: { play: function(?_:Dynamic, ?__:Dynamic) return null, music: null },
 				random: {
 					bool: function(?_:Dynamic):Bool return false,
 					int: function(a:Int, ?_:Int):Int return a,
@@ -3989,11 +4154,32 @@ class OnlineRoomState extends MusicBeatState
 				if (Reflect.isFunction(cr))
 					try { Reflect.callMethod(null, cr, []); } catch (_:Dynamic) {}
 			}
+			if (hxcMeta != null && ~/\bget(?:Boyfriend|Dad)\(\)\s*\.\s*(?:x|y|setPosition)\b/.match(raw))
+			{
+				var onSl = interp.variables.get('onSongLoaded');
+				if (Reflect.isFunction(onSl))
+				{
+					try { Reflect.callMethod(null, onSl, [null]); } catch (_:Dynamic) { try { Reflect.callMethod(null, onSl, []); } catch (_2:Dynamic) {} }
+					var nbx:Float = Std.parseFloat(Std.string(mockBf.x));
+					var nby:Float = Std.parseFloat(Std.string(mockBf.y));
+					var ndx:Float = Std.parseFloat(Std.string(mockDad.x));
+					var ndy:Float = Std.parseFloat(Std.string(mockDad.y));
+					if (!Math.isNaN(nbx) && !Math.isNaN(nby) && !Math.isNaN(ndx) && !Math.isNaN(ndy))
+					{
+						hxcMeta.bfX = nbx + initBfW * 0.5;
+						hxcMeta.bfY = nby + initBfH;
+						hxcMeta.dadX = ndx + initDadW * 0.5;
+						hxcMeta.dadY = ndy + initDadH;
+						hxcMeta.hasOverride = true;
+					}
+				}
+			}
 
 			var out:Array<Dynamic> = [];
 			for (s in added)
 			{
 				if (s == null || !s.visible || s.alpha <= 0.01 || s.image == null || s.image.trim().length == 0) continue;
+				if (s.cameras != null && s.cameras.contains(mockHudCam)) continue;
 				out.push({
 					assetPath: s.image.trim(),
 					image: s.image.trim(),
@@ -4263,7 +4449,67 @@ class OnlineRoomState extends MusicBeatState
 			#if HSCRIPT_ALLOWED
 			if ((propsList == null || propsList.length == 0) && stageHxcPath != null)
 			{
-				propsList = extractHxcStageProps(stageHxcPath);
+				var readVsCharDims = function(cid:String, defW:Float, defH:Float):{w:Float, h:Float} {
+					if (cid == null || cid.trim().length == 0) return {w: defW, h: defH};
+					var chClean = cid.trim();
+					var chScale = 1.0;
+					var assetImg = '';
+					var idlePref = 'idle';
+					for (sr in [foundRoot, '$foundRoot/shared'])
+					{
+						var jp = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(sr, 'data/characters/$chClean.json');
+						if (jp == null) continue;
+						try {
+							var cj:Dynamic = haxe.Json.parse(backend.CoolUtil.stripBom(File.getContent(jp)));
+							if (cj != null) {
+								if (cj.scale != null) {
+									var cs = Std.parseFloat(Std.string(cj.scale));
+									if (!Math.isNaN(cs) && cs > 0.05) chScale = cs;
+								}
+								if (cj.assetPath != null) assetImg = Std.string(cj.assetPath).trim();
+								if (cj.animations != null && Std.isOfType(cj.animations, Array)) {
+									for (an in (cast cj.animations : Array<Dynamic>)) {
+										if (an != null && an.name == 'idle' && an.prefix != null) {
+											idlePref = Std.string(an.prefix);
+											break;
+										}
+									}
+								}
+							}
+						} catch (_:Dynamic) {}
+						break;
+					}
+					if (assetImg.length > 0) {
+						var cleanImg = backend.VSliceModCompat.stripLibraryPrefix(assetImg);
+						for (sr in [foundRoot, '$foundRoot/shared']) {
+							var xp = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(sr, 'images/$cleanImg.xml');
+							if (xp == null) continue;
+							var m = readSparrowIdleFrameMetrics(xp, idlePref);
+							if (m != null && m.fw > 0 && m.fh > 0)
+								return {w: m.fw * chScale, h: m.fh * chScale};
+							break;
+						}
+					}
+					return {w: defW, h: defH};
+				};
+				var bfDims = readVsCharDims(songChars.p1, 412.0 * bfCharScale, origBfH);
+				var dadDims = readVsCharDims(songChars.p2, 400.0 * dadCharScale, origDadH);
+				var hxcMeta:Dynamic = {
+					bfChar: songChars.p1, dadChar: songChars.p2,
+					bfX: bfX, bfY: bfY, dadX: dadX, dadY: dadY,
+					bfW: bfDims.w, bfH: bfDims.h, dadW: dadDims.w, dadH: dadDims.h,
+					hasOverride: false
+				};
+				propsList = extractHxcStageProps(stageHxcPath, stageId, r.song, foundRoot, hxcMeta);
+				if (isVSliceJson && hxcMeta.hasOverride == true)
+				{
+					bfX = hxcMeta.bfX;
+					bfY = hxcMeta.bfY;
+					dadX = hxcMeta.dadX;
+					dadY = hxcMeta.dadY;
+					origBfH = bfDims.h;
+					origDadH = dadDims.h;
+				}
 			}
 			#end
 			#if LUA_ALLOWED
@@ -4894,7 +5140,21 @@ class OnlineRoomState extends MusicBeatState
 			}
 			OnlineManager.runOnMain(function()
 			{
-				mountCustomStage(decoded);
+				if (!exists || !alive || !_stateAlive || myGen != _stageBgLoadGen)
+				{
+					for (d in decoded) d.img = null;
+					return;
+				}
+				if (decoded.length == 0)
+				{
+					mountCustomStage(null);
+					return;
+				}
+				clearPendingStageUploadQueue();
+				_pendingStageUploadGen = myGen;
+				_pendingStageUploadOnDone = function() mountCustomStage(null);
+				for (d in decoded)
+					_pendingStageUploadQueue.push({img: d.img, rawKey: d.rawKey, cacheKey: d.cacheKey, bypass: false, markKeep: false});
 			});
 		});
 		return true;
@@ -4938,6 +5198,10 @@ class OnlineRoomState extends MusicBeatState
 
 		if (!canRead)
 		{
+			_stageResolveGen++;
+			_stageResolveDebounceTimer = 0.0;
+			_stageResolvePendingRoom = null;
+			_stageResolvePendingKey = '';
 			_stageRetryPendingKey = '';
 			_stageRetryCount = 0;
 			if (_usingSongStageBg || stageBgGroup == null || stageBgGroup.length == 0)
@@ -4951,7 +5215,57 @@ class OnlineRoomState extends MusicBeatState
 			return;
 		}
 
+		#if sys
+		// Debounce + resolve stage metadata off the main thread so switching mods/songs never hitches UI
+		_stageResolveGen++;
+		_stageResolvePendingRoom = r;
+		_stageResolvePendingKey = key;
+		_stageResolvePendingCanRead = canRead;
+		_stageResolveDebounceTimer = 0.06;
+		#else
 		var stageId:String = resolveSelectedSongStageId(r);
+		applyResolvedSongStage(r, key, canRead, stageId);
+		#end
+	}
+
+	function dispatchAsyncSongStageResolve(r:OnlineRoomData, key:String, canRead:Bool)
+	{
+		#if sys
+		var gen:Int = _stageResolveGen;
+		var songStr:String = r.song;
+		var songPathStr:String = r.songPath;
+		var diff:String = (r.diff != null && r.diff.trim().length > 0) ? r.diff.trim() : 'Hard';
+		var modFolderStr:String = r.modFolder;
+		var isBaseBool:Bool = r.isBaseSong;
+		var roomVt:String = OnlineManager.resolveRoomVoiceTrack(r).trim();
+		var mixInfo = extractVSliceMixInfo(songStr, songPathStr, diff, roomVt.toLowerCase());
+		var roots = resolveSelectedSongStageRoots(r, mixInfo.mixTag);
+		Thread.create(function()
+		{
+			var resolvedId:String = '';
+			try
+			{
+				resolvedId = resolveStageIdFromFields(songStr, songPathStr, diff, modFolderStr, isBaseBool, roomVt, roots);
+			}
+			catch (_:Dynamic)
+			{
+				resolvedId = '';
+			}
+			_stageResolveMutex.acquire();
+			if (gen == _stageResolveGen)
+			{
+				_stageResolveResult = {gen: gen, key: key, canRead: canRead, stageId: resolvedId, room: r};
+			}
+			_stageResolveMutex.release();
+		});
+		#else
+		applyResolvedSongStage(r, key, canRead, resolveSelectedSongStageId(r));
+		#end
+	}
+
+	function applyResolvedSongStage(r:OnlineRoomData, key:String, canRead:Bool, stageId:String)
+	{
+		if (r == null || key != _activeSongStageKey) return;
 		var runFallback = function():Void
 		{
 			if (stageId != null && stageId.length > 0)
@@ -13187,6 +13501,7 @@ function spawnIsolatedLobbyChar(
 		}
 		if (subState == null && !backend.ui.GamepadUiCursor.isActive() && (FlxG.mouse.justMoved || FlxG.mouse.justPressed))
 			FlxG.mouse.visible = true;
+		tickPendingStageUploads();
 		if (_lastPeerSkinVer != OnlineManager.peerSkinVersion)
 		{
 			_lastPeerSkinVer = OnlineManager.peerSkinVersion;
@@ -13223,6 +13538,34 @@ function spawnIsolatedLobbyChar(
 		backend.ui.MiuixUI.inputBlocked = _prevUiBlocked;
 
 		// coalesce burst roomState / pingUpdate / modProgress callbacks to at most ~12 hz
+		if (_stageResolveDebounceTimer > 0.0)
+		{
+			_stageResolveDebounceTimer -= elapsed;
+			if (_stageResolveDebounceTimer <= 0.0)
+			{
+				_stageResolveDebounceTimer = 0.0;
+				var sr = _stageResolvePendingRoom;
+				var sk = _stageResolvePendingKey;
+				var sc = _stageResolvePendingCanRead;
+				_stageResolvePendingRoom = null;
+				if (sr != null && sk == _activeSongStageKey)
+					dispatchAsyncSongStageResolve(sr, sk, sc);
+			}
+		}
+		#if sys
+		var stageRes = null;
+		_stageResolveMutex.acquire();
+		if (_stageResolveResult != null)
+		{
+			stageRes = _stageResolveResult;
+			_stageResolveResult = null;
+		}
+		_stageResolveMutex.release();
+		if (stageRes != null && stageRes.gen == _stageResolveGen && stageRes.key == _activeSongStageKey && exists && alive)
+		{
+			applyResolvedSongStage(stageRes.room, stageRes.key, stageRes.canRead, stageRes.stageId);
+		}
+		#end
 		if (_roomUiDirty)
 		{
 			var nowT:Float = haxe.Timer.stamp();
@@ -15484,6 +15827,7 @@ function spawnIsolatedLobbyChar(
 		_statusTipTxt = null;
 		_statusTipLastText = '';
 		_pendingSpawnQueue = [];
+		clearPendingStageUploadQueue();
 		_chatBubbles.clear();
 		if (_lobbyBlurBackdrop != null) { try { _lobbyBlurBackdrop.dispose(); } catch (_:Dynamic) {} _lobbyBlurBackdrop = null; }
 		_cardZoomScales.clear();
@@ -15531,6 +15875,7 @@ private class PreviewStageMockSprite
 	public var frameHeight:Float = 0.0;
 	public var alpha:Float = 1.0;
 	public var visible:Bool = true;
+	public var active:Bool = true;
 	public var flipX:Bool = false;
 	public var flipY:Bool = false;
 	public var antialiasing:Bool = true;
@@ -15598,13 +15943,46 @@ private class PreviewStageMockSprite
 			var s:String = cast img;
 			if (s.length > 0) this.image = s;
 		}
+		else if (img != null && Reflect.hasField(img, '__isMockImg'))
+		{
+			var ks:Dynamic = Reflect.field(img, 'key');
+			if (ks != null && Std.string(ks).length > 0) this.image = Std.string(ks);
+			var pw:Int = Std.int(Reflect.field(img, 'w'));
+			var ph:Int = Std.int(Reflect.field(img, 'h'));
+			if (pw > 0 && ph > 0)
+			{
+				this.frameWidth = pw;
+				this.frameHeight = ph;
+				this.width = pw;
+				this.height = ph;
+			}
+		}
 		return this;
 	}
 
 	public function setGraphicSize(?w:Float = 0.0, ?h:Float = 0.0)
 	{
-		this.gw = w != null ? w : 0.0;
-		this.gh = h != null ? h : 0.0;
+		var nw:Float = w != null ? w : 0.0;
+		var nh:Float = h != null ? h : 0.0;
+		this.gw = nw;
+		this.gh = nh;
+		if (this.frameWidth > 0 && this.frameHeight > 0)
+		{
+			if (nw > 0 && nh <= 0)
+			{
+				var s:Float = nw / this.frameWidth;
+				this.scale.set(s, s);
+			}
+			else if (nh > 0 && nw <= 0)
+			{
+				var s:Float = nh / this.frameHeight;
+				this.scale.set(s, s);
+			}
+			else if (nw > 0 && nh > 0)
+			{
+				this.scale.set(nw / this.frameWidth, nh / this.frameHeight);
+			}
+		}
 	}
 
 	public function makeGraphic(?w:Int = 1, ?h:Int = 1, ?col:Int = 0):PreviewStageMockSprite
@@ -15617,7 +15995,14 @@ private class PreviewStageMockSprite
 	public function setFormat(?a:Dynamic, ?b:Dynamic, ?c:Dynamic, ?d:Dynamic, ?e:Dynamic, ?f:Dynamic):PreviewStageMockSprite return this;
 	public function kill():Void {}
 	public function destroy():Void {}
-	public function updateHitbox() {}
+	public function updateHitbox()
+	{
+		if (this.frameWidth > 0 && this.frameHeight > 0)
+		{
+			this.width = this.frameWidth * Math.abs(this.scale.x);
+			this.height = this.frameHeight * Math.abs(this.scale.y);
+		}
+	}
 	public function screenCenter(?_:Dynamic):PreviewStageMockSprite return this;
 }
 #end

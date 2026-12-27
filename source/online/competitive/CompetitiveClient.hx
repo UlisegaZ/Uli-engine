@@ -144,10 +144,7 @@ class CompetitiveClient
 	public static function getAuthToken():String
 	{
 		var tok = OnlineManager.getSavedAuthToken();
-		if (tok == null || tok.length == 0)
-			tok = backend.ClientPrefs.data != null && backend.ClientPrefs.data.onlineAuthToken != null
-				? backend.ClientPrefs.data.onlineAuthToken.trim() : '';
-		return tok;
+		return tok != null ? tok.trim() : '';
 	}
 
 	#if sys
@@ -395,10 +392,12 @@ class CompetitiveClient
 		});
 	}
 
-	public static function fetchLeaderboardAsync(chartHash:String, page:Int, keysFilter:Int, onDone:Dynamic->String->Void)
+	public static function fetchLeaderboardAsync(chartHash:String, page:Int, keysFilter:Int, onDone:Dynamic->String->Void, ?period:String = 'all')
 	{
 		#if sys
-		var url = getBaseUrl() + '/api/competitive/leaderboard?chartHash=' + StringTools.urlEncode(chartHash) + '&page=$page&keys=$keysFilter';
+		var cleanPeriod = (period == 'week' || period == 'month') ? period : 'all';
+		var url = getBaseUrl() + '/api/competitive/leaderboard?chartHash=' + StringTools.urlEncode(chartHash)
+			+ '&page=$page&keys=$keysFilter&period=' + StringTools.urlEncode(cleanPeriod);
 		Thread.create(function() {
 			var res = httpRequest('GET', url, null, 8.0);
 			queueMain(function() {

@@ -846,7 +846,7 @@ function portSideStreamToKeysJS(rawNotes, oldKeys, targetKeys) {
 
 /**
  * Deterministic Node.js replay re-simulation against canonical chart JSON.
- * Validates judgement windows (Psych Online 45/90/135ms scaled by playbackRate), accuracy, misses, combo,
+ * Validates judgement windows (45/90/135ms scaled by playbackRate), accuracy, misses, combo,
  * FP v4, input monotonicity, and macro/bot timing uniformity flags.
  */
 function resimulateReplay(canonicalObj, replay) {

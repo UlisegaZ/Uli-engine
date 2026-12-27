@@ -376,6 +376,95 @@ class GameBananaClient
 		return false;
 	}
 
+	static function isLikelySkyRebornMod(modDir:String, modFolder:String):Bool
+	{
+		var normFolder = modFolder != null ? ~/[^a-z0-9]/g.replace(modFolder.toLowerCase(), '') : '';
+		if (normFolder.contains('skyreborn') || normFolder.contains('skyverse') || normFolder == 'sky')
+			return true;
+		#if sys
+		for (metaName in ['_polymod_meta.json', 'pack.json'])
+		{
+			var mp = modDir + '/' + metaName;
+			try
+			{
+				if (FileSystem.exists(mp) && !FileSystem.isDirectory(mp))
+				{
+					var parsed:Dynamic = Json.parse(File.getContent(mp));
+					var title:String = '';
+					if (parsed != null)
+					{
+						if (Reflect.hasField(parsed, 'title') && parsed.title != null) title = Std.string(parsed.title);
+						else if (Reflect.hasField(parsed, 'name') && parsed.name != null) title = Std.string(parsed.name);
+					}
+					var normTitle = ~/[^a-z0-9]/g.replace(title.toLowerCase(), '');
+					if (normTitle.contains('skyreborn') || normTitle.contains('skyverse') || normTitle == 'sky')
+						return true;
+				}
+			}
+			catch (_:Dynamic) {}
+		}
+		for (marker in ['data/songs/manifest', 'songs/manifest', 'data/manifest', 'data/songs/sky', 'songs/sky', 'data/sky'])
+		{
+			try
+			{
+				if (FileSystem.exists(modDir + '/' + marker))
+					return true;
+			}
+			catch (_:Dynamic) {}
+		}
+		#end
+		return false;
+	}
+
+	public static function cleanupPoisonedModUrlsOnce():Int
+	{
+		var removed:Int = 0;
+		#if sys
+		try
+		{
+			if (flixel.FlxG.save != null && flixel.FlxG.save.data != null && flixel.FlxG.save.data.cleanedPoisoned602414V1 == true)
+				return 0;
+		}
+		catch (_:Dynamic) {}
+		try
+		{
+			var modsDir = mobile.StorageUtil.getModsDirectory();
+			if (FileSystem.exists(modsDir) && FileSystem.isDirectory(modsDir))
+			{
+				for (entry in FileSystem.readDirectory(modsDir))
+				{
+					if (entry == null || entry.startsWith('.')) continue;
+					var dir = modsDir + entry;
+					var urlFile = dir + '/mod_url.txt';
+					try
+					{
+						if (!FileSystem.exists(urlFile) || FileSystem.isDirectory(urlFile)) continue;
+						var url = sanitizeMirrorUrl(File.getContent(urlFile));
+						if (url == 'https://gamebanana.com/mods/602414' && !isLikelySkyRebornMod(dir, entry))
+						{
+							FileSystem.deleteFile(urlFile);
+							removed++;
+							trace('[GameBananaClient] Removed poisoned mod_url.txt (602414) from: ' + entry);
+						}
+					}
+					catch (_:Dynamic) {}
+				}
+			}
+		}
+		catch (_:Dynamic) {}
+		try
+		{
+			if (flixel.FlxG.save != null && flixel.FlxG.save.data != null)
+			{
+				flixel.FlxG.save.data.cleanedPoisoned602414V1 = true;
+				flixel.FlxG.save.flush();
+			}
+		}
+		catch (_:Dynamic) {}
+		#end
+		return removed;
+	}
+
 	public static function isArchiveSupported(fileName:String):Bool
 	{
 		if (fileName == null) return false;

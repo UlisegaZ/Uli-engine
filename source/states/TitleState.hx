@@ -88,6 +88,7 @@ class TitleState extends MusicBeatState
 			mobile.StorageUtil.initExternalStorage();
 			#end
 			ClientPrefs.loadPrefs();
+			online.mods.GameBananaClient.cleanupPoisonedModUrlsOnce();
 			#if CHECK_FOR_UPDATES
 			backend.UpdateChecker.checkAsync();
 			#end

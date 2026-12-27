@@ -133,7 +133,7 @@ class CompetitiveRecorder
 		}
 		#end
 
-		// Extract non-sustain player note times for Psych Online v4 songDensity
+		// Extract non-sustain player note times for v4 songDensity
 		var parsed:Dynamic = try Json.parse(canonicalJson) catch (_:Dynamic) null;
 		if (parsed != null && Std.isOfType(parsed.notes, Array))
 		{

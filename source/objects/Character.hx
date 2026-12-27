@@ -207,10 +207,11 @@ class Character extends FlxSprite
 		if (!isVSliceChar || isAnimateAtlas || vsliceScript == null) return;
 		var bw:Float = frameWidth;
 		var bh:Float = frameHeight;
-		if (!isVSliceMultiSparrow && frames != null && frames.numFrames > 0)
+		if (frames != null && frames.numFrames > 0)
 		{
-			// Official Flixel set_frames() -> resetHelpers() initializes width/height/origin from frame 0;
-			// V-Slice SparrowCharacters that override updateHitbox() to return early retain those values.
+			// Official Flixel set_frames() -> resetHelpers() initializes width/height/origin from frame 0
+			// for both single-sparrow and combined multi-sparrow atlases; V-Slice characters that override
+			// updateHitbox() to return early retain those frame-0 dimensions.
 			var baseFrame = frames.getByIndex(0);
 			if (baseFrame != null && baseFrame.sourceSize != null && baseFrame.sourceSize.x > 0 && baseFrame.sourceSize.y > 0)
 			{
@@ -500,7 +501,7 @@ class Character extends FlxSprite
 		var lowName:String = (curCharacter != null) ? curCharacter.toLowerCase() : '';
 		var hasMissAnims = hasAnimation('singLEFTmiss') || hasAnimation('singRIGHTmiss')
 			|| hasAnimation('singUPmiss') || hasAnimation('singDOWNmiss');
-		// Many Psych mod BF / Psych Online playable skins (e.g. BF CHARA, BF SansWF, miku-alt-player)
+		// Many Psych mod BF / custom playable skins (e.g. BF CHARA, BF SansWF, miku-alt-player)
 		var looksLikeBfChar = lowName.endsWith('-player')
 			|| (originalFlipX && (lowName.startsWith('bf') || lowName.indexOf('boyfriend') >= 0));
 		var authoredAsPlayer:Bool = looksLikeBfChar ? true

@@ -723,6 +723,8 @@ class AtlasRepacker
 			root.removeChild(rem);
 		if (anchorNode != null)
 			root.insertChild(anchorNode, 0);
+		if (root.exists('width')) root.set('width', Std.string(bestW));
+		if (root.exists('height')) root.set('height', Std.string(bestH));
 
 		for (f in frames)
 		{

@@ -79,6 +79,7 @@ class ImportModConfirmSubState extends MusicBeatSubstate
 	var _optScanDone:Bool = false;
 	var _optScanStatus:String = '';
 	var _optScanReport:ModScanReport = null;
+	var _keepAwakeActive:Bool = false;
 
 	public function new(initialMode:ImportModalMode, ?archivePath:String, ?onSuccessReload:String->Void, isExternalLaunch:Bool = false)
 	{
@@ -93,6 +94,8 @@ class ImportModConfirmSubState extends MusicBeatSubstate
 	override function create()
 	{
 		super.create();
+		_keepAwakeActive = true;
+		FlxG.autoPause = false;
 
 		camOverlay = new FlxCamera();
 		camOverlay.bgColor.alpha = 0;
@@ -216,11 +219,11 @@ class ImportModConfirmSubState extends MusicBeatSubstate
 			new FlxSprite(cancelX, btnY).makeGraphic(cancelW, btnH, FlxColor.TRANSPARENT),
 			0, 0, cancelW, btnH, 14, 14, FlxColor.WHITE
 		);
-		btnCancelBG.color = online.OnlineUiKit.BTN_SECONDARY;
+		btnCancelBG.color = 0xFF232838;
 		cardGroup.add(btnCancelBG);
 
 		btnCancelTxt = new FlxText(cancelX, btnY + 17, cancelW, Language.getPhrase('cancel_button', 'CANCEL'), 18);
-		btnCancelTxt.setFormat(Paths.font('vcr.ttf'), 18, online.OnlineUiKit.BTN_SECONDARY_TXT, CENTER);
+		btnCancelTxt.setFormat(Paths.font('vcr.ttf'), 18, FlxColor.WHITE, CENTER);
 		cardGroup.add(btnCancelTxt);
 
 		btnConfirmBG = FlxSpriteUtil.drawRoundRect(
@@ -469,8 +472,9 @@ class ImportModConfirmSubState extends MusicBeatSubstate
 		}
 
 		var isReplace:Bool = (info != null && info.existsAlready);
-		btnCancelBG.color = (selectedBtn == 0) ? online.OnlineUiKit.BTN_SECONDARY_HOVER : online.OnlineUiKit.BTN_SECONDARY;
-		btnCancelBG.alpha = (selectedBtn == 0) ? 1.0 : 0.80;
+		btnCancelBG.color = (selectedBtn == 0) ? 0xFF3E4866 : 0xFF232838;
+		btnCancelBG.alpha = (selectedBtn == 0) ? 1.0 : 0.90;
+		btnCancelTxt.color = FlxColor.WHITE;
 
 		btnConfirmBG.color = (selectedBtn == 1)
 			? (isReplace ? 0xFFF59E0B : 0xFF22C55E)
@@ -491,6 +495,7 @@ class ImportModConfirmSubState extends MusicBeatSubstate
 	override function update(elapsed:Float)
 	{
 		super.update(elapsed);
+		if (FlxG.autoPause) FlxG.autoPause = false;
 		ModImporter.pollMainThreadCallbacks();
 
 		#if android
@@ -767,12 +772,22 @@ class ImportModConfirmSubState extends MusicBeatSubstate
 	function prepareForClose()
 	{
 		canInteract = false;
+		restoreAutoPause();
 		if (camOverlay != null)
 			camOverlay.visible = false;
 		#if mobile
 		if (touchPad != null)
 			touchPad.deactivate();
 		#end
+	}
+
+	function restoreAutoPause()
+	{
+		if (_keepAwakeActive)
+		{
+			FlxG.autoPause = ClientPrefs.data.autoPause;
+			_keepAwakeActive = false;
+		}
 	}
 
 	function cleanupCamera()
@@ -788,6 +803,7 @@ class ImportModConfirmSubState extends MusicBeatSubstate
 	{
 		if (_optEngine != null && _optEngine.isRunning())
 			_optEngine.requestCancel();
+		restoreAutoPause();
 		#if mobile
 		if (touchPad != null)
 			touchPad.deactivate();

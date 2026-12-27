@@ -1730,8 +1730,7 @@ class OnlineManager
 	{
 		var raw:String = getServerUrl();
 		var lowRaw:String = raw != null ? raw.trim().toLowerCase() : '';
-		var isLocal:Bool = (lowRaw.length == 0 || lowRaw.indexOf('127.0.0.1') >= 0 || lowRaw.indexOf('localhost') >= 0 || isLanMode);
-		if (isLocal)
+		if (lowRaw.length == 0 || isLanMode)
 			raw = DEFAULT_SERVER_URL;
 		raw = raw.trim();
 		while (raw.endsWith('/')) raw = raw.substr(0, raw.length - 1);
@@ -1775,6 +1774,8 @@ class OnlineManager
 		room = null;
 		OnlineServerExt.resetSession(false);
 		OnlineVoiceChat.syncAccountConsent(false, 0);
+		OnlineAvatarManager.clearRuntimeCaches();
+		online.competitive.CompetitiveClient.pendingPopup = null;
 		if (onAccountUpdated != null) onAccountUpdated();
 		if (onFriendsUpdated != null) onFriendsUpdated();
 		if (clean.length > 0)
@@ -5677,6 +5678,7 @@ class OnlineManager
 											sys.thread.Thread.create(function()
 											{
 												var flushed = sess.flush(25.0);
+												var wasCancelled = sess.isCancelledExplicitly() || OnlineModSync.wasExplicitlyCancelled(doneTid);
 												var pktsTx = sess.packetsSent;
 												var pktsRe = sess.packetsRetransmitted;
 												var fDiag = sess.getDiagnosticSummary();
@@ -5687,6 +5689,13 @@ class OnlineManager
 												var bps = actualBytes / txSec;
 												runOnMain(function()
 												{
+													if (wasCancelled)
+													{
+														if (isGuestSeed) _guestSeedTids.remove(doneTid);
+														if (isSilent) _silentHostTids.remove(doneTid);
+														if (!isSilentUpload && onRoomUpdated != null) onRoomUpdated();
+														return;
+													}
 													if (flushed && connected)
 													{
 														if (isGuestSeed)
@@ -5772,12 +5781,20 @@ class OnlineManager
 										}
 										else
 										{
+											var wasCancelled = sess.isCancelledExplicitly() || OnlineModSync.wasExplicitlyCancelled(doneTid);
 											var fDiag = sess.getDiagnosticSummary();
 											var pktsTx = sess.packetsSent;
 											var pktsRe = sess.packetsRetransmitted;
 											OnlineP2PTransfer.cancelSession(doneTid);
 											runOnMain(function()
 											{
+												if (wasCancelled)
+												{
+													if (isGuestSeed) _guestSeedTids.remove(doneTid);
+													if (isSilent) _silentHostTids.remove(doneTid);
+													if (!isSilentUpload && onRoomUpdated != null) onRoomUpdated();
+													return;
+												}
 												if (isGuestSeed)
 												{
 													_guestSeedTids.remove(doneTid);

@@ -286,6 +286,12 @@ class ShaderCompat
 	public static function transpileFragmentFallback(source:String):String
 	{
 		var out:String = OLD_transpileFragment(source, false);
+		if (out != null && out.length > 0)
+		{
+			// normalize bare trailing/leading dot floats (e.g. 0.*.002, 1.-, .03) for strict GLSL lexers
+			out = ~/(^|[^0-9A-Za-z_.])\.(\d+)/g.map(out, function(r) return r.matched(1) + '0.' + r.matched(2));
+			out = ~/(\d+)\.(?![0-9A-Za-z_.])/g.map(out, function(r) return r.matched(1) + '.0');
+		}
 		if (out != null && out.indexOf('const int ') >= 0)
 		{
 			// cast const ints in float division for GLSL ES 1.00
@@ -853,6 +859,13 @@ class ShaderCompat
 				headerInject.push('#define iResolution vec3(openfl_TextureSize, 1.0)');
 			if (~/\biChannel0\b/.match(codeNC) && !~/(?:#\s*define\s+iChannel0\b|\buniform\s+sampler2D\s+iChannel0\b)/.match(codeNC))
 				headerInject.push('#define iChannel0 bitmap');
+			if ((codeNC.indexOf('getCamPos') >= 0 || codeNC.indexOf('textureCam') >= 0 || codeNC.indexOf('camToOg') >= 0)
+				&& !~/\bvec2\s+getCamPos\s*\(/.match(codeNC))
+			{
+				headerInject.push('vec2 camToOg(vec2 pos) { return pos; }');
+				headerInject.push('vec2 getCamPos(vec2 pos) { return pos; }');
+				headerInject.push('vec4 textureCam(sampler2D b, vec2 pos) { return flixel_texture2D(b, camToOg(pos)); }');
+			}
 			if (~/\biTime\b/.match(codeNC) && !~/(?:#\s*define\s+iTime\b|\buniform\s+float\s+iTime\b)/.match(codeNC))
 				headerInject.push('uniform float iTime;');
 			if (~/\bfragColor\b/.match(codeNC) && !mainImgHasArgs && !~/#\s*define\s+fragColor\b/.match(codeNC))

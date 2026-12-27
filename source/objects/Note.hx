@@ -286,10 +286,7 @@ class Note extends FlxSprite
 					{
 						noteSplashData.disabled = true;
 						hitHealth = 0;
-						if (!mustPress)
-							ignoreNote = true;
-						else
-							lowPriority = true;
+						lowPriority = true;
 					}
 					if (vnk.noteStyleId != null && vnk.noteStyleId.length > 0 && vsliceNoteStyleId != vnk.noteStyleId)
 					{
@@ -961,6 +958,7 @@ class Note extends FlxSprite
 
 	public function followStrumNote(myStrum:StrumNote, fakeCrochet:Float, songSpeed:Float = 1)
 	{
+		if (myStrum == null || !myStrum.exists) return;
 		var ps = states.PlayState.instance;
 		var vsliceNotesVis:Bool = (ps != null) ? (mustPress ? ps._vslicePlayerNotesVisible : ps._vsliceOppNotesVisible) : true;
 		if (ps != null && !inEditor && myStrum != null && (!myStrum.visible || !vsliceNotesVis))
@@ -1025,6 +1023,7 @@ class Note extends FlxSprite
 
 	public function clipToStrumNote(myStrum:StrumNote)
 	{
+		if (myStrum == null || !myStrum.exists) return;
 		var useVSliceScale = (!inEditor && states.PlayState.isVSliceActive());
 		var stepScale:Float = PlayState.isPixelStage ? (this.trackedScale * 0.7) : this.trackedScale;
 		var sWidth:Float = (!useVSliceScale && this.mania == 3) ? Note.swagWidth : (160 * stepScale);
@@ -1032,7 +1031,7 @@ class Note extends FlxSprite
 		var isMineClip:Bool = (!inEditor && states.PlayState.instance != null && states.PlayState.instance.isOnlineMatch())
 			? (mustPress == states.PlayState.instance.onlinePlaysAsBF() || online.LocalCoopManager.isActiveInMatch())
 			: mustPress;
-		if((isMineClip || !ignoreNote) && (wasGoodHit || (prevNote.wasGoodHit && !canBeHit)))
+		if((isMineClip || !ignoreNote) && (wasGoodHit || (prevNote != null && prevNote.wasGoodHit && !canBeHit)))
 		{
 			var swagRect:FlxRect = clipRect;
 			if(swagRect == null) swagRect = new FlxRect(0, 0, frameWidth, frameHeight);

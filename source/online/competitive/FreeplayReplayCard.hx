@@ -25,19 +25,22 @@ import openfl.geom.Matrix;
 class FreeplayReplayCard extends FlxSpriteGroup
 {
 	public static inline final DEFAULT_W:Int = 384;
-	public static inline final CARD_H:Int = 216;
+	public static inline final CARD_H:Int = 296;
 	static inline final PILL_W:Int = 184;
 	static inline final PILL_H:Int = 38;
 	static inline final HDR_H:Int = 40;
+	static inline final PERIOD_H:Int = 30;
 	static inline final COL_H:Int = 20;
 	static inline final ROW_H:Int = 28;
 	static inline final ROW_GAP_TOP:Int = 4;
-	static inline final MAX_ROWS:Int = 5;
+	static inline final MAX_ROWS:Int = 7;
 	static inline final POP_X:Int = DEFAULT_W + 10;
-	static inline final POP_Y:Int = 38;
+	static inline final POP_Y:Int = 56;
 	static inline final POP_W:Int = 290;
 	static inline final POP_H:Int = 206;
 	static inline final CARD_RAD:Float = 18.0;
+	static final PERIOD_KEYS:Array<String> = ['all', 'week', 'month'];
+	static final PERIOD_LABELS:Array<String> = ['ALL TIME', 'WEEKLY', 'MONTHLY'];
 
 	var _cardW:Int;
 	var _onWatchReplay:CompetitiveScoreRow->Dynamic->Void;
@@ -51,6 +54,13 @@ class FreeplayReplayCard extends FlxSpriteGroup
 	var _hostHidden:Bool = false;
 	var _expanded:Bool = false;
 	var _curPage:Int = 1;
+	var _period:String = 'all';
+	var _periodBgs:Array<FlxSprite> = [];
+	var _periodTxts:Array<FlxText> = [];
+	var _periodHov:Int = -1;
+	var _gfxPeriodIdle:FlxGraphic;
+	var _gfxPeriodHover:FlxGraphic;
+	var _gfxPeriodActive:FlxGraphic;
 	var _totalScores:Int = 0;
 	var _allRows:Array<Dynamic> = [];
 	var _selectedRow:CompetitiveScoreRow = null;
@@ -234,8 +244,34 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		add(_closeBtnIcon);
 		_boardParts.push(_closeBtnIcon);
 
+		// Period filter segmented bar (ALL TIME / WEEKLY / MONTHLY)
+		var pGap:Int = 6;
+		var pPadX:Int = 14;
+		var pBtnW:Int = Std.int((_cardW - pPadX * 2 - pGap * 2) / 3);
+		var pBtnH:Int = 22;
+		var pBtnY:Int = HDR_H + 5;
+		_gfxPeriodIdle = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, pBtnW, pBtnH, 11, 0x16FFFFFF, 0x2EFFFFFF, 1.0, 0.06));
+		_gfxPeriodHover = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, pBtnW, pBtnH, 11, 0x2CFFFFFF, 0x60FFFFFF, 1.0, 0.14));
+		_gfxPeriodActive = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, pBtnW, pBtnH, 11, 0x64277AF7, 0xCC60A5FA, 1.1, 0.22));
+		for (pi in 0...PERIOD_KEYS.length)
+		{
+			var pbx = pPadX + pi * (pBtnW + pGap);
+			var pbg = new FlxSprite(pbx, pBtnY);
+			if (_gfxPeriodIdle != null) pbg.loadGraphic(PERIOD_KEYS[pi] == _period ? _gfxPeriodActive : _gfxPeriodIdle);
+			pbg.antialiasing = true;
+			add(pbg);
+			_boardParts.push(pbg);
+			_periodBgs.push(pbg);
+
+			var ptxt = new FlxText(pbx, pBtnY + 5, pBtnW, PERIOD_LABELS[pi], 10);
+			ptxt.setFormat(Paths.font('vcr.ttf'), 10, PERIOD_KEYS[pi] == _period ? 0xFFFFFFFF : 0xFFCBD5E1, CENTER);
+			add(ptxt);
+			_boardParts.push(ptxt);
+			_periodTxts.push(ptxt);
+		}
+
 		// Column headers
-		var colY:Int = HDR_H + 5;
+		var colY:Int = HDR_H + PERIOD_H + 4;
 		var rankColW:Int = 28;
 		var playerW:Int = Std.int((_cardW - 24 - rankColW) * 0.45);
 		var scoreW:Int = Std.int((_cardW - 24 - rankColW) * 0.36);
@@ -254,17 +290,17 @@ class FreeplayReplayCard extends FlxSpriteGroup
 			_boardParts.push(lbl);
 		}
 
-		var colDiv = new FlxSprite(14, HDR_H + COL_H).makeGraphic(_cardW - 28, 1, 0x16FFFFFF);
+		var colDiv = new FlxSprite(14, HDR_H + PERIOD_H + COL_H).makeGraphic(_cardW - 28, 1, 0x16FFFFFF);
 		add(colDiv);
 		_boardParts.push(colDiv);
 
-		// 5 sleek translucent clickable rows
+		// 7 sleek translucent clickable rows
 		_gfxRowEven = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW - 20, ROW_H - 4, 8, 0x10FFFFFF, 0, 0, 0.0));
 		_gfxRowHover = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW - 20, ROW_H - 4, 8, 0x26FFFFFF, 0x55FFFFFF, 1.0, 0.08));
 		_gfxRowFirst = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW - 20, ROW_H - 4, 8, 0x24F59E0B, 0x66FBBF24, 1.0, 0.12));
 		_gfxRowFirstHover = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW - 20, ROW_H - 4, 8, 0x38F59E0B, 0xBBFDE047, 1.15, 0.18));
 
-		var rowsStartY:Int = HDR_H + COL_H + ROW_GAP_TOP;
+		var rowsStartY:Int = HDR_H + PERIOD_H + COL_H + ROW_GAP_TOP;
 		for (i in 0...MAX_ROWS)
 		{
 			var ry = rowsStartY + i * ROW_H;
@@ -717,13 +753,29 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		_nextBtnBG.alpha = canNext ? 1.0 : 0.35;
 		_nextBtnTxt.alpha = canNext ? 1.0 : 0.35;
 
+		// Period segmented filter hover
+		var newPeriodHov = -1;
+		for (pi in 0..._periodBgs.length)
+		{
+			if (FlxG.mouse.overlaps(_periodBgs[pi], camRef))
+			{
+				newPeriodHov = pi;
+				break;
+			}
+		}
+		if (newPeriodHov != _periodHov)
+		{
+			_periodHov = newPeriodHov;
+			refreshPeriodPills();
+		}
+
 		// Row hover highlight
 		var newHovRow = -1;
 		var startIdx = (_curPage - 1) * MAX_ROWS;
 		for (i in 0...MAX_ROWS)
 		{
 			if (startIdx + i >= _allRows.length) break;
-			if (_rowBgs[i].visible && FlxG.mouse.overlaps(_rowBgs[i], camRef))
+			if (_allRows[startIdx + i] != null && FlxG.mouse.overlaps(_rowBgs[i], camRef))
 			{
 				newHovRow = i;
 				break;
@@ -779,6 +831,24 @@ class FreeplayReplayCard extends FlxSpriteGroup
 					fetchLeaderboardData(_pendingHash, Std.int(Math.floor((_curPage - 1) * MAX_ROWS / 20)) + 1);
 				else
 					renderPageRows();
+			}
+			else if (newPeriodHov >= 0)
+			{
+				var picked = PERIOD_KEYS[newPeriodHov];
+				if (picked != _period)
+				{
+					_period = picked;
+					_curPage = 1;
+					_allRows = [];
+					_totalScores = 0;
+					_selectedRow = null;
+					_popOpen = false;
+					_hoveredRow = -1;
+					refreshPeriodPills();
+					if (_pendingHash.length > 0)
+						fetchLeaderboardData(_pendingHash, 1);
+					syncVisibility();
+				}
 			}
 			else if (newHovRow >= 0 && startIdx + newHovRow < _allRows.length)
 			{
@@ -846,9 +916,22 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		}
 	}
 
+	function refreshPeriodPills()
+	{
+		for (pi in 0..._periodBgs.length)
+		{
+			var isAct = (PERIOD_KEYS[pi] == _period);
+			var isHov = (pi == _periodHov);
+			var g = isAct ? _gfxPeriodActive : (isHov ? _gfxPeriodHover : _gfxPeriodIdle);
+			if (g != null) _periodBgs[pi].loadGraphic(g);
+			_periodTxts[pi].color = isAct ? 0xFFFFFFFF : (isHov ? 0xFFE2E8F0 : 0xFF94A3B8);
+		}
+	}
+
 	function fetchLeaderboardData(hash:String, serverPage:Int)
 	{
 		_loadedHash = hash;
+		var reqPeriod = _period;
 		if (serverPage == 1)
 		{
 			_allRows = [];
@@ -859,7 +942,7 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		}
 
 		CompetitiveClient.fetchLeaderboardAsync(hash, serverPage, 0, function(res:Dynamic, err:String) {
-			if (_destroyed || hash != _pendingHash) return;
+			if (_destroyed || hash != _pendingHash || reqPeriod != _period) return;
 			if (err != null || res == null || !Std.isOfType(res.scores, Array))
 			{
 				_emptyTitleTxt.text = Language.getPhrase('leaderboard_offline', 'OFFLINE');
@@ -868,14 +951,47 @@ class FreeplayReplayCard extends FlxSpriteGroup
 				return;
 			}
 			var scores:Array<Dynamic> = cast res.scores;
-			_totalScores = res.total != null ? Std.int(res.total) : scores.length;
 			var offset = (serverPage - 1) * 20;
 			for (i in 0...scores.length)
 				_allRows[offset + i] = scores[i];
 
+			// Deduplicate by player (keep best run) even against servers returning historical runs
+			var compact:Array<Dynamic> = [];
+			for (r in _allRows)
+				if (r != null) compact.push(r);
+			compact.sort(function(a:Dynamic, b:Dynamic):Int {
+				var ap:Float = a.points != null ? Std.parseFloat(Std.string(a.points)) : 0;
+				var bp:Float = b.points != null ? Std.parseFloat(Std.string(b.points)) : 0;
+				if (bp != ap) return bp > ap ? 1 : -1;
+				var aa:Float = a.accuracy != null ? Std.parseFloat(Std.string(a.accuracy)) : 0;
+				var ba:Float = b.accuracy != null ? Std.parseFloat(Std.string(b.accuracy)) : 0;
+				if (ba != aa) return ba > aa ? 1 : -1;
+				var am:Int = a.misses != null ? Std.int(a.misses) : 0;
+				var bm:Int = b.misses != null ? Std.int(b.misses) : 0;
+				if (am != bm) return am - bm;
+				var asc:Float = a.score != null ? Std.parseFloat(Std.string(a.score)) : 0;
+				var bsc:Float = b.score != null ? Std.parseFloat(Std.string(b.score)) : 0;
+				return bsc > asc ? 1 : (bsc < asc ? -1 : 0);
+			});
+			var seen:Map<String, Bool> = new Map();
+			var deduped:Array<Dynamic> = [];
+			for (r in compact)
+			{
+				var pKey:String = (r.player != null) ? StringTools.trim(Std.string(r.player)).toLowerCase() : '';
+				if (pKey.length > 0)
+				{
+					if (seen.exists(pKey)) continue;
+					seen.set(pKey, true);
+				}
+				deduped.push(r);
+			}
+			_allRows = deduped;
+			var rawTotal:Int = res.total != null ? Std.int(res.total) : scores.length;
+			_totalScores = (deduped.length < compact.length) ? deduped.length : rawTotal;
+
 			_emptyTitleTxt.text = Language.getPhrase('leaderboard_empty', 'NO SCORES YET');
 			renderPageRows();
-		});
+		}, reqPeriod);
 	}
 
 	override function destroy()

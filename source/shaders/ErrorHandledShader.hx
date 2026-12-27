@@ -531,11 +531,15 @@ class ErrorHandledRuntimeShader extends FlxRuntimeShader implements IErrorHandle
 							ShaderCompat.applyUniformDefaults(this, _pendingFragDefaults);
 						return retryRes;
 					}
-					ErrorHandledShader.disposeUnlinkedProgram(glCtx, retryRes);
+					var retryErr = ErrorHandledShader.disposeUnlinkedProgram(glCtx, retryRes);
+					if (silentPrecompile)
+						lastPrecompileErr = 'retry=' + Std.string(retryErr) + ' | raw=' + Std.string(optErr);
 				}
-				catch (_:Dynamic)
+				catch (rErr:Dynamic)
 				{
 					_settingSource = false;
+					if (silentPrecompile)
+						lastPrecompileErr = 'retryEx=' + Std.string(rErr) + ' | raw=' + Std.string(optErr);
 					@:privateAccess {
 						__glVertexSource = prevVert;
 						__glFragmentSource = prevFrag;
@@ -545,6 +549,8 @@ class ErrorHandledRuntimeShader extends FlxRuntimeShader implements IErrorHandle
 			}
 
 			this.isMissingOrFallback = true;
+			if (silentPrecompile && (lastPrecompileErr == null || lastPrecompileErr.length == 0))
+				lastPrecompileErr = Std.string(optErr);
 			if (!silentPrecompile)
 				ErrorHandledShader.crashSave(this.shaderName, optErr, onError);
 			if (silentPrecompile)
@@ -560,9 +566,12 @@ class ErrorHandledRuntimeShader extends FlxRuntimeShader implements IErrorHandle
 		}
 	}
 
+	public static var lastPrecompileErr:String = '';
+
 	@:access(openfl.display.Shader)
 	public static function precompileGL(name:String, ?fragmentSource:String, ?vertexSource:String):Bool
 	{
+		lastPrecompileErr = '';
 		#if (!flash && sys)
 		if (flixel.FlxG.stage == null || flixel.FlxG.stage.context3D == null)
 			return false;

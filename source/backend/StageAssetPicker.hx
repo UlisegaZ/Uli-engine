@@ -51,6 +51,18 @@ class StageAssetPicker
 			if (onError != null) onError('Could not open Android picker: $e');
 		}
 		#elseif desktop
+		var filterStr:String = switch (filterMode)
+		{
+			case 'png': 'png';
+			case 'image': 'png,jpg,jpeg';
+			case 'xml': 'xml,txt,json';
+			case 'json': 'json';
+			default: 'png,xml,txt,json';
+		};
+		#if linux
+		backend.ModImporter.openLinuxFileDialog(false, filterStr, null, title != null ? title : 'Select Stage Asset', onPicked, onCancelled, onError);
+		return;
+		#end
 		try
 		{
 			var dlg = new FileDialog();
@@ -64,14 +76,6 @@ class StageAssetPicker
 			dlg.onCancel.add(function() {
 				if (onCancelled != null) onCancelled();
 			});
-			var filterStr:String = switch (filterMode)
-			{
-				case 'png': 'png';
-				case 'image': 'png,jpg,jpeg';
-				case 'xml': 'xml,txt,json';
-				case 'json': 'json';
-				default: 'png,xml,txt,json';
-			};
 			var ok:Bool = dlg.browse(FileDialogType.OPEN, filterStr, null, title != null ? title : 'Select Stage Asset');
 			if (!ok && onError != null)
 				onError('Native file dialog is not supported on this platform.');
@@ -147,10 +151,27 @@ class StageAssetPicker
 			if (onError != null) onError('Could not open Android file saver: $e');
 		}
 		#elseif desktop
+		var ext = Path.extension(cleanFile).toLowerCase();
+		if (ext == null || ext.length == 0) ext = 'json';
+		#if linux
+		backend.ModImporter.openLinuxFileDialog(true, ext, cleanFile, 'Export Stage File', function(path:String) {
+			var outPath = path.trim();
+			if (!outPath.toLowerCase().endsWith('.' + ext))
+				outPath += '.' + ext;
+			try
+			{
+				File.saveContent(outPath, body);
+				if (onSaved != null) onSaved(outPath);
+			}
+			catch (err:Dynamic)
+			{
+				if (onError != null) onError('Failed writing file: $err');
+			}
+		}, onCancelled, onError);
+		return;
+		#end
 		try
 		{
-			var ext = Path.extension(cleanFile).toLowerCase();
-			if (ext == null || ext.length == 0) ext = 'json';
 			var dlg = new FileDialog();
 			dlg.onSelect.add(function(path:String) {
 				if (path != null && path.trim().length > 0)

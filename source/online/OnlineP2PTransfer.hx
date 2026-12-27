@@ -108,7 +108,9 @@ class OnlineP2PTransfer
 		{host: 'stun.l.google.com', port: 19302, provider: 'google'},
 		{host: 'stun.nextcloud.com', port: 443, provider: 'nextcloud'},
 		{host: 'stun.voip.blackberry.com', port: 3478, provider: 'blackberry'},
-		{host: 'stun1.l.google.com', port: 19302, provider: 'google'}
+		{host: 'stun1.l.google.com', port: 19302, provider: 'google'},
+		{host: 'stun.sipgate.net', port: 3478, provider: 'sipgate'},
+		{host: 'stun.stunprotocol.org', port: 3478, provider: 'stunprotocol'}
 	];
 	static inline final STUN_FAIL_COOLDOWN_SEC:Float = 25.0;
 	static inline final MAX_OFFER_PUBLIC_EPS:Int = 20;
@@ -299,6 +301,35 @@ class OnlineP2PTransfer
 		return sess;
 	}
 
+	public static function getEffectiveWindowCap(isSilent:Bool):Int
+	{
+		if (isSilent) return 64;
+		_sessionsMutex.acquire();
+		var activeHeavy = 0;
+		for (s in _sessions)
+		{
+			if (s != null && !s.silent && !s.closed && s.connected)
+				activeHeavy++;
+		}
+		_sessionsMutex.release();
+		if (activeHeavy <= 1) return WINDOW_SIZE;
+		var shared:Int = Std.int(Math.floor(WINDOW_SIZE / activeHeavy));
+		return (shared < 128) ? 128 : shared;
+	}
+
+	public static function getActiveHeavyCount():Int
+	{
+		_sessionsMutex.acquire();
+		var cnt = 0;
+		for (s in _sessions)
+		{
+			if (s != null && !s.silent && !s.closed && s.connected)
+				cnt++;
+		}
+		_sessionsMutex.release();
+		return cnt;
+	}
+
 	public static function cancelSession(transferId:String)
 	{
 		if (transferId == null || transferId.length == 0) return;
@@ -314,6 +345,7 @@ class OnlineP2PTransfer
 		_sessionsMutex.release();
 		if (sess != null)
 		{
+			sess.markCancelledExplicitly();
 			Thread.create(function()
 			{
 				try { sess.close(true); } catch (_:Dynamic) {}
@@ -885,6 +917,21 @@ class OnlineP2PSession
 		_mutex.release();
 	}
 
+	public function markCancelledExplicitly()
+	{
+		_mutex.acquire();
+		_cancelledExplicitly = true;
+		_mutex.release();
+	}
+
+	public function isCancelledExplicitly():Bool
+	{
+		_mutex.acquire();
+		var v = _cancelledExplicitly;
+		_mutex.release();
+		return v;
+	}
+
 	public function close(explicitCancel:Bool = false)
 	{
 		var sockToClose:UdpSocket = null;
@@ -952,10 +999,13 @@ class OnlineP2PSession
 			var remote:Address = null;
 			while (true)
 			{
+				// Share the global WAN window across concurrent non-silent sessions so 2+ heavy uploads
+				// never blast 2x WINDOW_SIZE simultaneously and trigger tail-drop stalls.
+				var dynCap:Int = OnlineP2PTransfer.getEffectiveWindowCap(silent);
 				_mutex.acquire();
 				var curAck:Int = _remoteCumAck;
 				var inFlight:Int = _nextSendSeq - curAck;
-				var lim:Int = _cwnd < OnlineP2PTransfer.WINDOW_SIZE ? _cwnd : OnlineP2PTransfer.WINDOW_SIZE;
+				var lim:Int = _cwnd < dynCap ? _cwnd : dynCap;
 				var alive = !closed && connected;
 				sock = _sock;
 				remote = _remoteAddr;
@@ -1028,8 +1078,9 @@ class OnlineP2PSession
 				catch (_:Dynamic) {}
 			}
 
-			// adaptive micro-pacing only when congestion window is small (< 64) shortly after real loss
-			// so slow routers avoid tail-drops while high-RTT cross-border links recover without stalling near ~450 KB/s
+			// adaptive micro-pacing when congestion window is small (< 64) shortly after real loss
+			// OR gentle inter-burst pacing when 2+ heavy sessions share the uplink so slow routers avoid tail-drops
+			var heavyPeers:Int = OnlineP2PTransfer.getActiveHeavyCount();
 			if (_lastLossAt > 0.0 && (now - _lastLossAt) < 0.85 && _cwnd < 64)
 			{
 				var effCwnd = Math.max(12.0, _cwnd);
@@ -1037,6 +1088,10 @@ class OnlineP2PSession
 				if (paceSec < 0.001) paceSec = 0.001;
 				else if (paceSec > 0.006) paceSec = 0.006;
 				Sys.sleep(paceSec);
+			}
+			else if (!silent && heavyPeers > 1)
+			{
+				Sys.sleep(Math.min(0.004, 0.0015 * heavyPeers));
 			}
 		}
 		return true;
@@ -1816,10 +1871,11 @@ class OnlineP2PSession
 		{
 			expired.sort(function(a, b) return a.seq - b.seq);
 			var rtoLossCooldown = Math.max(0.35, _srtt * 1.10);
-			if ((now - _lastLossAt) >= rtoLossCooldown)
+			var isolatedWanLoss:Bool = (_srtt >= 0.16 && expired.length == 1 && expired[0].retries == 0);
+			if (!isolatedWanLoss && (now - _lastLossAt) >= rtoLossCooldown)
 			{
 				_lastLossAt = now;
-				var rtoFactor:Float = (_srtt >= 0.16) ? 0.70 : 0.60;
+				var rtoFactor:Float = (_srtt >= 0.16) ? 0.72 : 0.60;
 				_ssthresh = Std.int(Math.max(12, Math.round(_cwnd * rtoFactor)));
 				_cwnd = Std.int(Math.max(8, _ssthresh));
 				_cwndAckAccum = 0;

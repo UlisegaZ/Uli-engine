@@ -515,6 +515,23 @@ class LoadingState extends MusicBeatState
 					{
 						sub = new lime.utils.UInt8Array(data.buffer, byteOff, byteLen);
 					}
+					if (!u.errChecked)
+					{
+						var preErr:Int = gl.getError();
+						if (preErr != 0)
+						{
+							var drained:Array<String> = ['0x' + StringTools.hex(preErr)];
+							var guard:Int = 0;
+							while (guard < 4)
+							{
+								var nextErr:Int = gl.getError();
+								if (nextErr == 0) break;
+								drained.push('0x' + StringTools.hex(nextErr));
+								guard++;
+							}
+							backend.DebugTrace.code('LD:PRE_GL_ERR', '$shortName stale=' + drained.join(','));
+						}
+					}
 					gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, u.row, u.w, chunkH, u.fmt, gl.UNSIGNED_BYTE, sub);
 					if (!u.errChecked)
 					{
@@ -2696,7 +2713,10 @@ class LoadingState extends MusicBeatState
 				var shOk:Bool = shaders.ErrorHandledShader.ErrorHandledRuntimeShader.precompileGL(shJob.name, shJob.frag, shJob.vert);
 				var shMs:Float = (haxe.Timer.stamp() - shT0) * 1000.0;
 				if (shMs >= 1.0 || !shOk)
-					backend.DebugTrace.code('LD:SHADER', '${shJob.name} dt=${_ldRound1(shMs)}ms ok=$shOk');
+				{
+					var shErr:String = !shOk ? (' err=' + shaders.ErrorHandledShader.ErrorHandledRuntimeShader.lastPrecompileErr.replace('\n', ' ').substr(0, 320)) : '';
+					backend.DebugTrace.code('LD:SHADER', '${shJob.name} dt=${_ldRound1(shMs)}ms ok=$shOk$shErr');
+				}
 				lastLoadedAsset = 'shader ${shJob.name}';
 			}
 		}

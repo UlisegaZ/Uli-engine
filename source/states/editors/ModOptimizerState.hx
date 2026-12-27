@@ -1260,6 +1260,7 @@ class ModOptimizerState extends MusicBeatState
 			cancelled: false,
 			elapsedSec: 0
 		};
+		FlxG.autoPause = false;
 		engine.startAsync(batchReports[0], selectedMode, keepBackup);
 		showScreen(RUNNING);
 	}
@@ -1674,6 +1675,7 @@ class ModOptimizerState extends MusicBeatState
 				}
 				else
 				{
+					FlxG.autoPause = ClientPrefs.data.autoPause;
 					if (batchAccum != null) batchAccum.finished = true;
 					showScreen(SUMMARY);
 				}
@@ -1688,6 +1690,7 @@ class ModOptimizerState extends MusicBeatState
 
 	override public function destroy()
 	{
+		FlxG.autoPause = ClientPrefs.data.autoPause;
 		_statsGen++;
 		if (modSearchInput != null && PsychUIInputText.focusOn == modSearchInput)
 			PsychUIInputText.focusOn = null;

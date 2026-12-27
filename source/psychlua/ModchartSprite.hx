@@ -1,13 +1,14 @@
 package psychlua;
 
 import flixel.FlxCamera;
+import flixel.addons.effects.FlxSkewedSprite;
 import flixel.graphics.frames.FlxFrame.FlxFrameAngle;
 import flixel.graphics.frames.FlxFramesCollection;
 import flixel.math.FlxRect;
 import flixel.system.FlxAssets.FlxGraphicAsset;
 import flixel.util.FlxColor;
 
-class ModchartSprite extends FlxSprite
+class ModchartSprite extends FlxSkewedSprite
 {
 	public var animOffsets:Map<String, Array<Float>> = new Map<String, Array<Float>>();
 	public var _luaImageKey:String = null;

@@ -384,6 +384,19 @@ class OnlineMenuState extends MusicBeatState
 	var _hubBlurBackdrop:openfl.display.BitmapData = null;
 	var _hubGlassCards:Array<{spr:FlxSprite, x:Float, y:Float, w:Int, h:Int, r:Float, tint:Int, rim:Int, rimW:Float, sheen:Float}> = [];
 	var _hubGlassBtns:Array<{btn:MiuixButton, r:Float, fill:Int, hov:Int, rim:Int, hRim:Int, txt:Int}> = [];
+	var _ownedHubGlassGfxs:Array<flixel.graphics.FlxGraphic> = [];
+
+	static function destroyOwnedHubGlassGfxs(list:Array<flixel.graphics.FlxGraphic>)
+	{
+		if (list == null || list.length == 0) return;
+		for (g in list)
+		{
+			if (g != null && !g.isDestroyed && g.useCount <= 0)
+			{
+				try { Paths.destroyGraphic(g); } catch (_:Dynamic) {}
+			}
+		}
+	}
 	var _lastHubSkin:String = '__INIT__';
 	var _hubCharGen:Int = 0;
 	var _lastSettingsIconSkin:String = '__INIT__';
@@ -846,6 +859,8 @@ class OnlineMenuState extends MusicBeatState
 	function refreshAllHubGlassSurfaces()
 	{
 		if (_hubBlurBackdrop == null) return;
+		var prevOwned = _ownedHubGlassGfxs;
+		_ownedHubGlassGfxs = [];
 		for (c in _hubGlassCards)
 		{
 			if (c == null || c.spr == null || !c.spr.exists) continue;
@@ -853,8 +868,13 @@ class OnlineMenuState extends MusicBeatState
 			var g = flixel.graphics.FlxGraphic.fromBitmapData(bmp, false, '__uli_hub_blur_${c.w}x${c.h}_${Std.int(c.x)}_${Std.int(c.y)}_${StringTools.hex(c.tint, 8)}_${Std.random(9999)}', false);
 			if (Paths.isGraphicValid(g))
 			{
+				_ownedHubGlassGfxs.push(g);
 				c.spr.loadGraphic(g);
 				c.spr.antialiasing = true;
+			}
+			else if (g != null)
+			{
+				try { Paths.destroyGraphic(g); } catch (_:Dynamic) {}
 			}
 		}
 		for (b in _hubGlassBtns)
@@ -864,13 +884,16 @@ class OnlineMenuState extends MusicBeatState
 			var hBmp = OnlineUiKit.buildFrostedCardBitmap(_hubBlurBackdrop, b.btn.x, b.btn.y, b.btn.btnW, b.btn.btnH, b.r, b.hov, b.hRim, 1.15, 0.18);
 			var nGfx = flixel.graphics.FlxGraphic.fromBitmapData(nBmp, false, '__uli_hbtn_n_${b.btn.btnW}x${b.btn.btnH}_${Std.int(b.btn.x)}_${Std.int(b.btn.y)}_${Std.random(9999)}', false);
 			var hGfx = flixel.graphics.FlxGraphic.fromBitmapData(hBmp, false, '__uli_hbtn_h_${b.btn.btnW}x${b.btn.btnH}_${Std.int(b.btn.x)}_${Std.int(b.btn.y)}_${Std.random(9999)}', false);
+			if (nGfx != null) _ownedHubGlassGfxs.push(nGfx);
+			if (hGfx != null) _ownedHubGlassGfxs.push(hGfx);
 			b.btn.setGameGraphics(nGfx, hGfx, b.txt, false);
 		}
+		destroyOwnedHubGlassGfxs(prevOwned);
 		_lastRoomListSig = '';
 		rebuildUnifiedRoomList();
 	}
 
-	static function makeHubGlassGraphic(w:Int, h:Int, radius:Float, fillCol:Int, rimCol:Int, rimW:Float = 1.0, sheen:Float = 0.11, ?blurBg:openfl.display.BitmapData = null, bx:Float = 0, by:Float = 0):flixel.graphics.FlxGraphic
+	static function makeHubGlassGraphic(w:Int, h:Int, radius:Float, fillCol:Int, rimCol:Int, rimW:Float = 1.0, sheen:Float = 0.11, ?blurBg:openfl.display.BitmapData = null, bx:Float = 0, by:Float = 0, ?trackOut:Array<flixel.graphics.FlxGraphic> = null):flixel.graphics.FlxGraphic
 	{
 		var hasBlur = (blurBg != null && blurBg.width > 0 && blurBg.height > 0);
 		if (!hasBlur)
@@ -882,15 +905,17 @@ class OnlineMenuState extends MusicBeatState
 			return @:privateAccess OnlineUiKit.storeGraphic(key, bmp);
 		}
 		var bmp = OnlineUiKit.buildFrostedCardBitmap(blurBg, bx, by, w, h, radius, fillCol, rimCol, rimW, sheen);
-		return flixel.graphics.FlxGraphic.fromBitmapData(bmp, false, '__uli_hbg_${w}x${h}_${Std.int(bx)}_${Std.int(by)}_${StringTools.hex(fillCol, 8)}_${Std.random(9999)}', false);
+		var g = flixel.graphics.FlxGraphic.fromBitmapData(bmp, false, '__uli_hbg_${w}x${h}_${Std.int(bx)}_${Std.int(by)}_${StringTools.hex(fillCol, 8)}_${Std.random(9999)}', false);
+		if (trackOut != null && g != null) trackOut.push(g);
+		return g;
 	}
 
 	function styleHubGlassBtn(btn:MiuixButton, fillCol:Int, hoverCol:Int, rimCol:Int, hoverRimCol:Int, txtCol:Int, radius:Float = 14):MiuixButton
 	{
 		if (btn == null) return null;
 		btn.radius = radius;
-		var nGfx = makeHubGlassGraphic(btn.btnW, btn.btnH, radius, fillCol, rimCol, 1.05, 0.12, _hubBlurBackdrop, btn.x, btn.y);
-		var hGfx = makeHubGlassGraphic(btn.btnW, btn.btnH, radius, hoverCol, hoverRimCol, 1.15, 0.18, _hubBlurBackdrop, btn.x, btn.y);
+		var nGfx = makeHubGlassGraphic(btn.btnW, btn.btnH, radius, fillCol, rimCol, 1.05, 0.12, _hubBlurBackdrop, btn.x, btn.y, _ownedHubGlassGfxs);
+		var hGfx = makeHubGlassGraphic(btn.btnW, btn.btnH, radius, hoverCol, hoverRimCol, 1.15, 0.18, _hubBlurBackdrop, btn.x, btn.y, _ownedHubGlassGfxs);
 		btn.setGameGraphics(nGfx, hGfx, txtCol, false);
 		_hubGlassBtns.push({btn: btn, r: radius, fill: fillCol, hov: hoverCol, rim: rimCol, hRim: hoverRimCol, txt: txtCol});
 		return btn;
@@ -898,7 +923,7 @@ class OnlineMenuState extends MusicBeatState
 
 	function makeHubGlassCard(x:Float, y:Float, w:Int, h:Int, radius:Float, fillCol:Int, rimCol:Int, rimW:Float = 1.0, sheen:Float = 0.10, trackForRefresh:Bool = true):FlxSprite
 	{
-		var sp = new FlxSprite(x, y).loadGraphic(makeHubGlassGraphic(w, h, radius, fillCol, rimCol, rimW, sheen, _hubBlurBackdrop, x, y));
+		var sp = new FlxSprite(x, y).loadGraphic(makeHubGlassGraphic(w, h, radius, fillCol, rimCol, rimW, sheen, _hubBlurBackdrop, x, y, _ownedHubGlassGfxs));
 		sp.antialiasing = true;
 		sp.active = false;
 		sp.scrollFactor.set();
@@ -1101,6 +1126,23 @@ class OnlineMenuState extends MusicBeatState
 		var pillX:Float = dlX - 12 - pillW;
 		headerGroup.add(makeHubGlassCard(pillX, _oy + 10, pillW, 36, 18, 0xA6121723, 0x3CFFFFFF, 1.0, 0.08));
 
+		var lbW = 148;
+		var lbX:Float = pillX - 12 - lbW;
+		var headerLbBtn = styleHubGlassBtn(new MiuixButton(lbX, _oy + 8, lbW, 40, '', function()
+		{
+			PsychUIInputText.focusOn = null;
+			FlxG.sound.play(Paths.sound('scrollMenu'), 0.55);
+			openSubState(new online.substates.OnlineLeaderboardSubState());
+		}, 0xB0141926, 0xD0222B3F, 0xFFFCD34D, 14, 13, camUI),
+			0xB0141926, 0xD0222B3F, 0x60F59E0B, 0xA8FCD34D, 0xFFFCD34D, 14);
+		headerGroup.add(headerLbBtn);
+		var lbSpr = new FlxSprite(lbX + 13, _oy + 19).loadGraphic(makeHubVectorIconGraphic('bars', 18, 0xFFFCD34D));
+		lbSpr.antialiasing = true;
+		lbSpr.scrollFactor.set();
+		lbSpr.cameras = [camUI];
+		headerGroup.add(lbSpr);
+		headerGroup.add(makeHubText(lbX + 38, _oy + 18, lbW - 46, tr('leaderboard_title', 'Leaderboard'), 13, 0xFFFDE68A, true, LEFT));
+
 		statusDot = OnlineUiKit.makeDot(pillX + 14, _oy + 24, 8, OnlineUiKit.ACCENT_AMBER, camUI);
 		statusDot.active = true;
 		headerGroup.add(statusDot);
@@ -1170,12 +1212,11 @@ class OnlineMenuState extends MusicBeatState
 	{
 		if (OnlineManager.friends == null || OnlineManager.friends.length == 0) return false;
 		var hLow = cleanDisplayName(hostName).toLowerCase();
+		if (hLow.length == 0) return false;
 		for (f in OnlineManager.friends)
 		{
 			if (f == null) continue;
-			if (hLow.length > 0 && f.username != null && cleanDisplayName(f.username).toLowerCase() == hLow)
-				return true;
-			if (roomId != null && roomId.length > 0 && f.roomId != null && f.roomId == roomId)
+			if (f.username != null && cleanDisplayName(f.username).toLowerCase() == hLow)
 				return true;
 		}
 		return false;
@@ -3664,6 +3705,8 @@ class OnlineMenuState extends MusicBeatState
 		clearGroupDestroy(profileIconGroup);
 		_hubCharActor = null;
 		super.destroy();
+		destroyOwnedHubGlassGfxs(_ownedHubGlassGfxs);
+		_ownedHubGlassGfxs = [];
 		disposeHubOwnedKeys();
 		OnlineAvatarManager.clearRuntimeCaches();
 		OnlineUiKit.clearCache();

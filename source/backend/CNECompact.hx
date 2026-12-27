@@ -27,6 +27,7 @@ import flixel.graphics.tile.FlxDrawTrianglesItem.DrawData;
 import flixel.group.FlxGroup;
 import flixel.group.FlxGroup.FlxTypedGroup;
 import flixel.group.FlxSpriteGroup;
+import flixel.input.gamepad.FlxGamepadInputID;
 import flixel.input.keyboard.FlxKey;
 import flixel.math.FlxAngle;
 import flixel.math.FlxMath;
@@ -721,6 +722,124 @@ class CneMemoryUtil {
 		cpp.vm.Gc.run(false);
 		#end
 	}
+}
+
+class CneWindowUtils {
+	public static var title(default, set):String = 'Uli Engine';
+	static function set_title(value:String):String {
+		title = (value != null) ? value : 'Uli Engine';
+		updateTitle();
+		return title;
+	}
+	public static var prefix(default, set):String = '';
+	static function set_prefix(value:String):String {
+		prefix = (value != null) ? value : '';
+		updateTitle();
+		return prefix;
+	}
+	public static var suffix(default, set):String = '';
+	static function set_suffix(value:String):String {
+		suffix = (value != null) ? value : '';
+		updateTitle();
+		return suffix;
+	}
+	public static var endfix(get, set):String;
+	static function get_endfix():String return suffix;
+	static function set_endfix(value:String):String return suffix = value;
+	public static var winTitle(get, set):String;
+	static function get_winTitle():String return title;
+	static function set_winTitle(value:String):String return title = value;
+	public static var preventClosing:Bool = false;
+	public static var onClosing:Void->Void = null;
+	public static inline function resetClosing() {}
+	public static inline function init() {}
+	public static function resetTitle() {
+		prefix = '';
+		suffix = '';
+		title = 'Uli Engine';
+	}
+	public static function resetIcon() {}
+	public static function setResolution(?width:Int, ?height:Int, ?updateWindow:Bool = true) {}
+	public static function resetAffixes(?update:Bool = true) {
+		prefix = '';
+		suffix = '';
+		if (update) updateTitle();
+	}
+	public static function setWindow(?newTitle:String, ?image:String) {
+		if (newTitle != null) title = newTitle;
+	}
+	public static function updateTitle() {
+		try {
+			if (lime.app.Application.current != null && lime.app.Application.current.window != null)
+				lime.app.Application.current.window.title = '$prefix$title$suffix';
+		} catch (_:Dynamic) {}
+	}
+}
+
+class CneFunkinSave {
+	public static var highscores:Map<String, Dynamic> = new Map();
+	public static var save(get, never):flixel.util.FlxSave;
+	static function get_save():flixel.util.FlxSave return FlxG.save;
+	public static function init() {}
+	public static function load() {}
+	public static function flush() {
+		try { if (FlxG.save != null) FlxG.save.flush(); } catch (_:Dynamic) {}
+	}
+	static function resolveSongKey(name:String, diff:String):String {
+		var s = (name != null) ? name.toLowerCase().trim().replace(' ', '-') : '';
+		var d = (diff != null && diff.trim().length > 0) ? diff.toLowerCase().trim() : 'normal';
+		return (d == 'normal') ? s : (s + '-' + d);
+	}
+	public static function getSongHighscore(name:String, diff:String, ?variation:String, ?changes:Array<Dynamic>):Dynamic {
+		var rawKey = resolveSongKey(name, diff);
+		var scoreVal:Int = 0;
+		var accVal:Float = 0.0;
+		if (backend.Highscore.songScores != null) {
+			if (backend.Highscore.songScores.exists(rawKey))
+				scoreVal = backend.Highscore.songScores.get(rawKey);
+			else if (name != null && backend.Highscore.songScores.exists(name.toLowerCase()))
+				scoreVal = backend.Highscore.songScores.get(name.toLowerCase());
+		}
+		if (backend.Highscore.songRating != null) {
+			if (backend.Highscore.songRating.exists(rawKey))
+				accVal = backend.Highscore.songRating.get(rawKey);
+			else if (name != null && backend.Highscore.songRating.exists(name.toLowerCase()))
+				accVal = backend.Highscore.songRating.get(name.toLowerCase());
+		}
+		if (scoreVal <= 0 && highscores.exists(rawKey))
+			return highscores.get(rawKey);
+		return {score: scoreVal, accuracy: accVal, misses: 0, date: null, hits: {}};
+	}
+	public static function setSongHighscore(name:String, diff:String, ?variation:String, ?highscore:Dynamic, ?changes:Array<Dynamic>, ?force:Bool):Bool {
+		var rawKey = resolveSongKey(name, diff);
+		if (highscore != null) highscores.set(rawKey, highscore);
+		return true;
+	}
+	public static function getWeekHighscore(name:String, diff:String):Dynamic {
+		var rawKey = resolveSongKey(name, diff);
+		var sc:Int = (backend.Highscore.weekScores != null && backend.Highscore.weekScores.exists(rawKey)) ? backend.Highscore.weekScores.get(rawKey) : 0;
+		return {score: sc, accuracy: 0.0, misses: 0, date: null, hits: {}};
+	}
+	public static function setWeekHighscore(name:String, diff:String, highscore:Dynamic, ?force:Bool):Bool {
+		return true;
+	}
+}
+
+class CneNdllUtil {
+	public static function getFunction(ndll:String, name:String, ?args:Int = 0):Dynamic {
+		return Reflect.makeVarArgs(function(_:Array<Dynamic>):Dynamic return null);
+	}
+}
+
+class CneMusicBeatTransition {
+	public static var script:String = '';
+	public static var skipNextTransIn:Bool = false;
+	public static var skipNextTransOut:Bool = false;
+}
+
+class CneTransitionType {
+	public static inline var TILES:Int = 0;
+	public static inline var FADE:Int = 1;
 }
 
 class CneCoolUtil {
@@ -1667,13 +1786,143 @@ class CneAssets {
 	}
 }
 
+@:keep
+class CneModsFolderLibrary {
+	public var basePath:String;
+	public var libName:String;
+	public var modName:String;
+	public var prefix:String = 'assets/';
+
+	public function new(basePath:String, ?libName:String = '', ?modName:String) {
+		this.basePath = basePath != null ? basePath.replace('\\', '/') : '';
+		while (this.basePath.length > 1 && this.basePath.endsWith('/'))
+			this.basePath = this.basePath.substr(0, this.basePath.length - 1);
+		this.libName = libName != null ? libName : '';
+		this.prefix = this.libName.length > 0 ? ('assets/' + this.libName + '/') : 'assets/';
+		this.modName = (modName != null && modName.length > 0) ? modName : this.libName;
+	}
+
+	function resolveDiskPath(id:String):String {
+		if (id == null || basePath.length == 0) return null;
+		var rel = id.replace('\\', '/');
+		if (rel.startsWith(prefix)) rel = rel.substr(prefix.length);
+		else if (rel.startsWith('assets/')) rel = rel.substr(7);
+		while (rel.startsWith('/')) rel = rel.substr(1);
+		return rel.length > 0 ? (basePath + '/' + rel) : basePath;
+	}
+
+	public function exists(id:String, ?type:String):Bool {
+		#if sys
+		var p = resolveDiskPath(id);
+		return p != null && FileSystem.exists(p);
+		#else
+		return false;
+		#end
+	}
+
+	public function getPath(id:String):String {
+		#if sys
+		var p = resolveDiskPath(id);
+		return (p != null && FileSystem.exists(p)) ? p : null;
+		#else
+		return null;
+		#end
+	}
+
+	public function getText(id:String):String {
+		#if sys
+		var p = getPath(id);
+		if (p == null || FileSystem.isDirectory(p)) return null;
+		try { return File.getContent(p); } catch (_:Dynamic) { return null; }
+		#else
+		return null;
+		#end
+	}
+
+	public function getBytes(id:String):haxe.io.Bytes {
+		#if sys
+		var p = getPath(id);
+		if (p == null || FileSystem.isDirectory(p)) return null;
+		try { return File.getBytes(p); } catch (_:Dynamic) { return null; }
+		#else
+		return null;
+		#end
+	}
+
+	public function getFolders(folder:String):Array<String> {
+		var out:Array<String> = [];
+		#if sys
+		var p = resolveDiskPath(folder);
+		if (p != null && FileSystem.exists(p) && FileSystem.isDirectory(p)) {
+			try {
+				for (entry in FileSystem.readDirectory(p)) {
+					if (FileSystem.isDirectory(p + '/' + entry)) out.push(entry);
+				}
+			} catch (_:Dynamic) {}
+		}
+		#end
+		return out;
+	}
+
+	public function getFiles(folder:String):Array<String> {
+		var out:Array<String> = [];
+		#if sys
+		var p = resolveDiskPath(folder);
+		if (p != null && FileSystem.exists(p) && FileSystem.isDirectory(p)) {
+			try {
+				for (entry in FileSystem.readDirectory(p)) {
+					if (!FileSystem.isDirectory(p + '/' + entry)) out.push(entry);
+				}
+			} catch (_:Dynamic) {}
+		}
+		#end
+		return out;
+	}
+
+	public function list(?type:String):Array<String> {
+		return getFiles('');
+	}
+
+	public function toString():String {
+		return '(ModsFolderLibrary: ' + modName + ')';
+	}
+}
+
 class CneAssetsTreeProxy {
+	public var libraries:Array<Dynamic> = [];
 	public function new() {}
+	public function addLibrary(lib:Dynamic):Void {
+		if (lib == null) return;
+		var mName:String = null;
+		try {
+			var v = Reflect.getProperty(lib, 'modName');
+			if (v != null) mName = Std.string(v);
+		} catch (_:Dynamic) {}
+		if (mName != null && mName.length > 0) {
+			for (existing in libraries) {
+				try {
+					if (Std.string(Reflect.getProperty(existing, 'modName')) == mName) return;
+				} catch (_:Dynamic) {}
+			}
+		}
+		libraries.push(lib);
+	}
 	public function existsSpecific(path:String, ?type:String, ?extra:Dynamic):Bool {
 		if (path == null || path.length == 0) return false;
-		return CneAssets.exists(path);
+		if (CneAssets.exists(path)) return true;
+		for (lib in libraries) {
+			if (Std.isOfType(lib, CneModsFolderLibrary) && cast(lib, CneModsFolderLibrary).exists(path, type))
+				return true;
+		}
+		return false;
 	}
 	public function getSpecificPath(path:String, ?source:CneAssetSource):String {
+		for (lib in libraries) {
+			if (Std.isOfType(lib, CneModsFolderLibrary)) {
+				var lp = cast(lib, CneModsFolderLibrary).getPath(path);
+				if (lp != null) return lp;
+			}
+		}
 		return CneAssets.getPath(path);
 	}
 	public function getFiles(folder:String, ?source:CneAssetSource):Array<String> {
@@ -1686,6 +1935,31 @@ class CneAssetsTreeProxy {
 
 class CnePaths {
 	public static var assetsTree:CneAssetsTreeProxy = new CneAssetsTreeProxy();
+	static var _cneModFolderOverride:String = null;
+	public static var modsPath(get, never):String;
+	static function get_modsPath():String {
+		var p = Paths.mods('');
+		if (p == null) p = 'mods/';
+		p = p.replace('\\', '/');
+		if (p.length > 0 && !p.endsWith('/')) p += '/';
+		return p;
+	}
+	public static var currentModFolder(get, set):String;
+	static function get_currentModFolder():String {
+		if (_cneModFolderOverride != null && _cneModFolderOverride.length > 0) return _cneModFolderOverride;
+		if (CNECompact.activeMod != null && CNECompact.activeMod.length > 0) return CNECompact.activeMod;
+		return Mods.currentModDirectory;
+	}
+	static function set_currentModFolder(v:String):String {
+		_cneModFolderOverride = v;
+		return v;
+	}
+	public static function loadModLib(folderPath:String, ?force:Bool = false, ?modName:String):CneModsFolderLibrary {
+		if (folderPath == null || folderPath.length == 0) return null;
+		var clean = folderPath.replace('\\', '/');
+		var inferred = (modName != null && modName.length > 0) ? modName : haxe.io.Path.withoutDirectory(clean);
+		return new CneModsFolderLibrary(clean, inferred, inferred);
+	}
 	public static var trackedGraphicKeys:Array<String> = [];
 	public static var framesCache:Map<String, FlxFramesCollection> = new Map();
 	public static var tempFontCache:Map<String, String> = new Map();
@@ -1884,8 +2158,22 @@ class CnePaths {
 		var diskOrAsset:String = CneAssets.getPath(assetId, IMAGE);
 		var bmp:BitmapData = null;
 		#if sys
-		if (diskOrAsset != null && FileSystem.exists(diskOrAsset) && !FileSystem.isDirectory(diskOrAsset)) {
+		var modHasPng:Bool = CneAssets.existsInMods(assetId, IMAGE);
+		if (!modHasPng && assetId.toLowerCase().endsWith('.png')) {
+			var astcId:String = assetId.substr(0, assetId.length - 4) + '.astc';
+			if (CneAssets.existsInMods(astcId, IMAGE)) {
+				var astcModPath:String = CneAssets.getPath(astcId, IMAGE);
+				if (astcModPath != null && FileSystem.exists(astcModPath))
+					bmp = backend.AstcDecoder.decodeFileToBitmapData(astcModPath);
+			}
+		}
+		if (bmp == null && diskOrAsset != null && FileSystem.exists(diskOrAsset) && !FileSystem.isDirectory(diskOrAsset)) {
 			try { bmp = BitmapData.fromFile(diskOrAsset); } catch (_:Dynamic) { bmp = null; }
+		}
+		if (bmp == null && diskOrAsset != null && diskOrAsset.toLowerCase().endsWith('.png')) {
+			var astcSibling:String = diskOrAsset.substr(0, diskOrAsset.length - 4) + '.astc';
+			if (FileSystem.exists(astcSibling) && !FileSystem.isDirectory(astcSibling))
+				bmp = backend.AstcDecoder.decodeFileToBitmapData(astcSibling);
 		}
 		#end
 		if (bmp == null && (OpenFlAssets.exists(diskOrAsset, IMAGE) || OpenFlAssets.exists(diskOrAsset))) {
@@ -3089,6 +3377,10 @@ class CneCamera extends PsychCamera {
 	var _cneQuadHead:CnePerQuadDrawItem = null;
 	static var _cneQuadStorageHead:CnePerQuadDrawItem = null;
 
+	override public function snapToTarget():Void {
+		if (target != null) super.snapToTarget();
+	}
+
 	public function new(X:Int = 0, Y:Int = 0, Width:Int = 0, Height:Int = 0, Zoom:Float = 0) {
 		super(X, Y, Width, Height, Zoom);
 	}
@@ -3402,6 +3694,10 @@ class CneHudCamera extends CneCamera {
 	public var _altFlipActive:Bool = false;
 	public var _altFlipped:Bool = false;
 
+	override public function snapToTarget():Void {
+		if (target != null) super.snapToTarget();
+	}
+
 	public function new(X:Int = 0, Y:Int = 0, Width:Int = 0, Height:Int = 0, Zoom:Float = 0) {
 		super(X, Y, Width, Height, Zoom);
 	}
@@ -3465,8 +3761,10 @@ class CneGameProxy {
 		filters = (newFilters != null) ? newFilters.copy() : [];
 		if (FlxG.cameras != null && FlxG.cameras.list != null) {
 			for (cam in FlxG.cameras.list) {
-				if (!isOpaqueTargetCamera(cam)) continue;
-				cam.filters = filters.copy();
+				if (cam == null || !isOpaqueTargetCamera(cam)) continue;
+				try {
+					if (cam.flashSprite != null) cam.filters = filters.copy();
+				} catch (_:Dynamic) {}
 			}
 		}
 	}
@@ -3554,6 +3852,13 @@ class CneSprite extends FlxSkewedSprite {
 		if (graphic != null) loadSprite(graphic);
 	}
 
+	public function makeSolid(Width:Float, Height:Float, ?Color:Int = -1, ?Unique:Bool = false, ?Key:String):CneSprite {
+		var w = Std.int(Math.max(1, Width));
+		var h = Std.int(Math.max(1, Height));
+		makeGraphic(w, h, Color, Unique, Key);
+		return this;
+	}
+
 	override public function loadGraphic(Graphic:flixel.system.FlxAssets.FlxGraphicAsset, Animated:Bool = false, Width:Int = 0, Height:Int = 0, Unique:Bool = false, ?Key:String):flixel.FlxSprite {
 		if (Graphic != null && Std.isOfType(Graphic, String)) {
 			var g = CnePaths.getGraphic(cast Graphic, !Unique);
@@ -3611,7 +3916,33 @@ class CneSprite extends FlxSkewedSprite {
 						? CnePaths.getPath('images/' + atlasBase + '/Animation.json')
 						: CnePaths.getPath(atlasBase + '/Animation.json');
 					var dir = haxe.io.Path.directory(animJsonPath);
-					animateAtlas = new FlxAnimate(this.x, this.y, dir);
+					#if sys
+					if (FileSystem.exists(animJsonPath)) {
+						var smJsonPath:String = FileSystem.exists(dir + '/spritemap1.json') ? (dir + '/spritemap1.json') : (dir + '/spritemap.json');
+						var smPngPath:String = FileSystem.exists(dir + '/spritemap1.png') ? (dir + '/spritemap1.png') : (dir + '/spritemap.png');
+						if (FileSystem.exists(smJsonPath) && FileSystem.exists(smPngPath)) {
+							var cacheKey = 'cne_atlas_' + smPngPath;
+							var gfx:FlxGraphic = Paths.currentTrackedAssets.get(cacheKey);
+							if (!Paths.isGraphicValid(gfx)) {
+								var bmp = BitmapData.fromFile(smPngPath);
+								if (bmp != null)
+									gfx = Paths.cacheBitmap(cacheKey, null, bmp, false, cacheKey);
+							} else if (!Paths.localTrackedAssets.contains(cacheKey)) {
+								Paths.localTrackedAssets.push(cacheKey);
+							}
+							if (gfx != null) {
+								var animText = File.getContent(animJsonPath);
+								var smText = File.getContent(smJsonPath);
+								var psychAtlas = new flxanimate.PsychFlxAnimate(this.x, this.y);
+								psychAtlas.showPivot = false;
+								psychAtlas.loadAtlasEx(gfx, smText, animText);
+								animateAtlas = psychAtlas;
+							}
+						}
+					}
+					#end
+					if (animateAtlas == null)
+						animateAtlas = new FlxAnimate(this.x, this.y, dir);
 					if (animateAtlas.width > 0) this.width = animateAtlas.width;
 					if (animateAtlas.height > 0) this.height = animateAtlas.height;
 					return this;
@@ -3771,6 +4102,7 @@ class CneSprite extends FlxSkewedSprite {
 	}
 
 	override function drawComplex(camera:FlxCamera) {
+		if (_frame == null || graphic == null || camera == null) return;
 		_frame.prepareMatrix(_matrix, flixel.graphics.frames.FlxFrame.FlxFrameAngle.ANGLE_0, checkFlipX(), checkFlipY());
 		var foX:Float = (frameOffset != null) ? frameOffset.x : 0.0;
 		var foY:Float = (frameOffset != null) ? frameOffset.y : 0.0;
@@ -5081,15 +5413,265 @@ class CneStrumCreationEvent extends CneScriptEvent {
 	public var strum:CneStrum;
 	public var player:Int;
 	public var strumID:Int;
+	public var animPrefix:String;
 	public var sprite:String;
 	public var __doAnimation:Bool = true;
-	public var cancelAnimation:Bool = false;
-	public function new(strum:CneStrum, player:Int, strumID:Int, sprite:String) {
+	public function cancelAnimation() { __doAnimation = false; }
+	public function preventAnimation() { cancelAnimation(); }
+	public function new(?strum:CneStrum, player:Int = 0, strumID:Int = 0, ?sprite:String = "game/notes/default", ?animPrefix:String = "") {
 		super();
 		this.strum = strum;
 		this.player = player;
 		this.strumID = strumID;
 		this.sprite = sprite;
+		this.animPrefix = animPrefix;
+	}
+}
+
+@:keep
+class CneDirectionAnimEvent extends CneScriptEvent {
+	public var animName:String;
+	public var direction:Int;
+	public var suffix:String;
+	public var context:String;
+	public var reversed:Bool;
+	public var frame:Int;
+	public var force:Null<Bool>;
+	public function new(?animName:String = "", direction:Int = 0, ?suffix:String = "", ?context:String = "SING", reversed:Bool = false, frame:Int = 0, ?force:Null<Bool>) {
+		super();
+		this.animName = animName;
+		this.direction = direction;
+		this.suffix = suffix;
+		this.context = context;
+		this.reversed = reversed;
+		this.frame = frame;
+		this.force = force;
+	}
+}
+
+@:keep
+class CnePlayAnimEvent extends CneScriptEvent {
+	public var animName:String;
+	public var force:Null<Bool>;
+	public var reverse:Bool;
+	public var startingFrame:Int = 0;
+	public var context:String;
+	public function new(?animName:String = "", ?force:Null<Bool>, reverse:Bool = false, startingFrame:Int = 0, ?context:String = "NONE") {
+		super();
+		this.animName = animName;
+		this.force = force;
+		this.reverse = reverse;
+		this.startingFrame = startingFrame;
+		this.context = context;
+	}
+}
+
+@:keep
+class CnePlayAnimContextHelper {
+	public static inline var NONE:String = "NONE";
+	public static inline var SING:String = "SING";
+	public static inline var DANCE:String = "DANCE";
+	public static inline var MISS:String = "MISS";
+	public static inline var LOCK:String = "LOCK";
+}
+
+@:keep
+class CneEventManager {
+	public static var eventCache:Map<String, Dynamic> = new Map();
+	static var _hooked:Bool = false;
+
+	public static function get(cl:Dynamic):Dynamic {
+		if (cl == null) return null;
+		var key:String = Std.isOfType(cl, String) ? cast cl : Type.getClassName(cl);
+		if (key == null) key = Std.string(cl);
+		var ev = eventCache.get(key);
+		if (ev == null) {
+			try { ev = Type.createInstance(cl, []); } catch (_:Dynamic) { ev = new CneScriptEvent(); }
+			eventCache.set(key, ev);
+		}
+		return ev;
+	}
+
+	public static function reset() {
+		eventCache.clear();
+	}
+
+	public static function init() {
+		if (_hooked) return;
+		_hooked = true;
+		FlxG.signals.preStateCreate.add(function(_) reset());
+	}
+}
+
+@:keep
+class CneFreeplaySonglist {
+	public var songs:Array<CneChartMetaData> = [];
+	public static var EXCLUDE_SUBFOLDERS:Array<String> = ['charts', 'scripts', 'song'];
+
+	public function new() {}
+
+	public static function isSubSongDirectory(subs:Array<String>):Bool {
+		if (subs == null) return true;
+		for (i in EXCLUDE_SUBFOLDERS) {
+			if (subs.contains(i.toLowerCase())) return false;
+		}
+		return true;
+	}
+
+	public function getSongsFromSource(?source:CneAssetSource, useTxt:Bool = true, ?startDir:String = 'songs/', ?flatten:Bool = true):Bool {
+		var src:CneAssetSource = (source != null) ? source : CneAssetSource.BOTH;
+		var dir:String = (startDir != null && startDir.length > 0) ? startDir : 'songs/';
+		if (!dir.endsWith('/')) dir += '/';
+		var totalSongsFound:Array<String> = [];
+		if (useTxt) {
+			for (txtRel in ['data/config/freeplaySonglist.txt', 'data/freeplaySonglist.txt']) {
+				if (CneAssets.exists(txtRel)) {
+					for (line in CneCoolUtil.coolTextFile(txtRel)) {
+						var s = (line != null) ? line.trim() : '';
+						if (s.length > 0 && !s.startsWith('#') && totalSongsFound.indexOf(s) == -1)
+							totalSongsFound.push(s);
+					}
+					if (totalSongsFound.length > 0) break;
+				}
+			}
+		}
+		if (totalSongsFound.length == 0) {
+			var songDirs = CnePaths.getFolderDirectories(dir, false, src);
+			function scanForSongs(a:Array<String>, curDir:String) {
+				if (a == null) return;
+				for (name in a) {
+					if (name == null || name.length == 0) continue;
+					var subs = CnePaths.getFolderDirectories(curDir + name + '/', false, src);
+					var lowerSubs = [for (sub in subs) sub != null ? sub.toLowerCase() : ''];
+					if (isSubSongDirectory(lowerSubs) && lowerSubs.length > 0) {
+						if (flatten) scanForSongs(subs, curDir + name + '/');
+						else totalSongsFound.push(name.trim() + '/');
+					} else {
+						var clean = name.trim();
+						if (totalSongsFound.indexOf(clean) == -1) totalSongsFound.push(clean);
+					}
+				}
+			}
+			scanForSongs(songDirs, dir);
+		}
+		if (totalSongsFound.length > 0) {
+			var prefix = dir.startsWith('songs/') ? dir.substr(6) : '';
+			for (s in totalSongsFound) songs.push(CneChart.loadChartMeta(prefix + s));
+			return false;
+		}
+		return true;
+	}
+
+	public static function get(useTxt:Bool = true, ?startDir:String = 'songs/', ?flatten:Bool = true):CneFreeplaySonglist {
+		var songList = new CneFreeplaySonglist();
+		songList.getSongsFromSource(CneAssetSource.MODS, useTxt, startDir, flatten);
+		return songList;
+	}
+}
+
+@:keep
+class CneXmlAccessHelper {
+	public static function create(x:Xml):Access return (x != null) ? new Access(x) : null;
+}
+
+@:keep
+class CneControlHelper {
+	public static inline var UP:String = "UP";
+	public static inline var LEFT:String = "LEFT";
+	public static inline var RIGHT:String = "RIGHT";
+	public static inline var DOWN:String = "DOWN";
+	public static inline var NOTE_UP:String = "NOTE_UP";
+	public static inline var NOTE_LEFT:String = "NOTE_LEFT";
+	public static inline var NOTE_RIGHT:String = "NOTE_RIGHT";
+	public static inline var NOTE_DOWN:String = "NOTE_DOWN";
+	public static inline var RESET:String = "RESET";
+	public static inline var ACCEPT:String = "ACCEPT";
+	public static inline var BACK:String = "BACK";
+	public static inline var PAUSE:String = "PAUSE";
+	public static inline var CHANGE_MODE:String = "CHANGE_MODE";
+	public static inline var SWITCHMOD:String = "SWITCHMOD";
+	public static inline var FPS_COUNTER:String = "FPS_COUNTER";
+	public static inline var FULLSCREEN:String = "FULLSCREEN";
+	public static inline var DEV_ACCESS:String = "DEV_ACCESS";
+	public static inline var DEV_CONSOLE:String = "DEV_CONSOLE";
+	public static inline var DEV_RELOAD:String = "DEV_RELOAD";
+	public static inline var DEV_INSPECTOR:String = "DEV_INSPECTOR";
+}
+
+@:keep
+class CneFlxButton extends CneSprite {
+	public var label:FlxText = null;
+	public var onUp:{callback:Void->Void} = {callback: null};
+	public var onDown:{callback:Void->Void} = {callback: null};
+	public var onOver:{callback:Void->Void} = {callback: null};
+	public var onOut:{callback:Void->Void} = {callback: null};
+	public var status:Int = 0;
+	public var text(get, set):String;
+	var _wasOver:Bool = false;
+
+	public function new(x:Float = 0, y:Float = 0, ?text:String, ?onClick:Void->Void) {
+		super(x, y);
+		this.onUp = {callback: onClick};
+		this.onDown = {callback: null};
+		this.onOver = {callback: null};
+		this.onOut = {callback: null};
+		if (text != null && text.length > 0) {
+			label = new FlxText(x, y, 0, text, 12);
+			label.alignment = CENTER;
+		}
+	}
+
+	function get_text():String return (label != null) ? label.text : "";
+	function set_text(v:String):String {
+		if (label == null) {
+			label = new FlxText(x, y, 0, v != null ? v : "", 12);
+			label.alignment = CENTER;
+		} else {
+			label.text = (v != null) ? v : "";
+		}
+		return label.text;
+	}
+
+	override public function update(elapsed:Float) {
+		super.update(elapsed);
+		if (label != null) {
+			label.x = x + (width - label.width) * 0.5;
+			label.y = y + (height - label.height) * 0.5;
+		}
+		#if FLX_MOUSE
+		if (active && visible && FlxG.mouse != null) {
+			var cam = (cameras != null && cameras.length > 0) ? cameras[0] : camera;
+			var over = FlxG.mouse.overlaps(this, cam);
+			if (over && !_wasOver) {
+				status = 1;
+				if (onOver.callback != null) onOver.callback();
+			} else if (!over && _wasOver) {
+				status = 0;
+				if (onOut.callback != null) onOut.callback();
+			}
+			_wasOver = over;
+			if (over && FlxG.mouse.justPressed) {
+				status = 2;
+				if (onDown.callback != null) onDown.callback();
+			} else if (over && FlxG.mouse.justReleased) {
+				status = 1;
+				if (onUp.callback != null) onUp.callback();
+			}
+		}
+		#end
+	}
+
+	override public function draw() {
+		super.draw();
+		if (label != null && label.visible) {
+			label.cameras = cameras;
+			label.draw();
+		}
+	}
+
+	override public function destroy() {
+		if (label != null) { label.destroy(); label = null; }
+		super.destroy();
 	}
 }
 
@@ -5522,7 +6104,7 @@ class CneHScriptClassAlias {
 			'Math' => Math,
 			'StringTools' => CneStringTools,
 			'Reflect' => CneReflectHelper,
-			'Type' => Type,
+			'Type' => CneTypeHelper,
 			'Json' => CneJsonHelper,
 			'haxe.Json' => CneJsonHelper,
 			'Xml' => Xml,
@@ -5531,7 +6113,7 @@ class CneHScriptClassAlias {
 			'Lambda' => Lambda,
 			'StringBuf' => StringBuf,
 			'FlxG' => flixel.FlxG,
-			'FlxSprite' => flixel.FlxSprite,
+			'FlxSprite' => CneSprite,
 			'FlxBasic' => flixel.FlxBasic,
 			'FlxObject' => flixel.FlxObject,
 			'FlxCamera' => flixel.FlxCamera,
@@ -5554,6 +6136,13 @@ class CneHScriptClassAlias {
 			'FlxSignal' => CneFlxSignalHelper,
 			'FlxBackdrop' => CneBackdrop,
 			'flixel.addons.display.FlxBackdrop' => CneBackdrop,
+			'FlxSimplex' => flixel.addons.util.FlxSimplex,
+			'flixel.addons.util.FlxSimplex' => flixel.addons.util.FlxSimplex,
+			'Framerate' => CneFramerateStub,
+			'funkin.backend.system.framerate.Framerate' => CneFramerateStub,
+			'Charter' => CneCharterStub,
+			'funkin.editors.charter.Charter' => CneCharterStub,
+			'modchart.Manager' => CneModchartManager,
 			'FlxRuntimeShader' => flixel.addons.display.FlxRuntimeShader,
 			'FlxShader' => flixel.system.FlxAssets.FlxShader,
 			'ShaderFilter' => openfl.filters.ShaderFilter,
@@ -5573,6 +6162,34 @@ class CneHScriptClassAlias {
 			'FlxBarFillDirection' => CneFlxBarDirHelper,
 			'FlxCameraFollowStyle' => CneFlxCamFollowHelper,
 			'FlxKey' => CneFlxKeyHelper,
+			'flixel.input.keyboard.FlxKey' => CneFlxKeyHelper,
+			'FlxGamepadInputID' => CneFlxGamepadInputIDHelper,
+			'flixel.input.gamepad.FlxGamepadInputID' => CneFlxGamepadInputIDHelper,
+			'FlxButton' => CneFlxButton,
+			'flixel.ui.FlxButton' => CneFlxButton,
+			'Access' => CneXmlAccessHelper,
+			'haxe.xml.Access' => CneXmlAccessHelper,
+			'Control' => CneControlHelper,
+			'Controls.Control' => CneControlHelper,
+			'funkin.backend.system.Controls.Control' => CneControlHelper,
+			'ModsFolderLibrary' => CneModsFolderLibrary,
+			'funkin.backend.assets.ModsFolderLibrary' => CneModsFolderLibrary,
+			'FreeplaySonglist' => CneFreeplaySonglist,
+			'funkin.menus.FreeplayState.FreeplaySonglist' => CneFreeplaySonglist,
+			'EventManager' => CneEventManager,
+			'funkin.backend.scripting.EventManager' => CneEventManager,
+			'StrumCreationEvent' => CneStrumCreationEvent,
+			'funkin.backend.scripting.events.StrumCreationEvent' => CneStrumCreationEvent,
+			'funkin.backend.scripting.events.note.StrumCreationEvent' => CneStrumCreationEvent,
+			'DirectionAnimEvent' => CneDirectionAnimEvent,
+			'funkin.backend.scripting.events.DirectionAnimEvent' => CneDirectionAnimEvent,
+			'funkin.backend.scripting.events.character.DirectionAnimEvent' => CneDirectionAnimEvent,
+			'PlayAnimEvent' => CnePlayAnimEvent,
+			'funkin.backend.scripting.events.PlayAnimEvent' => CnePlayAnimEvent,
+			'funkin.backend.scripting.events.sprite.PlayAnimEvent' => CnePlayAnimEvent,
+			'PlayAnimContext' => CnePlayAnimContextHelper,
+			'funkin.backend.scripting.events.PlayAnimContext' => CnePlayAnimContextHelper,
+			'funkin.backend.scripting.events.sprite.PlayAnimContext' => CnePlayAnimContextHelper,
 
 			// CNE engine classes -> CNECompact mappings
 			'PlayState' => CnePlayStateProxy,
@@ -5590,6 +6207,20 @@ class CneHScriptClassAlias {
 			'Stage' => CneStage,
 			'funkin.game.Stage' => CneStage,
 			'codename.game.Stage' => CneStage,
+			'StageCharPos' => CneStageCharPos,
+			'funkin.game.StageCharPos' => CneStageCharPos,
+			'WindowUtils' => CneWindowUtils,
+			'funkin.backend.utils.WindowUtils' => CneWindowUtils,
+			'FunkinSave' => CneFunkinSave,
+			'funkin.savedata.FunkinSave' => CneFunkinSave,
+			'NdllUtil' => CneNdllUtil,
+			'funkin.backend.utils.NdllUtil' => CneNdllUtil,
+			'MusicBeatTransition' => CneMusicBeatTransition,
+			'funkin.backend.MusicBeatTransition' => CneMusicBeatTransition,
+			'TransitionType' => CneTransitionType,
+			'flixel.addons.transition.TransitionType' => CneTransitionType,
+			'FlxVideoSprite' => FlxVideoSprite,
+			'hxvlc.flixel.FlxVideoSprite' => FlxVideoSprite,
 			'StrumLine' => CneStrumLine,
 			'funkin.game.StrumLine' => CneStrumLine,
 			'codename.game.StrumLine' => CneStrumLine,
@@ -5726,6 +6357,285 @@ class CneHScriptClassAlias {
 	}
 }
 
+@:keep
+class CneTypeHelper {
+	public static function resolveClass(name:String):Dynamic {
+		var r = CneHScriptClassAlias.resolve(name);
+		if (r != null) return r;
+		return Type.resolveClass(name);
+	}
+	public static function resolveEnum(name:String):Dynamic return Type.resolveEnum(name);
+	public static function createInstance(cl:Dynamic, args:Array<Dynamic>):Dynamic return Type.createInstance(cl, args != null ? args : []);
+	public static function createEmptyInstance(cl:Dynamic):Dynamic return Type.createEmptyInstance(cl);
+	public static function getClass(o:Dynamic):Dynamic return Type.getClass(o);
+	public static function getClassName(c:Dynamic):String return Type.getClassName(c);
+	public static function getSuperClass(c:Dynamic):Dynamic return Type.getSuperClass(c);
+	public static function getEnum(o:Dynamic):Dynamic return Type.getEnum(o);
+	public static function getEnumName(e:Dynamic):String return Type.getEnumName(e);
+	public static function typeof(v:Dynamic):Dynamic return Type.typeof(v);
+	public static function enumEq(a:Dynamic, b:Dynamic):Bool return Type.enumEq(a, b);
+	public static function enumParameters(e:Dynamic):Array<Dynamic> return Type.enumParameters(e);
+	public static function enumIndex(e:Dynamic):Int return Type.enumIndex(e);
+	public static function allEnums(e:Dynamic):Array<Dynamic> return Type.allEnums(e);
+	public static function getClassFields(c:Dynamic):Array<String> return Type.getClassFields(c);
+	public static function getInstanceFields(c:Dynamic):Array<String> return Type.getInstanceFields(c);
+	public static function getEnumConstructs(e:Dynamic):Array<String> return Type.getEnumConstructs(e);
+	public static function createEnum(e:Dynamic, constr:String, ?params:Array<Dynamic>):Dynamic return Type.createEnum(e, constr, params);
+	public static function createEnumIndex(e:Dynamic, index:Int, ?params:Array<Dynamic>):Dynamic return Type.createEnumIndex(e, index, params);
+}
+
+@:keep
+class CneFramerateStub {
+	public static var debugMode:Int = 0;
+	public static var instance:Dynamic = null;
+	public static var fpsCounter:Dynamic = null;
+	public static var memoryCounter:Dynamic = null;
+	public static var codenameBuildField:Dynamic = null;
+}
+
+@:keep
+class CneCharterStub {
+	public static var startHere:Bool = false;
+	public static var startTime:Float = 0.0;
+	public static var instance:Dynamic = null;
+}
+
+@:keep
+class CneModchartManager extends flixel.FlxBasic {
+	public static var instance:CneModchartManager = null;
+
+	var _mods:Array<Map<String, Float>> = [new Map<String, Float>(), new Map<String, Float>()];
+	var _tweens:Array<{name:String, player:Int, startBeat:Float, endBeat:Float, fromVal:Float, toVal:Float, easeFn:Dynamic, started:Bool}> = [];
+	var _callbacks:Array<{beat:Float, fn:Dynamic, player:Int, fired:Bool}> = [];
+	var _hasAny:Bool = false;
+	var _hasZ:Bool = false;
+
+	public function new(?a:Dynamic, ?b:Dynamic, ?c:Dynamic) {
+		super();
+		visible = false;
+		active = true;
+		CneModchartManager.instance = this;
+	}
+
+	override public function destroy() {
+		if (CneModchartManager.instance == this)
+			CneModchartManager.instance = null;
+		_tweens.resize(0);
+		_callbacks.resize(0);
+		super.destroy();
+	}
+
+	inline function normName(name:String):String {
+		return name != null ? name.trim().toLowerCase() : '';
+	}
+
+	function shouldIgnoreDefaultReverse(key:String, val:Float):Bool {
+		if (key != 'reverse') return false;
+		var isDown:Bool = (CneSession.instance != null && CneSession.instance.downscroll);
+		return Math.abs(val - (isDown ? 1.0 : 0.0)) < 0.01;
+	}
+
+	public function addModifier(?name:String, ?player:Int = -1) {
+		var k = normName(name);
+		if (k.length == 0) return;
+		if (k == 'drunkz') _hasZ = true;
+		_hasAny = true;
+	}
+
+	public function setPercent(?name:String, ?value:Float = 0, ?player:Int = -1) {
+		var k = normName(name);
+		if (k.length == 0 || Math.isNaN(value) || shouldIgnoreDefaultReverse(k, value)) return;
+		if (k == 'drunkz' && value != 0) _hasZ = true;
+		_hasAny = true;
+		if (player == null || player < 0) {
+			_mods[0].set(k, value);
+			_mods[1].set(k, value);
+		} else if (player < _mods.length) {
+			_mods[player].set(k, value);
+		}
+	}
+
+	public function getPercent(?name:String, ?player:Int = -1):Float {
+		var k = normName(name);
+		var p:Int = (player != null && player >= 0 && player < _mods.length) ? player : 0;
+		return _mods[p].exists(k) ? _mods[p].get(k) : 0.0;
+	}
+
+	public function set(?name:String, ?beat:Float = 0, ?value:Float = 0, ?player:Int = -1) {
+		var k = normName(name);
+		if (k.length == 0 || Math.isNaN(value) || shouldIgnoreDefaultReverse(k, value)) return;
+		var b:Float = (beat != null && !Math.isNaN(beat)) ? beat : 0.0;
+		var curB:Float = Math.max(0.0, CneConductor.curBeatFloat);
+		if (b <= curB + 0.001) {
+			setPercent(k, value, player);
+		} else {
+			if (k == 'drunkz') _hasZ = true;
+			_hasAny = true;
+			_tweens.push({
+				name: k,
+				player: (player != null ? player : -1),
+				startBeat: b,
+				endBeat: b,
+				fromVal: value,
+				toVal: value,
+				easeFn: null,
+				started: false
+			});
+		}
+	}
+
+	public function ease(?name:String, ?beat:Float = 0, ?length:Float = 0, ?value:Float = 0, ?easeFn:Dynamic = null, ?player:Int = -1) {
+		var k = normName(name);
+		if (k.length == 0 || Math.isNaN(value) || shouldIgnoreDefaultReverse(k, value)) return;
+		if (k == 'drunkz' && value != 0) _hasZ = true;
+		_hasAny = true;
+		var b:Float = (beat != null && !Math.isNaN(beat)) ? beat : 0.0;
+		var len:Float = (length != null && !Math.isNaN(length) && length > 0.0) ? length : 0.001;
+		var curB:Float = Math.max(0.0, CneConductor.curBeatFloat);
+		// Mid-song calls passing beat=0 (e.g. stepHit scripts) ease smoothly from the current beat
+		var startB:Float = (curB > b + len) ? curB : b;
+		var pIdx:Int = (player != null ? player : -1);
+		var initial:Float = getPercent(k, pIdx);
+		_tweens.push({
+			name: k,
+			player: pIdx,
+			startBeat: startB,
+			endBeat: startB + len,
+			fromVal: initial,
+			toVal: value,
+			easeFn: easeFn,
+			started: false
+		});
+	}
+
+	public function queueEase(?beat:Float = 0, ?endBeat:Float = 0, ?name:String = '', ?value:Float = 0, ?easeFn:Dynamic = null, ?player:Int = -1) {
+		var b:Float = (beat != null && !Math.isNaN(beat)) ? beat : 0.0;
+		var eb:Float = (endBeat != null && !Math.isNaN(endBeat)) ? endBeat : b;
+		ease(name, b, Math.max(0.001, eb - b), value, easeFn, player);
+	}
+
+	public function queueSet(?beat:Float = 0, ?name:String = '', ?value:Float = 0, ?player:Int = -1) {
+		set(name, beat, value, player);
+	}
+
+	public function callback(?beat:Float = 0, ?fn:Dynamic = null, ?player:Int = -1) {
+		if (fn == null || !Reflect.isFunction(fn)) return;
+		_callbacks.push({
+			beat: (beat != null && !Math.isNaN(beat)) ? beat : 0.0,
+			fn: fn,
+			player: (player != null ? player : -1),
+			fired: false
+		});
+	}
+
+	override public function update(elapsed:Float) {
+		super.update(elapsed);
+		if (CneSession.instance != null && CneSession.instance.paused) return;
+		var curB:Float = Math.max(0.0, CneConductor.curBeatFloat);
+
+		if (_callbacks.length > 0) {
+			var ci = _callbacks.length - 1;
+			while (ci >= 0) {
+				var cb = _callbacks[ci];
+				if (!cb.fired && curB >= cb.beat) {
+					cb.fired = true;
+					try { Reflect.callMethod(null, cb.fn, []); } catch (_:Dynamic) {}
+					_callbacks.splice(ci, 1);
+				}
+				ci--;
+			}
+		}
+
+		if (_tweens.length > 0) {
+			var ti = 0;
+			while (ti < _tweens.length) {
+				var tw = _tweens[ti];
+				if (curB < tw.startBeat) {
+					ti++;
+					continue;
+				}
+				if (!tw.started) {
+					tw.started = true;
+					tw.fromVal = getPercent(tw.name, tw.player);
+				}
+				var dur:Float = tw.endBeat - tw.startBeat;
+				var u:Float = (dur > 0.0001) ? ((curB - tw.startBeat) / dur) : 1.0;
+				if (u < 0.0) u = 0.0;
+				if (u > 1.0) u = 1.0;
+				var e:Float = u;
+				if (tw.easeFn != null && Reflect.isFunction(tw.easeFn)) {
+					try {
+						var ev:Dynamic = Reflect.callMethod(null, tw.easeFn, [u]);
+						if (ev != null) {
+							var ef:Float = Std.parseFloat(Std.string(ev));
+							if (!Math.isNaN(ef) && Math.isFinite(ef)) e = ef;
+						}
+					} catch (_:Dynamic) {}
+				}
+				var curVal:Float = tw.fromVal + (tw.toVal - tw.fromVal) * e;
+				setPercent(tw.name, curVal, tw.player);
+				if (u >= 1.0) {
+					_tweens.splice(ti, 1);
+				} else {
+					ti++;
+				}
+			}
+		}
+	}
+
+	public function applyToNote(n:CneNote, playerIdx:Int, lane:Int, diffPx:Float, songPosMs:Float, manualDown:Bool):Void {
+		if (!_hasAny || n == null || playerIdx < 0 || playerIdx >= _mods.length) return;
+		var m = _mods[playerIdx];
+		var d:Float = m.exists('drunk') ? m.get('drunk') : 0.0;
+		var dz:Float = m.exists('drunkz') ? m.get('drunkz') : 0.0;
+		var bo:Float = m.exists('boost') ? m.get('boost') : 0.0;
+		var br:Float = m.exists('brake') ? m.get('brake') : 0.0;
+		var wv:Float = m.exists('wave') ? m.get('wave') : 0.0;
+		var tp:Float = m.exists('tipsy') ? m.get('tipsy') : 0.0;
+		if (d == 0.0 && dz == 0.0 && bo == 0.0 && br == 0.0 && wv == 0.0 && tp == 0.0) return;
+
+		var pDiff:Float = diffPx > 0.0 ? diffPx : 0.0;
+		var tSec:Float = songPosMs * 0.001;
+		var yWarp:Float = 0.0;
+
+		if (br > 0.0 && pDiff > 0.0) {
+			var bFrac:Float = Math.min(1.0, pDiff / 720.0);
+			var bPow:Float = Math.max(0.05, Math.min(4.0, 1.0 + br * 0.65));
+			yWarp += pDiff * (0.18 + 0.82 * Math.pow(bFrac, bPow)) - pDiff;
+		}
+		if (bo != 0.0 && pDiff > 0.0) {
+			var bDen:Float = Math.max(0.2, (pDiff + 600.0) / 720.0);
+			var bNew:Float = (pDiff * 1.5) / bDen;
+			var rawBo:Float = bo * (bNew - pDiff);
+			yWarp += Math.max(-pDiff * 0.65, Math.min(600.0, rawBo));
+		}
+		if (wv != 0.0 && pDiff > 0.0) {
+			var wFade:Float = Math.min(1.0, pDiff / 180.0);
+			yWarp += -wv * 55.0 * Math.sin((pDiff + 250.0) / 60.0) * wFade;
+		}
+		if (tp != 0.0) {
+			yWarp += tp * Math.cos(tSec * 1.2 + lane * 1.8) * (112.0 * 0.4);
+		}
+		if (n.updateNotesPosY && yWarp != 0.0) {
+			n.y += manualDown ? -yWarp : yWarp;
+		}
+
+		var phase:Float = tSec + lane * 0.2 + (pDiff * 10.0 / 720.0) * 0.2;
+		if (n.updateNotesPosX && d != 0.0) {
+			n.x += d * Math.cos(phase) * (112.0 * 0.5);
+		}
+		if (_hasZ && !n.isSustainNote && dz != 0.0) {
+			if (n._cneCanonicalScaleX <= 0.0) {
+				n._cneCanonicalScaleX = n.scale.x;
+				n._cneCanonicalScaleY = n.scale.y;
+			}
+			var zOff:Float = dz * Math.cos(phase) * (112.0 * 0.5);
+			var depthScale:Float = Math.max(0.70, Math.min(1.38, 1280.0 / Math.max(400.0, 1280.0 - zOff * 3.5)));
+			n.scale.set(n._cneCanonicalScaleX * depthScale, n._cneCanonicalScaleY * depthScale);
+		}
+	}
+}
+
 // hScript-friendly enum / abstract wrappers
 class CneFlxColorHelper {
 	public static inline var BLACK:Int = 0xFF000000;
@@ -5841,6 +6751,57 @@ class CneFlxCamFollowHelper {
 class CneFlxKeyHelper {
 	public static inline function fromString(s:String):Int return FlxKey.fromString(s);
 	public static inline function toString(k:Int):String return FlxKey.toStringMap.get(k);
+}
+
+@:keep
+class CneFlxGamepadInputIDHelper {
+	public static var fromStringMap(get, never):Map<String, FlxGamepadInputID>;
+	static inline function get_fromStringMap():Map<String, FlxGamepadInputID> return FlxGamepadInputID.fromStringMap;
+	public static var toStringMap(get, never):Map<FlxGamepadInputID, String>;
+	static inline function get_toStringMap():Map<FlxGamepadInputID, String> return FlxGamepadInputID.toStringMap;
+	public static inline function fromString(s:String):Int return (s != null) ? FlxGamepadInputID.fromString(s) : FlxGamepadInputID.NONE;
+	public static inline function toString(id:Int):String return FlxGamepadInputID.toStringMap.get(id);
+
+	public static inline var ANY:Int = FlxGamepadInputID.ANY;
+	public static inline var NONE:Int = FlxGamepadInputID.NONE;
+	public static inline var A:Int = FlxGamepadInputID.A;
+	public static inline var B:Int = FlxGamepadInputID.B;
+	public static inline var X:Int = FlxGamepadInputID.X;
+	public static inline var Y:Int = FlxGamepadInputID.Y;
+	public static inline var LEFT_SHOULDER:Int = FlxGamepadInputID.LEFT_SHOULDER;
+	public static inline var RIGHT_SHOULDER:Int = FlxGamepadInputID.RIGHT_SHOULDER;
+	public static inline var BACK:Int = FlxGamepadInputID.BACK;
+	public static inline var START:Int = FlxGamepadInputID.START;
+	public static inline var LEFT_STICK_CLICK:Int = FlxGamepadInputID.LEFT_STICK_CLICK;
+	public static inline var RIGHT_STICK_CLICK:Int = FlxGamepadInputID.RIGHT_STICK_CLICK;
+	public static inline var GUIDE:Int = FlxGamepadInputID.GUIDE;
+	public static inline var DPAD_UP:Int = FlxGamepadInputID.DPAD_UP;
+	public static inline var DPAD_DOWN:Int = FlxGamepadInputID.DPAD_DOWN;
+	public static inline var DPAD_LEFT:Int = FlxGamepadInputID.DPAD_LEFT;
+	public static inline var DPAD_RIGHT:Int = FlxGamepadInputID.DPAD_RIGHT;
+	public static inline var LEFT_TRIGGER_BUTTON:Int = FlxGamepadInputID.LEFT_TRIGGER_BUTTON;
+	public static inline var RIGHT_TRIGGER_BUTTON:Int = FlxGamepadInputID.RIGHT_TRIGGER_BUTTON;
+	public static inline var LEFT_TRIGGER:Int = FlxGamepadInputID.LEFT_TRIGGER;
+	public static inline var RIGHT_TRIGGER:Int = FlxGamepadInputID.RIGHT_TRIGGER;
+	public static inline var LEFT_ANALOG_STICK:Int = FlxGamepadInputID.LEFT_ANALOG_STICK;
+	public static inline var RIGHT_ANALOG_STICK:Int = FlxGamepadInputID.RIGHT_ANALOG_STICK;
+	public static inline var DPAD:Int = FlxGamepadInputID.DPAD;
+	public static inline var TILT_PITCH:Int = FlxGamepadInputID.TILT_PITCH;
+	public static inline var TILT_ROLL:Int = FlxGamepadInputID.TILT_ROLL;
+	public static inline var POINTER_X:Int = FlxGamepadInputID.POINTER_X;
+	public static inline var POINTER_Y:Int = FlxGamepadInputID.POINTER_Y;
+	public static inline var EXTRA_0:Int = FlxGamepadInputID.EXTRA_0;
+	public static inline var EXTRA_1:Int = FlxGamepadInputID.EXTRA_1;
+	public static inline var EXTRA_2:Int = FlxGamepadInputID.EXTRA_2;
+	public static inline var EXTRA_3:Int = FlxGamepadInputID.EXTRA_3;
+	public static inline var LEFT_STICK_DIGITAL_UP:Int = FlxGamepadInputID.LEFT_STICK_DIGITAL_UP;
+	public static inline var LEFT_STICK_DIGITAL_RIGHT:Int = FlxGamepadInputID.LEFT_STICK_DIGITAL_RIGHT;
+	public static inline var LEFT_STICK_DIGITAL_DOWN:Int = FlxGamepadInputID.LEFT_STICK_DIGITAL_DOWN;
+	public static inline var LEFT_STICK_DIGITAL_LEFT:Int = FlxGamepadInputID.LEFT_STICK_DIGITAL_LEFT;
+	public static inline var RIGHT_STICK_DIGITAL_UP:Int = FlxGamepadInputID.RIGHT_STICK_DIGITAL_UP;
+	public static inline var RIGHT_STICK_DIGITAL_RIGHT:Int = FlxGamepadInputID.RIGHT_STICK_DIGITAL_RIGHT;
+	public static inline var RIGHT_STICK_DIGITAL_DOWN:Int = FlxGamepadInputID.RIGHT_STICK_DIGITAL_DOWN;
+	public static inline var RIGHT_STICK_DIGITAL_LEFT:Int = FlxGamepadInputID.RIGHT_STICK_DIGITAL_LEFT;
 }
 
 class CneJsonHelper {
@@ -6213,6 +7174,11 @@ class CneInterp extends Interp {
 				if (val != null || id == 'stage' || id == 'gf' || id == 'dad' || id == 'boyfriend')
 					return val;
 			} catch (_:Dynamic) {}
+			if (Std.isOfType(target, CneSession)) {
+				var sessSpr:CneSession = cast target;
+				if (sessSpr.stage != null && sessSpr.stage.stageSprites != null && sessSpr.stage.stageSprites.exists(id))
+					return sessSpr.stage.stageSprites.get(id);
+			}
 		}
 
 		// try imported scripted class module-level functions/vars
@@ -6235,11 +7201,44 @@ class CneInterp extends Interp {
 		if (o == flixel.FlxG && f == 'game') return gameProxy;
 		if (o == flixel.FlxG && f == 'save') return CneOptions.save;
 
+		if (Std.isOfType(o, flixel.math.FlxPoint.FlxBasePoint)) {
+			if (f == 'copyFrom' || f == 'copyFromFlash') {
+				return function(p:Dynamic):Dynamic {
+					if (p != null) {
+						var pt:flixel.math.FlxPoint.FlxBasePoint = cast o;
+						pt.set(p.x, p.y);
+					}
+					return o;
+				};
+			}
+			if (f == 'copyTo') {
+				return function(?p:Dynamic):Dynamic {
+					var pt:flixel.math.FlxPoint.FlxBasePoint = cast o;
+					var out:flixel.math.FlxPoint.FlxBasePoint = (p != null) ? cast p : flixel.math.FlxPoint.get();
+					out.set(pt.x, pt.y);
+					return out;
+				};
+			}
+			if (f == 'copyToFlash') {
+				return function(?p:Dynamic):Dynamic {
+					var pt:flixel.math.FlxPoint.FlxBasePoint = cast o;
+					var out:openfl.geom.Point = (p != null) ? cast p : new openfl.geom.Point();
+					out.setTo(pt.x, pt.y);
+					return out;
+				};
+			}
+		}
+
 		if (Std.isOfType(o, CneSaveDataProxy)) {
 			if (f == 'flush') return function() CneOptions.saveSettings();
 			if (f == 'data') return o;
 			return cast(o, CneSaveDataProxy).getProp(f);
 		}
+		#if VIDEOS_ALLOWED
+		if (f == 'mute' && Std.isOfType(o, hxvlc.openfl.Video)) {
+			return cast(o, hxvlc.openfl.Video).volume <= 0;
+		}
+		#end
 		if (Std.isOfType(o, CneScriptedClassStaticProxy)) {
 			return cast(o, CneScriptedClassStaticProxy).getStaticField(f);
 		}
@@ -6413,6 +7412,12 @@ class CneInterp extends Interp {
 		if (Std.isOfType(o, flixel.text.FlxText) && f == 'alignment' && Std.isOfType(v, String)) {
 			v = cast(v, String).toLowerCase();
 		}
+		#if VIDEOS_ALLOWED
+		if (f == 'mute' && Std.isOfType(o, hxvlc.openfl.Video)) {
+			cast(o, hxvlc.openfl.Video).volume = (v == true) ? 0 : 100;
+			return (v == true);
+		}
+		#end
 		if (Std.isOfType(o, CneShader)) {
 			if (f == 'glFragmentSource' || f == 'glVertexSource' || f == 'precisionHint'
 				|| f == 'fragmentPrefix' || f == 'vertexPrefix') {
@@ -6835,6 +7840,74 @@ class CneInterp extends Interp {
 			if (o == flixel.FlxG.cameras && args.length >= 1 && Std.isOfType(args[0], flixel.FlxCamera)) {
 				var cam:flixel.FlxCamera = cast args[0];
 				if (cam.flashSprite == null) return cam;
+				if (f == 'insert' && args.length >= 2) {
+					var targetIdx:Int = Std.int(args[1]);
+					var isDef:Bool = (args.length >= 3 && args[2] == true);
+					var list = flixel.FlxG.cameras.list;
+					if (targetIdx < 0) targetIdx = 0;
+					if (targetIdx > list.length) targetIdx = list.length;
+					if (list.contains(cam)) flixel.FlxG.cameras.remove(cam, false);
+					if (targetIdx >= list.length) {
+						return flixel.FlxG.cameras.add(cam, isDef);
+					}
+					var tail:Array<flixel.FlxCamera> = [];
+					var tailDefs:Array<Bool> = [];
+					for (ti in targetIdx...list.length) {
+						var tc = list[ti];
+						tail.push(tc);
+						tailDefs.push(@:privateAccess (flixel.FlxG.cameras.defaults != null && flixel.FlxG.cameras.defaults.contains(tc)));
+					}
+					for (tc in tail) flixel.FlxG.cameras.remove(tc, false);
+					flixel.FlxG.cameras.add(cam, isDef);
+					for (ti in 0...tail.length) flixel.FlxG.cameras.add(tail[ti], tailDefs[ti]);
+					return cam;
+				}
+			}
+		}
+		if (o == flixel.FlxG.random && args != null && args.length >= 1) {
+			if (f == 'getObject') {
+				if (Std.isOfType(args[0], Array)) {
+					var arr:Array<Dynamic> = cast args[0];
+					if (arr == null || arr.length == 0) return null;
+					var startIdx:Int = (args.length >= 3 && args[2] != null) ? Std.int(args[2]) : 0;
+					var endIdx:Int = (args.length >= 4 && args[3] != null) ? Std.int(args[3]) : (arr.length - 1);
+					if (startIdx < 0) startIdx = 0;
+					if (endIdx >= arr.length) endIdx = arr.length - 1;
+					if (endIdx < startIdx) return null;
+					var weights:Array<Dynamic> = (args.length >= 2 && Std.isOfType(args[1], Array)) ? cast args[1] : null;
+					if (weights != null && weights.length > 0) {
+						var total:Float = 0.0;
+						for (wi in startIdx...endIdx + 1) {
+							var wf:Float = (wi < weights.length && weights[wi] != null) ? Std.parseFloat(Std.string(weights[wi])) : 0.0;
+							if (!Math.isNaN(wf) && wf > 0) total += wf;
+						}
+						if (total > 0.0) {
+							var pick:Float = flixel.FlxG.random.float(0.0, total);
+							var acc:Float = 0.0;
+							for (wi in startIdx...endIdx + 1) {
+								var wf:Float = (wi < weights.length && weights[wi] != null) ? Std.parseFloat(Std.string(weights[wi])) : 0.0;
+								if (!Math.isNaN(wf) && wf > 0) acc += wf;
+								if (pick <= acc) return arr[wi];
+							}
+						}
+					}
+					return arr[flixel.FlxG.random.int(startIdx, endIdx)];
+				}
+			} else if (f == 'shuffle') {
+				if (Std.isOfType(args[0], Array)) {
+					var arr:Array<Dynamic> = cast args[0];
+					if (arr != null && arr.length > 1) {
+						var idx:Int = arr.length - 1;
+						while (idx > 0) {
+							var j:Int = flixel.FlxG.random.int(0, idx);
+							var tmp:Dynamic = arr[idx];
+							arr[idx] = arr[j];
+							arr[j] = tmp;
+							idx--;
+						}
+					}
+					return null;
+				}
 			}
 		}
 		if (o == haxe.Json || o == CneJsonHelper) {
@@ -7083,7 +8156,7 @@ class CneHScript {
 			trace('[CNE:' + fileName + '] ' + args.map(Std.string).join(', '));
 		}));
 		interp.variables.set('FlxG', flixel.FlxG);
-		interp.variables.set('FlxSprite', flixel.FlxSprite);
+		interp.variables.set('FlxSprite', CneSprite);
 		interp.variables.set('FunkinSprite', CneSprite);
 		interp.variables.set('FunkinText', CneText);
 		interp.variables.set('CustomShader', CneCustomShader);
@@ -7113,6 +8186,13 @@ class CneHScript {
 		interp.variables.set('BlendMode', CneBlendModeHelper);
 		interp.variables.set('Character', CneCharacter);
 		interp.variables.set('Stage', CneStage);
+		interp.variables.set('StageCharPos', CneStageCharPos);
+		interp.variables.set('WindowUtils', CneWindowUtils);
+		interp.variables.set('FunkinSave', CneFunkinSave);
+		interp.variables.set('NdllUtil', CneNdllUtil);
+		interp.variables.set('MusicBeatTransition', CneMusicBeatTransition);
+		interp.variables.set('TransitionType', CneTransitionType);
+		interp.variables.set('FlxVideoSprite', FlxVideoSprite);
 		interp.variables.set('Note', CneNote);
 		interp.variables.set('Strum', CneStrum);
 		interp.variables.set('StrumLine', CneStrumLine);
@@ -7336,9 +8416,10 @@ class CneHScript {
 		s = evalPreprocessor(s, defines);
 		// 1b. rewrite JSON-style quoted object keys { "key": val } for strict parsers
 		s = rewriteQuotedObjectKeys(s);
-		// 1c. rewrite Haxe 4 for (k => v in col) and <expr> is <Type> before line modifier cleanup
+		// 1c. rewrite Haxe 4 for (k => v in col), <expr> is <Type>, and bare `cast expr` before line modifier cleanup
 		s = rewriteForKeyValueLoops(s);
 		s = rewriteIsOperator(s);
+		s = rewriteBareCast(s);
 
 		// strip package...; and rewrite CNE wildcard import x.y.*; / modifiers
 		var lines:Array<String> = s.split('\n');
@@ -7908,6 +8989,53 @@ class CneHScript {
 		out.add(outStr.substr(writtenUpTo));
 		return out.toString();
 	}
+	static function rewriteBareCast(src:String):String {
+		if (src == null || (src.indexOf('cast') < 0 && src.indexOf('continue') < 0 && src.indexOf('break') < 0))
+			return src;
+		var out = new StringBuf();
+		var i = 0;
+		var len = src.length;
+		while (i < len) {
+			var ch = src.charAt(i);
+			if (ch == '/' && i + 1 < len && (src.charAt(i + 1) == '/' || src.charAt(i + 1) == '*')) {
+				var end = skipComment(src, i);
+				out.add(src.substring(i, end));
+				i = end;
+				continue;
+			}
+			if (ch == '"' || ch == "'") {
+				var end = skipStringLit(src, i);
+				out.add(src.substring(i, end));
+				i = end;
+				continue;
+			}
+			var prevIsWord = (i > 0 && isWordChar(src.charAt(i - 1)));
+			if (!prevIsWord && ch == 'c' && i + 5 <= len && src.substr(i, 4) == 'cast' && !isWordChar(src.charAt(i + 4))) {
+				var j = i + 4;
+				while (j < len && (src.charAt(j) == ' ' || src.charAt(j) == '\t' || src.charAt(j) == '\r')) j++;
+				if (j > i + 4 && j < len && src.charAt(j) != '(' && src.charAt(j) != ';' && src.charAt(j) != '\n' && isWordChar(src.charAt(j))) {
+					// Bare Haxe `cast expr` -> drop `cast ` so hscript parses the expression
+					i = j;
+					continue;
+				}
+			}
+			if (!prevIsWord && ((ch == 'c' && i + 8 <= len && src.substr(i, 8) == 'continue' && (i + 8 == len || !isWordChar(src.charAt(i + 8))))
+				|| (ch == 'b' && i + 5 <= len && src.substr(i, 5) == 'break' && (i + 5 == len || !isWordChar(src.charAt(i + 5)))))) {
+				var kwLen = (ch == 'c') ? 8 : 5;
+				var j = i + kwLen;
+				while (j < len && (src.charAt(j) == ' ' || src.charAt(j) == '\t' || src.charAt(j) == '\r' || src.charAt(j) == '\n')) j++;
+				if (j + 4 <= len && src.substr(j, 4) == 'else' && (j + 4 == len || !isWordChar(src.charAt(j + 4)))) {
+					out.add(src.substr(i, kwLen));
+					out.add(';');
+					i += kwLen;
+					continue;
+				}
+			}
+			out.add(ch);
+			i++;
+		}
+		return out.toString();
+	}
 }
 
 class CneMultiThreadedScript extends CneHScript {
@@ -7963,6 +9091,44 @@ class CneScriptPack {
 	public function load() {
 		for (s in scripts) if (s != null && s.active) s.load();
 		invalidateCache();
+	}
+
+	public function contains(path:String):Bool {
+		if (path == null) return false;
+		for (s in scripts) if (s != null && s.path == path) return true;
+		return false;
+	}
+
+	public function getByPath(name:String):CneHScript {
+		if (name == null) return null;
+		for (s in scripts) if (s != null && s.path == name) return s;
+		return null;
+	}
+
+	public function getByName(name:String):CneHScript {
+		if (name == null) return null;
+		for (s in scripts) if (s != null && s.fileName == name) return s;
+		return null;
+	}
+
+	public function get(val:String):Dynamic {
+		if (val == null) return null;
+		for (s in scripts) {
+			if (s == null) continue;
+			var v = s.get(val);
+			if (v != null) return v;
+		}
+		if (publicVariables != null && publicVariables.exists(val))
+			return publicVariables.get(val);
+		return null;
+	}
+
+	public function set(val:String, value:Dynamic) {
+		if (val == null) return;
+		if (publicVariables != null) publicVariables.set(val, value);
+		for (s in scripts) {
+			if (s != null) s.set(val, value);
+		}
 	}
 
 	public static var traceCallsOnce:Bool = false;
@@ -8041,11 +9207,6 @@ class CneScriptPack {
 			}
 		}
 		return ev;
-	}
-
-	public function getByPath(path:String):CneHScript {
-		for (s in scripts) if (s != null && s.path == path) return s;
-		return null;
 	}
 
 	public function destroy() {
@@ -8171,6 +9332,17 @@ class CneScriptedClassManager {
 			var shortKey = norm.split('/').pop();
 			if (shortKey != null && shortKey.length > 0)
 				list = fileToClasses.get(shortKey);
+		}
+		if (list == null) {
+			var lowNorm = norm.toLowerCase();
+			var lowShort = lowNorm.split('/').pop();
+			for (k => v in fileToClasses) {
+				var lk = k.toLowerCase();
+				if (lk == lowNorm || (lowShort != null && lowShort.length > 0 && lk == lowShort)) {
+					list = v;
+					break;
+				}
+			}
 		}
 		if (list == null || list.length == 0) return null;
 		var first:Dynamic = null;
@@ -9199,8 +10371,8 @@ class CneStrum extends CneSprite {
 	@:keep public function getScrollSpeed(?note:CneNote):Float {
 		var slSpd:Null<Float> = (strumLine != null) ? strumLine.getOwnScrollSpeed() : null;
 		if (CneSession.instance != null && CneSession.instance.isOnlineModchartLocked()) {
-			var baseSpd:Float = (slSpd != null && slSpd > 0) ? slSpd : (CneSession.instance.scrollSpeed > 0 ? CneSession.instance.scrollSpeed : 2.0);
-			return Math.max(0.5, Math.abs(baseSpd));
+			var sharedSpd:Float = (CneSession.instance.scrollSpeed > 0) ? CneSession.instance.scrollSpeed : 2.0;
+			return Math.max(0.5, Math.abs(sharedSpd));
 		}
 		var spd:Float = (note != null && note.scrollSpeed != null) ? note.scrollSpeed
 			: (this.scrollSpeed != null ? this.scrollSpeed
@@ -9304,6 +10476,9 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 	private var _scrollSpeed:Null<Float> = null;
 	public var scrollSpeed(get, set):Float;
 	@:keep function get_scrollSpeed():Float {
+		if (CneSession.instance != null && CneSession.instance.isOnlineModchartLocked()) {
+			return (CneSession.instance.scrollSpeed > 0) ? CneSession.instance.scrollSpeed : 2.0;
+		}
 		if (_scrollSpeed != null && _scrollSpeed > 0) return _scrollSpeed;
 		return (CneSession.instance != null && CneSession.instance.scrollSpeed > 0) ? CneSession.instance.scrollSpeed : 2.0;
 	}
@@ -9644,6 +10819,7 @@ class CneSplashGroup extends FlxTypedGroup<CneSprite> {
 	var _hasXmlDefs:Bool = false;
 	var _cachedFrames:FlxFramesCollection = null;
 	var _cachedFramesTried:Bool = false;
+	var _cachedUsesPsychRgb:Bool = false;
 
 	public function new(?splashName:String) {
 		super();
@@ -9709,9 +10885,17 @@ class CneSplashGroup extends FlxTypedGroup<CneSprite> {
 		if (framesCol == null || !Paths.isGraphicValid(framesCol.parent)) {
 			if (!_cachedFramesTried || framesCol != null) {
 				_cachedFramesTried = true;
+				_cachedUsesPsychRgb = false;
 				framesCol = CnePaths.getFrames(_spritePath);
 				if (framesCol == null) framesCol = CnePaths.getFrames('game/splashes/default');
-				if (framesCol == null) framesCol = Paths.getSparrowAtlas('noteSplashes/noteSplashes');
+				if (framesCol == null) {
+					framesCol = Paths.getSparrowAtlas('noteSplashes/noteSplashes');
+					if (framesCol != null) _cachedUsesPsychRgb = true;
+				} else {
+					var resSpPath:String = CneAssets.getPath(CnePaths.image(_spritePath));
+					if (resSpPath != null && resSpPath.indexOf('noteSplashes/noteSplashes') >= 0)
+						_cachedUsesPsychRgb = true;
+				}
 				_cachedFrames = framesCol;
 			} else {
 				framesCol = null;
@@ -9721,6 +10905,12 @@ class CneSplashGroup extends FlxTypedGroup<CneSprite> {
 			spr.kill();
 			return null;
 		}
+		var pat = (strum.strumLine != null) ? CneMultiKey.getPatternForCount(strum.strumLine.keyCount) : [0, 1, 2, 3];
+		var dir = pat[strum.ID % pat.length] % 4;
+		if (_cachedUsesPsychRgb && (ClientPrefs.data == null || !ClientPrefs.data.disableSplashRGB))
+			spr.shader = CneMultiKey.getPsychNoteRGBPalette(dir).shader;
+		else
+			spr.shader = null;
 		if (spr.frames != framesCol) spr.frames = framesCol;
 		if (strum.cameras != null && strum.cameras.length > 0 && (spr.cameras == null || spr.cameras.length == 0 || spr.cameras[0] != strum.cameras[0]))
 			spr.cameras = strum.cameras.copy();
@@ -9756,20 +10946,29 @@ class CneSplashGroup extends FlxTypedGroup<CneSprite> {
 			}
 		}
 		if (!played) {
-			var pat = (strum.strumLine != null) ? CneMultiKey.getPatternForCount(strum.strumLine.keyCount) : [0, 1, 2, 3];
-			var dir = pat[strum.ID % pat.length] % 4;
 			var col = CneMultiKey.COLOR_NAMES[dir];
 			var dirNm = CneMultiKey.ANIM_NAMES[dir];
-			var aKey = 'fb_' + dir;
-			if (spr.animation.getByName(aKey) == null) {
-				for (pfx in ['note splash ' + dirNm + '0', 'note splash ' + col + ' 1', 'note splash 1 ' + col]) {
-					spr.animation.addByPrefix(aKey, pfx, 24, false);
-					if (spr.animation.getByName(aKey) != null) break;
+			var aKey1 = 'fb_' + dir + '_1';
+			var aKey2 = 'fb_' + dir + '_2';
+			if (spr.animation.getByName(aKey1) == null) {
+				for (pfx in ['note splash ' + dirNm + '0', 'note splash ' + col + ' 1', 'note splash 1 ' + col, 'note impact 1 ' + col]) {
+					spr.animation.addByPrefix(aKey1, pfx, 24, false);
+					if (spr.animation.getByName(aKey1) != null) break;
 				}
+				if (spr.animation.getByName(aKey1) != null) spr.addOffset(aKey1, 0, 0);
 			}
-			if (spr.animation.getByName(aKey) != null) {
-				spr.addOffset(aKey, 0, 0);
-				spr.playAnim(aKey, true);
+			if (spr.animation.getByName(aKey2) == null) {
+				for (pfx in ['note splash ' + col + ' 2', 'note splash 2 ' + col, 'note impact 2 ' + col]) {
+					spr.animation.addByPrefix(aKey2, pfx, 24, false);
+					if (spr.animation.getByName(aKey2) != null) break;
+				}
+				if (spr.animation.getByName(aKey2) != null) spr.addOffset(aKey2, 0, 0);
+			}
+			var has1 = (spr.animation.getByName(aKey1) != null);
+			var has2 = (spr.animation.getByName(aKey2) != null);
+			if (has1 || has2) {
+				var pickKey = (has1 && has2) ? (FlxG.random.bool(50) ? aKey1 : aKey2) : (has1 ? aKey1 : aKey2);
+				spr.playAnim(pickKey, true);
 				played = (spr.animation.curAnim != null);
 			}
 		}
@@ -10101,6 +11300,20 @@ class CneCharacter extends CneSprite {
 	var _skinCamBaseRelY:Float = 0.0;
 	var _hasSkinCamFocus:Bool = false;
 	var _skinLipOverlay:FlxSprite = null;
+	var _missRgbTween:FlxTween = null;
+
+	function clearMissTint() {
+		if (_missRgbTween != null) {
+			_missRgbTween.cancel();
+			_missRgbTween = null;
+			var vt:FlxSprite = (onlineSkinDelegate != null) ? onlineSkinDelegate : this;
+			if (vt != null) {
+				vt.color = FlxColor.WHITE;
+				if (vt.animation != null && vt.animation.curAnim != null)
+					vt.animation.curAnim.resume();
+			}
+		}
+	}
 
 	public inline function syncGlobalOffset() {
 		if (globalOffset == null) return;
@@ -10679,6 +11892,7 @@ class CneCharacter extends CneSprite {
 						if (this.frames != null && Paths.isGraphicValid(this.frames.parent))
 							cachedFrames.set(cfKey, this.frames);
 					}
+					if (!xml.has.centercam) centeredCamera = (animateAtlas == null);
 
 					for (node in xml.nodes.anim) {
 						CneXMLUtil.addXMLAnimation(this, node, node.has.loop && node.att.loop == 'true');
@@ -10755,6 +11969,7 @@ class CneCharacter extends CneSprite {
 	}
 
 	override public function dance(?force:Bool = false) {
+		clearMissTint();
 		if (onlineSkinDelegate != null) {
 			onlineSkinDelegate.idleSuffix = (idleSuffix != null) ? idleSuffix : '';
 			onlineSkinDelegate.dance(force == true);
@@ -10802,6 +12017,7 @@ class CneCharacter extends CneSprite {
 	}
 
 	public function sing(dir:Int, ?suffix:String = "", ?context:String = "SING", ?force:Bool = true) {
+		clearMissTint();
 		var anims = ['singLEFT', 'singDOWN', 'singUP', 'singRIGHT'];
 		var dIdx = dir % 4;
 		if (dIdx < 0) dIdx += 4;
@@ -10821,6 +12037,7 @@ class CneCharacter extends CneSprite {
 		var isMiss = (context == 1 || (context != null && Std.string(context).toUpperCase() == 'MISS'));
 		var ctxStr = isMiss ? 'MISS' : (context != null ? Std.string(context) : 'SING');
 		if (isMiss) {
+			clearMissTint();
 			var cands = [anims[dIdx] + suf + 'miss', anims[dIdx] + 'miss' + suf, anims[dIdx] + 'miss', anims[dIdx] + '-miss'];
 			for (c in cands) {
 				if (hasAnim(c)) {
@@ -10830,9 +12047,34 @@ class CneCharacter extends CneSprite {
 					return;
 				}
 			}
-			// do not reset holdTimer for missing miss anims if none exist, still mark context
-			lastHit = CneConductor.songPosition;
-			lastAnimContext = ctxStr;
+			// Simulate miss when no miss animation exists (play sing anim, brief tint + fade back) without leaving character frozen
+			var simSing = anims[dIdx] + suf;
+			if (!hasAnim(simSing)) simSing = anims[dIdx];
+			if (hasAnim(simSing)) {
+				playAnim(simSing, force != false, ctxStr);
+				var vt:FlxSprite = (onlineSkinDelegate != null) ? onlineSkinDelegate : this;
+				if (vt != null) {
+					var isAtlas = (onlineSkinDelegate != null) ? onlineSkinDelegate.isAnimateAtlas : (animateAtlas != null);
+					if (!isAtlas && vt.animation != null && vt.animation.curAnim != null)
+						vt.animation.curAnim.pause();
+					vt.color = 0x7264A8;
+					_missRgbTween = FlxTween.num(0.0, 1.0, 0.35, {
+						onComplete: function(_) {
+							_missRgbTween = null;
+							if (vt != null && vt.exists) {
+								vt.color = FlxColor.WHITE;
+								if (vt.animation != null && vt.animation.curAnim != null)
+									vt.animation.curAnim.resume();
+							}
+						}
+					}, function(t:Float) {
+						if (vt != null && vt.exists)
+							vt.color = FlxColor.interpolate(0xFF7264A8, 0xFFFFFFFF, t) & 0x00FFFFFF;
+					});
+				}
+				lastHit = CneConductor.songPosition;
+				lastAnimContext = ctxStr;
+			}
 			return;
 		}
 		sing(dIdx, suf, ctxStr, force != false);
@@ -10850,6 +12092,7 @@ class CneCharacter extends CneSprite {
 	}
 
 	override public function destroy() {
+		clearMissTint();
 		if (_skinLipOverlay != null) {
 			try { _skinLipOverlay.destroy(); } catch (_:Dynamic) {}
 			_skinLipOverlay = null;
@@ -11085,6 +12328,8 @@ class CneStage extends FlxBasic {
 										var cx = acc.has.x ? Std.parseFloat(acc.att.x) : sess.comboGroup.x;
 										var cy = acc.has.y ? Std.parseFloat(acc.att.y) : sess.comboGroup.y;
 										sess.comboGroup.setPosition(Math.isNaN(cx) ? sess.comboGroup.x : cx, Math.isNaN(cy) ? sess.comboGroup.y : cy);
+										if ((acc.has.x || acc.has.y) && sess.camGame != null)
+											sess.comboGroup.cameras = [sess.camGame];
 										state.add(sess.comboGroup);
 									}
 							}
@@ -11252,8 +12497,19 @@ class CneSession {
 	public var vocals:FlxSound = null;
 	public var events:Array<CneChartEvent> = [];
 	public var ratingManager:CneRatingManager = new CneRatingManager();
-	public var curRating:CneComboRating = new CneComboRating();
-	public var comboRatings:Array<CneComboRating> = [];
+	public var curRating:CneComboRating = new CneComboRating("[N/A]", 0.0, 0xFF888888);
+	public var comboRatings:Array<CneComboRating> = [
+		new CneComboRating("F", 0.0, 0xFFFF4444),
+		new CneComboRating("E", 0.5, 0xFFFF8844),
+		new CneComboRating("D", 0.7, 0xFFFFAA44),
+		new CneComboRating("C", 0.8, 0xFFFFFF44),
+		new CneComboRating("B", 0.85, 0xFFAAFF44),
+		new CneComboRating("A", 0.9, 0xFF88FF44),
+		new CneComboRating("S", 0.95, 0xFF44FFFF),
+		new CneComboRating("S++", 1.0, 0xFF44FFFF)
+	];
+	var _defaultNAComboRating:CneComboRating = new CneComboRating("[N/A]", 0.0, 0xFF888888);
+	var _accFormat:flixel.text.FlxText.FlxTextFormat = null;
 	public var hitWindow:Int = 180;
 
 	public var combo:Int = 0;
@@ -11502,7 +12758,8 @@ class CneSession {
 		CneGlobalScript.call('preStateCreate', []);
 
 		comboGroup = new CneComboGroup(FlxG.width * 0.55, (FlxG.height * 0.5) - 60);
-		if (camGame != null) comboGroup.cameras = [camGame];
+		if (camHUD != null) comboGroup.cameras = [camHUD];
+		else if (camGame != null) comboGroup.cameras = [camGame];
 		if (isNotesOnlyMode()) comboGroup.visible = false;
 
 		var stageName = (SONG != null && SONG.stage != null) ? SONG.stage : "stage";
@@ -12069,8 +13326,8 @@ class CneSession {
 						var camUnplayable:Bool = (activeCam != null) && (!activeCam.visible || activeCam.alpha < 0.08
 							|| Math.abs(activeCam.x) > hudW * 0.85 || Math.abs(activeCam.y) > FlxG.height * 0.85);
 						if (outX || outY) anyExtremeOffscreen = true;
-						if (cfg.isLocal && (hidden || outX || outY)) anySevereLocalHidden = true;
-						if (cfg.isLocal && hasLiveNote && outX && hidden) localSabotagedImmediate = true;
+						if (cfg.isLocal && (hidden || outX || outY || camUnplayable)) anySevereLocalHidden = true;
+						if (cfg.isLocal && hasLiveNote && ((outX && hidden) || camUnplayable)) localSabotagedImmediate = true;
 						if (outX || outY || hidden || camUnplayable) {
 							anyUnplayable = true;
 							break;
@@ -12087,7 +13344,7 @@ class CneSession {
 					triggerOnlineFairPlayLock();
 				} else if (anyUnplayable) {
 					_onlineModchartBadTimer += elapsed;
-					var lockThresh:Float = anySevereLocalHidden ? 0.85 : 2.2;
+					var lockThresh:Float = anySevereLocalHidden ? 0.42 : 1.25;
 					if (_onlineModchartBadTimer >= lockThresh)
 						triggerOnlineFairPlayLock();
 				} else if (_onlineModchartBadTimer > 0.0) {
@@ -12159,6 +13416,8 @@ class CneSession {
 				camHUD.x = _onlineHudStartX * (1.0 - ease);
 				camHUD.y = _onlineHudStartY * (1.0 - ease);
 			} else {
+				if (!camHUD.visible || Math.abs(camHUD.alpha - 1.0) > 0.05)
+					FlxTween.cancelTweensOf(camHUD);
 				camHUD.alpha = 1.0;
 				camHUD.angle = 0.0;
 				camHUD.x = 0.0;
@@ -12536,23 +13795,24 @@ class CneSession {
 		iconArray = [iconP1, iconP2];
 
 		var fontPath = Paths.font('vcr.ttf');
-		var statFieldW = Std.int(Math.max(180, (healthBarBG.width - 100) * 0.45));
-		scoreTxt = new CneText(healthBarBG.x + 50, healthBarBG.y + 30, Std.int(healthBarBG.width - 100), "Score:0", 16);
+		var statFieldW = Std.int(healthBarBG.width - 100);
+		scoreTxt = new CneText(healthBarBG.x + 50, healthBarBG.y + 30, statFieldW, "Score:0", 16);
 		scoreTxt.setFormat(fontPath, 16, FlxColor.WHITE, RIGHT, OUTLINE, FlxColor.BLACK);
 		scoreTxt.borderSize = 1.25;
 		scoreTxt.cameras = [camHUD];
 		add(scoreTxt);
 
-		missesTxt = new CneText(healthBarBG.x + 50, healthBarBG.y + 30, Std.int(healthBarBG.width - 100), "Misses:0", 16);
+		missesTxt = new CneText(healthBarBG.x + 50, healthBarBG.y + 30, statFieldW, "Misses:0", 16);
 		missesTxt.setFormat(fontPath, 16, FlxColor.WHITE, CENTER, OUTLINE, FlxColor.BLACK);
 		missesTxt.borderSize = 1.25;
 		missesTxt.cameras = [camHUD];
 		add(missesTxt);
 
-		accuracyTxt = new CneText(healthBarBG.x + 50, healthBarBG.y + 30, statFieldW, "Accuracy:0%", 16);
+		accuracyTxt = new CneText(healthBarBG.x + 50, healthBarBG.y + 30, statFieldW, "Accuracy:-% - [N/A]", 16);
 		accuracyTxt.setFormat(fontPath, 16, FlxColor.WHITE, LEFT, OUTLINE, FlxColor.BLACK);
 		accuracyTxt.borderSize = 1.25;
 		accuracyTxt.cameras = [camHUD];
+		_accFormat = null;
 		add(accuracyTxt);
 
 		updateHealthBarUI(0.0);
@@ -12701,7 +13961,7 @@ class CneSession {
 		if (camFollow != null && camFollowPos != null) camFollowPos.setPosition(camFollow.x, camFollow.y);
 		if (camGame != null && camFollow != null) {
 			camGame.focusOn(camFollow.getPosition());
-			camGame.snapToTarget();
+			if (camGame.target != null) camGame.snapToTarget();
 		}
 		updateHealthBarUI(0.0);
 		initOnlineIfActive();
@@ -13918,7 +15178,8 @@ class CneSession {
 		var manualDown = downscroll && !camDown;
 		var hasScriptNoteUpdate:Bool = (scripts != null && scripts.hasFunction('onNoteUpdate'));
 
-		for (sl in strumLines.members) {
+		for (slIdx in 0...strumLines.members.length) {
+			var sl = strumLines.members[slIdx];
 			if (sl == null || sl.notes == null || sl.members == null || sl.members.length == 0) continue;
 			var hasSlNoteUpdate:Bool = hasScriptNoteUpdate || (sl.onNoteUpdate != null && sl.onNoteUpdate.listeners.length > 0);
 			var noteLimitMs:Float = (sl.notes.limit > 0.0 ? sl.notes.limit : 2000.0);
@@ -13984,6 +15245,9 @@ class CneSession {
 								n.y = baseY + (manualDown ? -dist : dist);
 							}
 						}
+					}
+					if (CneModchartManager.instance != null && !isOnlineModchartLocked()) {
+						CneModchartManager.instance.applyToNote(n, slIdx, n.noteData % sl.members.length, diff * 0.45 * Math.abs(speed), CneConductor.songPosition, manualDown);
 					}
 					// continuous sustain clipping at strum center line (smooth V-Slice/FNF hold drain)
 					var fullyClipped = false;
@@ -14507,11 +15771,19 @@ class CneSession {
 		spr.visible = true;
 		spr.scale.set(scale, scale);
 		spr.updateHitbox();
-		spr.acceleration.set(0, 550);
-		spr.velocity.set(-FlxG.random.int(0, 10), -FlxG.random.int(140, 175));
 		if (comboGroup.cameras != null && comboGroup.cameras.length > 0 && (spr.cameras == null || spr.cameras.length == 0 || spr.cameras[0] != comboGroup.cameras[0]))
 			spr.cameras = comboGroup.cameras;
-		spr.setPosition(comboGroup.x - 40, comboGroup.y - 60);
+		var cam = (comboGroup.cameras != null && comboGroup.cameras.length > 0) ? comboGroup.cameras[0] : null;
+		var isFlippedHud = (cam != null && Std.isOfType(cam, CneHudCamera) && cast(cam, CneHudCamera).downscroll);
+		if (isFlippedHud) {
+			spr.acceleration.set(0, -550);
+			spr.velocity.set(-FlxG.random.int(0, 10), FlxG.random.int(140, 175));
+			spr.setPosition(comboGroup.x - 40, FlxG.height - (comboGroup.y - 60) - spr.height);
+		} else {
+			spr.acceleration.set(0, 550);
+			spr.velocity.set(-FlxG.random.int(0, 10), -FlxG.random.int(140, 175));
+			spr.setPosition(comboGroup.x - 40, comboGroup.y - 60);
+		}
 		FlxTween.tween(spr, {alpha: 0}, 0.2, {
 			startDelay: CneConductor.crochet * 0.001,
 			onComplete: function(_) { spr.kill(); }
@@ -14534,11 +15806,19 @@ class CneSession {
 			numSpr.visible = true;
 			numSpr.scale.set(scale, scale);
 			numSpr.updateHitbox();
-			numSpr.acceleration.set(0, FlxG.random.int(200, 300));
-			numSpr.velocity.set(FlxG.random.float(-5, 5), -FlxG.random.int(140, 160));
 			if (comboGroup.cameras != null && comboGroup.cameras.length > 0 && (numSpr.cameras == null || numSpr.cameras.length == 0 || numSpr.cameras[0] != comboGroup.cameras[0]))
 				numSpr.cameras = comboGroup.cameras;
-			numSpr.setPosition((comboGroup.x - 90) + (43 * i), comboGroup.y + 80);
+			var cam = (comboGroup.cameras != null && comboGroup.cameras.length > 0) ? comboGroup.cameras[0] : null;
+			var isFlippedHud = (cam != null && Std.isOfType(cam, CneHudCamera) && cast(cam, CneHudCamera).downscroll);
+			if (isFlippedHud) {
+				numSpr.acceleration.set(0, -FlxG.random.int(200, 300));
+				numSpr.velocity.set(FlxG.random.float(-5, 5), FlxG.random.int(140, 160));
+				numSpr.setPosition((comboGroup.x - 90) + (43 * i), FlxG.height - (comboGroup.y + 80) - numSpr.height);
+			} else {
+				numSpr.acceleration.set(0, FlxG.random.int(200, 300));
+				numSpr.velocity.set(FlxG.random.float(-5, 5), -FlxG.random.int(140, 160));
+				numSpr.setPosition((comboGroup.x - 90) + (43 * i), comboGroup.y + 80);
+			}
 			FlxTween.tween(numSpr, {alpha: 0}, 0.2, {
 				startDelay: CneConductor.crochet * 0.002,
 				onComplete: function(_) { numSpr.kill(); }
@@ -14636,11 +15916,60 @@ class CneSession {
 		}
 	}
 
+	public function updateRating() {
+		if (totalNotesPlayed <= 0) {
+			curRating = _defaultNAComboRating;
+			return;
+		}
+		var rating:CneComboRating = null;
+		var acc:Float = accuracy;
+		if (comboRatings != null && comboRatings.length > 0) {
+			for (e in comboRatings) {
+				if (e != null && e.percent <= acc && (rating == null || rating.percent < e.percent))
+					rating = e;
+			}
+		}
+		curRating = (rating != null) ? rating : _defaultNAComboRating;
+	}
+
 	public function updateScoreText() {
-		var accPct = Math.round(accuracy * 10000.0) / 100.0;
+		updateRating();
 		if (scoreTxt != null) scoreTxt.text = 'Score:' + songScore;
 		if (missesTxt != null) missesTxt.text = 'Misses:' + misses;
-		if (accuracyTxt != null) accuracyTxt.text = 'Accuracy:' + accPct + '%';
+		if (accuracyTxt != null) {
+			var accValStr = (totalNotesPlayed <= 0) ? '-%' : ((Math.round(accuracy * 10000.0) / 100.0) + '%');
+			var ratingObj = (curRating != null) ? curRating : _defaultNAComboRating;
+			var ratingStr = (ratingObj.rating != null && ratingObj.rating.length > 0) ? ratingObj.rating : '[N/A]';
+			var fullText = 'Accuracy:' + accValStr + ' - ' + ratingStr;
+			if (accuracyTxt.text != fullText) accuracyTxt.text = fullText;
+			var ratingRgb:Int = ratingObj.color & 0xFFFFFF;
+			var rStart:Int = fullText.length - ratingStr.length;
+			var rEnd:Int = fullText.length;
+			if (_accFormat == null) {
+				_accFormat = new flixel.text.FlxText.FlxTextFormat(ratingRgb);
+				accuracyTxt.addFormat(_accFormat, rStart, rEnd);
+			} else {
+				@:privateAccess {
+					var changed = (_accFormat.format.color != ratingRgb);
+					_accFormat.format.color = ratingRgb;
+					var found = false;
+					for (frmtRange in accuracyTxt._formatRanges) {
+						if (frmtRange.format == _accFormat) {
+							if (frmtRange.range.start != rStart || frmtRange.range.end != rEnd) changed = true;
+							frmtRange.range.start = rStart;
+							frmtRange.range.end = rEnd;
+							found = true;
+							break;
+						}
+					}
+					if (!found) {
+						accuracyTxt.addFormat(_accFormat, rStart, rEnd);
+						changed = true;
+					}
+					if (changed) accuracyTxt._regen = true;
+				}
+			}
+		}
 	}
 
 	public function draw(superDraw:Void->Void) {
@@ -14759,12 +16088,13 @@ class CneSession {
 		if (vocals != null) vocals.stop();
 		for (sl in strumLines.members) if (sl != null && sl.vocals != null) sl.vocals.stop();
 
+		var cneRankPopup:online.competitive.CompetitiveClient.PendingRankPopup = null;
 		if (online.competitive.CompetitiveReplay.activeRecorder != null) {
 			try {
 				var cWeighted:Float = sicks + goods * 0.67 + bads * 0.34;
-				online.competitive.CompetitiveReplay.activeRecorder.finalizeAndSubmit(
+				cneRankPopup = online.competitive.CompetitiveReplay.activeRecorder.finalizeAndSubmit(
 					songScore, accuracy, sicks, goods, bads, shits, misses, maxCombo, cWeighted,
-					online.OnlineManager.isInMatch() ? 1.0 : getActivePlaybackRate(), false
+					online.OnlineManager.isInMatch() ? 1.0 : getActivePlaybackRate(), !online.OnlineManager.isInMatch()
 				);
 			} catch (_:Dynamic) {}
 			online.competitive.CompetitiveReplay.activeRecorder = null;
@@ -14783,6 +16113,12 @@ class CneSession {
 		if (states.PlayState.isStoryMode && states.PlayState.storyPlaylist != null && states.PlayState.storyPlaylist.length > 1) {
 			states.PlayState.campaignScore += songScore;
 			states.PlayState.campaignMisses += misses;
+			states.PlayState.campaignSicks += sicks;
+			states.PlayState.campaignGoods += goods;
+			states.PlayState.campaignBads += bads;
+			states.PlayState.campaignShits += shits;
+			states.PlayState.campaignTotalNotesHit += (sicks + goods + bads + shits);
+			if (maxCombo > states.PlayState.campaignMaxCombo) states.PlayState.campaignMaxCombo = maxCombo;
 			states.PlayState.storyPlaylist.shift();
 			var nextSong = states.PlayState.storyPlaylist[0];
 			var chart = CNECompact.loadChartForPlay(CNECompact.activeMod, nextSong, difficulty, variation);
@@ -14790,12 +16126,64 @@ class CneSession {
 			states.LoadingState.loadAndSwitchState(new states.PlayState(), true);
 			return;
 		}
-		CNECompact.clearPendingSong();
-		FlxG.sound.playMusic(Paths.music('freakyMenu'));
-		if (states.PlayState.isStoryMode)
-			MusicBeatState.switchState(new states.StoryMenuState());
-		else
-			MusicBeatState.switchState(new states.FreeplayState());
+		var cSongRaw:String = (SONG != null && SONG.meta != null && SONG.meta.name != null && SONG.meta.name.trim().length > 0)
+			? SONG.meta.name : backend.Song.loadedSongName;
+		var cSongTitle:String = (SONG != null && SONG.meta != null && SONG.meta.displayName != null && SONG.meta.displayName.trim().length > 0)
+			? SONG.meta.displayName : cSongRaw;
+		var validCneScore:Bool = !isBotplay() && !practiceMode;
+		var cHits:Int = sicks + goods + bads + shits;
+		var cTotal:Int = cHits + misses;
+		var prevBestCne:Int = backend.Highscore.getScore(cSongRaw, states.PlayState.storyDifficulty);
+		if (validCneScore && cSongRaw != null && cSongRaw.length > 0) {
+			try {
+				var cPct:Float = Math.isNaN(accuracy) ? 0.0 : accuracy;
+				backend.Highscore.saveScore(cSongRaw, songScore, states.PlayState.storyDifficulty, cPct);
+				if (cTotal > 0) {
+					var cRank:String = cast substates.ResultsSubState.calculateRank(sicks, goods, bads, shits, misses, cTotal);
+					backend.Highscore.saveRank(cSongRaw, cRank, states.PlayState.storyDifficulty);
+				}
+			} catch (_:Dynamic) {}
+		}
+		var cneResChar:Null<String> = (ClientPrefs.data.resultsScreen && host != null)
+			? substates.ResultsSubState.resolvePlayableResultChar(
+				boyfriend != null ? boyfriend.curCharacter : '',
+				boyfriend != null ? boyfriend.icon : null
+			)
+			: null;
+		var exitCne = function():Void {
+			CNECompact.clearPendingSong();
+			FlxG.sound.playMusic(Paths.music('freakyMenu'));
+			if (states.PlayState.isStoryMode)
+				MusicBeatState.switchState(new states.StoryMenuState());
+			else
+				MusicBeatState.switchState(new states.FreeplayState());
+		};
+		if (cneResChar != null && host != null) {
+			var isWeekEnd:Bool = states.PlayState.isStoryMode;
+			var cneParams:substates.ResultsSubState.ResultsSubStateParams = {
+				storyMode: isWeekEnd,
+				title: cSongTitle != null ? cSongTitle : 'SONG',
+				difficultyName: (difficulty != null && difficulty.length > 0) ? difficulty : 'normal',
+				characterKey: cneResChar,
+				score: isWeekEnd ? (states.PlayState.campaignScore + songScore) : songScore,
+				isNewHighscore: validCneScore && songScore > prevBestCne && songScore > 0,
+				sicks: isWeekEnd ? (states.PlayState.campaignSicks + sicks) : sicks,
+				goods: isWeekEnd ? (states.PlayState.campaignGoods + goods) : goods,
+				bads: isWeekEnd ? (states.PlayState.campaignBads + bads) : bads,
+				shits: isWeekEnd ? (states.PlayState.campaignShits + shits) : shits,
+				missed: isWeekEnd ? (states.PlayState.campaignMisses + misses) : misses,
+				maxCombo: isWeekEnd ? Std.int(Math.max(states.PlayState.campaignMaxCombo, maxCombo)) : maxCombo,
+				totalNotesHit: isWeekEnd ? (states.PlayState.campaignTotalNotesHit + cHits) : cHits,
+				totalNotes: isWeekEnd ? (states.PlayState.campaignTotalNotesHit + cHits + states.PlayState.campaignMisses + misses) : cTotal,
+				rankPopup: isWeekEnd ? null : cneRankPopup
+			};
+			host.persistentUpdate = false;
+			host.persistentDraw = true;
+			host.paused = true;
+			host.openSubState(new substates.ResultsSubState(cneParams, exitCne));
+			return;
+		}
+		exitCne();
 	}
 
 	public function getStrumLineByRole(role:Int):CneStrumLine {
@@ -14940,6 +16328,7 @@ class CneSession {
 		scripts.call('destroy', []);
 		scripts.destroy();
 		CneGlobalScript.destroy();
+		CneWindowUtils.resetTitle();
 		CneConductor.clearSignals();
 		FlxG.animationTimeScale = 1.0;
 		FlxG.timeScale = 1.0;

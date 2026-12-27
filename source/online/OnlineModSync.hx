@@ -86,7 +86,8 @@ class OnlineModSync
 	public static inline final FLAG_COMPRESSED:Int = 1;
 	public static inline final FLAG_EOF:Int = 2;
 	public static inline final FLAG_LZ4:Int = 4;
-	public static inline final BUNDLE_MAX_ITEM_BYTES:Int = 32768; // pack files <= 32 KB into shared fast-zlib micro-bundles
+	public static inline final BUNDLE_MAX_ITEM_BYTES:Int = 32768; // pack small files <= 32 KB into shared micro-bundles
+	public static inline final BUNDLE_MAX_TEXT_ITEM_BYTES:Int = 65536; // pack compressible text files <= 64 KB into shared micro-bundles
 	public static inline final BUNDLE_MAX_RAW_BYTES:Int = 327680; // up to 320 KB raw per bundle frame (< MAX_CHUNK_PAYLOAD_BYTES)
 	public static inline final BUNDLE_MAX_ITEMS:Int = 64;
 	public static inline final BASE_ONLINE_MOD_FOLDER:String = 'BaseGame_Online';
@@ -685,6 +686,8 @@ class OnlineModSync
 					var baseRel:String = lowRel.endsWith('.srccrc') ? rel.substr(0, rel.length - 7)
 						: (lowRel.endsWith('.paircrc') ? rel.substr(0, rel.length - 8)
 						: (lowRel.endsWith('.extcrc') ? rel.substr(0, rel.length - 7) : rel));
+					if (baseRel.toLowerCase().startsWith('_norepack/'))
+						baseRel = baseRel.substr(10);
 					var keep = realExists && FileSystem.exists(realRoot + '/' + baseRel) && !FileSystem.isDirectory(realRoot + '/' + baseRel);
 					if (!keep)
 					{
@@ -1293,7 +1296,8 @@ class OnlineModSync
 		srcRoot:String,
 		srcAbs:String,
 		relPath:String,
-		optRoot:String
+		optRoot:String,
+		?requestedRelSet:Map<String, Bool>
 	):Null<{path:String, origBytes:Int, optBytes:Int, kind:String}>
 	{
 		if (srcRoot == null || srcRoot.length == 0) return null;
@@ -1326,6 +1330,14 @@ class OnlineModSync
 		var refs = idx.byPngLower.get(pngRel.toLowerCase());
 		if (refs == null || refs.length == 0) return null;
 		for (rf in refs) if (rf.isPixel) return null; // keep pixel characters lossless via normal Sparrow pair path
+		if (requestedRelSet != null)
+		{
+			if (!requestedRelSet.exists(pngRel.toLowerCase()) || !requestedRelSet.exists(xmlRel.toLowerCase()))
+				return null;
+			for (rf in refs)
+				if (!requestedRelSet.exists(rf.rel.toLowerCase()))
+					return null;
+		}
 
 		var pngAbs = normRoot + '/' + pngRel;
 		var xmlAbs = normRoot + '/' + xmlRel;
@@ -1839,20 +1851,47 @@ class OnlineModSync
 		return false;
 	}
 
-	static function prepareOptimizedFile(srcAbs:String, relPath:String, srcCrc:String, optRoot:String, isFallbackSrc:Bool = false, extreme:Bool = false, ?srcRoot:String):{path:String, origBytes:Int, optBytes:Int, kind:String}
+	static function isCompanionPairFullyRequested(srcAbs:String, relPath:String, requestedRelSet:Map<String, Bool>):Bool
 	{
-		// extreme ultra RAM mode: optimize Psych character trios
-		if (extreme && !isFallbackSrc && srcRoot != null && srcRoot.length > 0)
+		if (requestedRelSet == null || relPath == null) return true;
+		var low = relPath.toLowerCase();
+		if (!low.endsWith('.png') && !low.endsWith('.xml')) return true;
+		var baseLow = low.substr(0, low.length - 4);
+		var baseSrc = (srcAbs != null && srcAbs.length > 4) ? srcAbs.substr(0, srcAbs.length - 4) : '';
+		var hasCompanion = low.endsWith('.png')
+			? (requestedRelSet.exists(baseLow + '.xml') || (baseSrc.length > 0 && FileSystem.exists(baseSrc + '.xml')))
+			: (requestedRelSet.exists(baseLow + '.png') || (baseSrc.length > 0 && FileSystem.exists(baseSrc + '.png')));
+		if (!hasCompanion) return true;
+		return requestedRelSet.exists(baseLow + '.png') && requestedRelSet.exists(baseLow + '.xml');
+	}
+
+	static function prepareOptimizedFile(
+		srcAbs:String,
+		relPath:String,
+		srcCrc:String,
+		optRoot:String,
+		isFallbackSrc:Bool = false,
+		extreme:Bool = false,
+		?srcRoot:String,
+		allowRepack:Bool = true,
+		?requestedRelSet:Map<String, Bool>
+	):{path:String, origBytes:Int, optBytes:Int, kind:String}
+	{
+		// extreme ultra RAM mode: optimize Psych character trios only when full group is requested
+		if (allowRepack && extreme && !isFallbackSrc && srcRoot != null && srcRoot.length > 0)
 		{
-			var extCharRes = tryPrepareExtremeCharGroup(srcRoot, srcAbs, relPath, optRoot);
+			var extCharRes = tryPrepareExtremeCharGroup(srcRoot, srcAbs, relPath, optRoot, requestedRelSet);
 			if (extCharRes != null)
 				return extCharRes;
 		}
 
-		// lossless Sparrow atlas pair repacking (updates both.png +.xml in sync for host & guests)
-		var pairRes = tryPrepareOptimizedSparrowPair(srcAbs, relPath, srcCrc, optRoot, extreme);
-		if (pairRes != null)
-			return pairRes;
+		// lossless Sparrow atlas pair repacking (only when both .png and .xml are synced together)
+		if (allowRepack)
+		{
+			var pairRes = tryPrepareOptimizedSparrowPair(srcAbs, relPath, srcCrc, optRoot, extreme);
+			if (pairRes != null)
+				return pairRes;
+		}
 
 		var origBytes = 0;
 		try { origBytes = FileSystem.stat(srcAbs).size; } catch (_:Dynamic) {}
@@ -1861,7 +1900,8 @@ class OnlineModSync
 		if (!isFallbackSrc && !needsMediaOptimization(relPath, origBytes))
 			return {path: srcAbs, origBytes: origBytes, optBytes: origBytes, kind: 'copy'};
 
-		var optAbs = optRoot + '/' + relPath;
+		// isolate non-repacked PNGs so they never overwrite a repacked Sparrow atlas sharing the same optRoot
+		var optAbs = allowRepack ? (optRoot + '/' + relPath) : (optRoot + '/_norepack/' + relPath);
 		var stampPath = optAbs + '.srccrc';
 		// Version.png,.ogg & video stamps (v4: / v4e: for PNG lossless+alpha fix, v3: for audio/video)
 		var relLowForStamp = relPath.toLowerCase();
@@ -3354,31 +3394,111 @@ class OnlineModSync
 			}
 		}
 
-		// include Freeplay song icon declared in Codename meta.json ("icon": "...")
+		// include Freeplay song icon & loadingScreen declared in Codename meta.json / freeplaySongs.json
 		var metaCandidates:Array<String> = [];
+		var cneSongNames:Map<String, Bool> = new Map();
+		var cneSongSlugs:Map<String, Bool> = new Map();
+		if (rawLower != null && rawLower.length > 0) cneSongNames.set(rawLower, true);
+		if (normSlug != null && normSlug.length > 0) cneSongSlugs.set(normSlug, true);
 		for (k in selected.keys())
 		{
 			var kl = k.toLowerCase();
 			if (kl.endsWith('/meta.json') || kl.endsWith('/meta-' + diffLow + '.json'))
 				metaCandidates.push(k);
 		}
+		var hasExplicitLoadingScreen = false;
 		for (k in metaCandidates)
 		{
 			try
 			{
 				var metaObj:Dynamic = Json.parse(CoolUtil.stripBom(File.getContent(rootDir + '/' + k)));
-				if (metaObj != null && metaObj.icon != null)
+				if (metaObj != null)
 				{
-					var ic = Std.string(metaObj.icon).trim();
-					if (ic.length > 0)
+					if (metaObj.name != null)
 					{
-						addImageAcrossPacks('icons/$ic');
-						addImageAcrossPacks('icons/icon-$ic');
+						var mn = Std.string(metaObj.name).trim();
+						if (mn.length > 0)
+						{
+							cneSongNames.set(mn.toLowerCase(), true);
+							cneSongSlugs.set(backend.Paths.formatToSongPath(mn), true);
+						}
+					}
+					if (metaObj.displayName != null)
+					{
+						var md = Std.string(metaObj.displayName).trim();
+						if (md.length > 0)
+						{
+							cneSongNames.set(md.toLowerCase(), true);
+							cneSongSlugs.set(backend.Paths.formatToSongPath(md), true);
+						}
+					}
+					if (metaObj.icon != null)
+					{
+						var ic = Std.string(metaObj.icon).trim();
+						if (ic.length > 0)
+						{
+							addImageAcrossPacks('icons/$ic');
+							addImageAcrossPacks('icons/icon-$ic');
+						}
+					}
+					var metaLs:Dynamic = Reflect.field(metaObj, 'loadingScreen');
+					if (metaLs == null && metaObj.customValues != null)
+						metaLs = Reflect.field(metaObj.customValues, 'loadingScreen');
+					if (metaLs != null)
+					{
+						var lsStr = Std.string(metaLs).trim();
+						if (lsStr.length > 0)
+						{
+							hasExplicitLoadingScreen = true;
+							addImageAcrossPacks(lsStr.startsWith('loading/') ? lsStr : ('loading/' + lsStr));
+						}
 					}
 				}
 			}
 			catch (_:Dynamic) {}
 		}
+		for (rel in allFiles)
+		{
+			var rl = rel.toLowerCase();
+			if (rl == 'data/freeplaysongs.json' || rl.endsWith('/data/freeplaysongs.json'))
+			{
+				addRel(rel);
+				try
+				{
+					var fpParsed:Dynamic = Json.parse(CoolUtil.stripBom(File.getContent(rootDir + '/' + rel)));
+					var cats:Array<Dynamic> = (fpParsed != null && fpParsed.categories != null && Std.isOfType(fpParsed.categories, Array))
+						? cast fpParsed.categories : null;
+					if (cats != null)
+					{
+						for (cat in cats)
+						{
+							if (cat == null || cat.songs == null || !Std.isOfType(cat.songs, Array)) continue;
+							for (sObj in (cast cat.songs : Array<Dynamic>))
+							{
+								if (sObj == null || sObj.name == null) continue;
+								var sn = Std.string(sObj.name).trim();
+								var snLow = sn.toLowerCase();
+								var snSlug = backend.Paths.formatToSongPath(sn);
+								if (!cneSongNames.exists(snLow) && !cneSongSlugs.exists(snSlug)) continue;
+								var lsVal:Dynamic = Reflect.field(sObj, 'loadingScreen');
+								if (lsVal != null)
+								{
+									var lsStr2 = Std.string(lsVal).trim();
+									if (lsStr2.length > 0)
+									{
+										hasExplicitLoadingScreen = true;
+										addImageAcrossPacks(lsStr2.startsWith('loading/') ? lsStr2 : ('loading/' + lsStr2));
+									}
+								}
+							}
+						}
+					}
+				}
+				catch (_:Dynamic) {}
+			}
+		}
+		if (!hasExplicitLoadingScreen && rawLower != null && rawLower.length > 0)
+			addImageAcrossPacks('loading/' + rawLower);
 
 		for (cRel in chartFiles)
 		{
@@ -4202,7 +4322,19 @@ class OnlineModSync
 								if (Reflect.hasField(v, 'char') && v.char != null) addChar(Std.string(v.char));
 								if (Reflect.hasField(v, 'character') && v.character != null) addChar(Std.string(v.character));
 							}
-							// event-name-agnostic: if ANY event field value matches an existing mod character JSON, pull it
+							if (evName == 'sethealthicon' || evName == 'set health icon')
+							{
+								if (Reflect.hasField(v, 'id') && v.id != null)
+								{
+									var icTok = Std.string(v.id).trim();
+									if (icTok.length > 0)
+									{
+										addImageAcrossSubs('icons/icon-$icTok');
+										addImageAcrossSubs('icons/$icTok');
+									}
+								}
+							}
+							// event-name-agnostic: if ANY event field value matches an existing mod character JSON, icon PNG, or video file, pull it
 							if (Type.typeof(v) == TObject)
 							{
 								for (fk in Reflect.fields(v))
@@ -4216,6 +4348,16 @@ class OnlineModSync
 										var tokLow = tok.toLowerCase();
 										if (lowerMap.exists('data/characters/$tokLow.json') || lowerMap.exists('characters/$tokLow.json'))
 											addChar(tok);
+										for (sp in subPrefixes)
+										{
+											if (lowerMap.exists((sp + 'images/icons/icon-$tokLow.png').toLowerCase())
+												|| lowerMap.exists((sp + 'images/icons/$tokLow.png').toLowerCase()))
+											{
+												addImageAcrossSubs('icons/icon-$tokLow');
+												addImageAcrossSubs('icons/$tokLow');
+												break;
+											}
+										}
 										// event-name-agnostic: if ANY event field value matches a mod video file, pull it
 										var tokBase = tokLow;
 										if (tokBase.endsWith('.mp4') || tokBase.endsWith('.mkv') || tokBase.endsWith('.mov'))
@@ -4314,29 +4456,30 @@ class OnlineModSync
 			{
 				addAcrossSubs('scripts/songs/$slug-$activeVar.hxc', true);
 				addAcrossSubs('scripts/songs/$slug-$activeVar.hx', true);
+				addDirAcrossSubs('scripts/songs/$slug-$activeVar', true);
 			}
 			addAcrossSubs('scripts/songs/$slug.hxc', true);
 			addAcrossSubs('scripts/songs/$slug.hx', true);
+			addDirAcrossSubs('scripts/songs/$slug', true);
 		}
-		if (activeVar.length > 0)
+		var anySongSuperRe = ~/\bsuper\s*\(\s*['"]([^'"]+)['"](?:\s*,\s*\{[\s\S]*?\bvariation\s*:\s*['"]([^'"]+)['"])?/m;
+		for (rel in allFiles)
 		{
-			var varSongRe = ~/\bsuper\s*\(\s*['"]([^'"]+)['"]\s*,\s*\{[\s\S]*?\bvariation\s*:\s*['"]([^'"]+)['"]/m;
-			for (rel in allFiles)
+			var low = rel.toLowerCase();
+			var sub = low.startsWith('shared/') ? low.substr(7) : (low.startsWith('preload/') ? low.substr(8) : low);
+			if (!sub.startsWith('scripts/songs/') || (!sub.endsWith('.hxc') && !sub.endsWith('.hx'))) continue;
+			try
 			{
-				var low = rel.toLowerCase();
-				var sub = low.startsWith('shared/') ? low.substr(7) : (low.startsWith('preload/') ? low.substr(8) : low);
-				if (!sub.startsWith('scripts/songs/') || (!sub.endsWith('.hxc') && !sub.endsWith('.hx'))) continue;
-				try
-				{
-					var src = File.getContent(rootDir + '/' + rel);
-					if (src == null || !varSongRe.match(src)) continue;
-					var sid = varSongRe.matched(1).trim().toLowerCase();
-					var svar = varSongRe.matched(2).trim().toLowerCase();
-					if (svar == activeVar && (matchedSlugs.exists(sid) || matchedSlugs.exists(backend.Paths.formatToSongPath(sid))))
-						addRel(rel, true);
-				}
-				catch (_:Dynamic) {}
+				var src = File.getContent(rootDir + '/' + rel);
+				if (src == null || !anySongSuperRe.match(src)) continue;
+				var sid = anySongSuperRe.matched(1).trim().toLowerCase();
+				var svar = anySongSuperRe.matched(2);
+				var svarLow = (svar != null) ? svar.trim().toLowerCase() : '';
+				if ((matchedSlugs.exists(sid) || matchedSlugs.exists(backend.Paths.formatToSongPath(sid)))
+					&& (svarLow.length == 0 || svarLow == activeVar))
+					addRel(rel, true);
 			}
+			catch (_:Dynamic) {}
 		}
 		for (evKey in activeEvents.keys())
 		{
@@ -4353,6 +4496,8 @@ class OnlineModSync
 			addAcrossSubs('scripts/notekinds/$nkKey.hx', true);
 			addAcrossSubs('scripts/notekinds/${nkKey}notekind.hxc', true);
 			addAcrossSubs('scripts/notekinds/${nkKey}notekind.hx', true);
+			addAcrossSubs('scripts/notes/$nkKey.hxc', true);
+			addAcrossSubs('scripts/notes/$nkKey.hx', true);
 		}
 		// V-Slice allows SongEvent / NoteKind scripts to have arbitrary filenames that register their ID via super('id')
 		var superIdRe = ~/\bsuper\s*\(\s*['"]([^'"]+)['"]/;
@@ -4362,7 +4507,7 @@ class OnlineModSync
 			var sub = low.startsWith('shared/') ? low.substr(7) : (low.startsWith('preload/') ? low.substr(8) : low);
 			if (!sub.endsWith('.hxc') && !sub.endsWith('.hx')) continue;
 			var isEvDir:Bool = sub.startsWith('scripts/events/');
-			var isNkDir:Bool = sub.startsWith('scripts/notekinds/');
+			var isNkDir:Bool = sub.startsWith('scripts/notekinds/') || sub.startsWith('scripts/notes/');
 			if (!isEvDir && !isNkDir) continue;
 			try
 			{
@@ -4395,7 +4540,8 @@ class OnlineModSync
 			var low = rel.toLowerCase();
 			var sub = low.startsWith('shared/') ? low.substr(7) : (low.startsWith('preload/') ? low.substr(8) : low);
 			if (!sub.endsWith('.hxc') && !sub.endsWith('.hx')) continue;
-			var isHelper = sub.startsWith('scripts/modules/') || sub.startsWith('source/') || !sub.contains('/');
+			var isTopLevelScript:Bool = sub.startsWith('scripts/') && sub.indexOf('/', 8) < 0;
+			var isHelper = sub.startsWith('scripts/modules/') || isTopLevelScript || sub.startsWith('source/') || !sub.contains('/');
 			if (!isHelper) continue;
 			if (sub.indexOf('freeplay') >= 0 || sub.indexOf('result') >= 0 || sub.indexOf('ending') >= 0
 				|| sub.indexOf('gallery') >= 0 || sub.indexOf('menu') >= 0 || sub.indexOf('option') >= 0
@@ -4466,6 +4612,23 @@ class OnlineModSync
 			}
 		}
 
+		// map script filename stems so Scripted*.init('ClassName', ...) and custom prop classes
+		// resolve their .hxc/.hx source and pull their referenced assets into song-only transfers
+		var scriptStemMap:Map<String, Array<String>> = new Map();
+		for (rel in allFiles)
+		{
+			var low = rel.toLowerCase();
+			if (!low.endsWith('.hxc') && !low.endsWith('.hx')) continue;
+			var slash = low.lastIndexOf('/');
+			var fname = (slash >= 0) ? low.substr(slash + 1) : low;
+			var dot = fname.lastIndexOf('.');
+			if (dot <= 0) continue;
+			var stem = fname.substr(0, dot);
+			var bucket = scriptStemMap.get(stem);
+			if (bucket == null) { bucket = []; scriptStemMap.set(stem, bucket); }
+			bucket.push(rel);
+		}
+
 		// iteratively resolve V-Slice stages, characters, and scripts
 		var stageCursor = 0;
 		var charCursor = 0;
@@ -4484,6 +4647,7 @@ class OnlineModSync
 				addAcrossSubs('data/stages/$stName.hx');
 				addAcrossSubs('scripts/stages/$stName.hxc');
 				addAcrossSubs('scripts/stages/$stName.hx');
+				addDirAcrossSubs('scripts/stages/$stName', true);
 				addAcrossSubs('stages/$stName.json');
 				addAcrossSubs('stages/$stName.lua');
 				addAcrossSubs('stages/$stName.hx');
@@ -4524,6 +4688,7 @@ class OnlineModSync
 				addAcrossSubs('data/characters/$chName.hx');
 				addAcrossSubs('scripts/characters/$chName.hxc');
 				addAcrossSubs('scripts/characters/$chName.hx');
+				addDirAcrossSubs('scripts/characters/$chName', true);
 				addAcrossSubs('characters/$chName.json');
 				addAcrossSubs('characters/$chName.hxc');
 				addAcrossSubs('characters/$chName.hx');
@@ -4572,9 +4737,53 @@ class OnlineModSync
 				try
 				{
 					var content = File.getContent(rootDir + '/' + scRel);
+					var hasMusicSuffix = content.indexOf('musicSuffix') >= 0;
 					for (tok in extractQuotedStrings(content))
+					{
 						addMediaAcrossSubs(tok);
-					// also resolve any custom stage prop classes referenced by active stage/song scripts
+						if (hasMusicSuffix && tok.startsWith('-') && tok.length >= 2 && tok.indexOf('/') < 0)
+						{
+							addAcrossSubs('music/breakfast$tok.ogg', false);
+							addDirAcrossSubs('music/breakfast$tok', false);
+						}
+					}
+					// root-level dynamic concatenation prefixes, e.g. Paths.getSparrowAtlas('holdCover' + color)
+					var concatRe = ~/['"]([A-Za-z0-9_\/\-]{4,})['"]\s*\+/g;
+					var cp = 0;
+					while (concatRe.matchSub(content, cp))
+					{
+						var pref = concatRe.matched(1).trim().replace('\\', '/');
+						while (pref.startsWith('/')) pref = pref.substr(1);
+						var pLow = pref.toLowerCase();
+						if (pLow.startsWith('images/')) { pref = pref.substr(7); pLow = pref.toLowerCase(); }
+						var pSlash = pref.lastIndexOf('/');
+						var pDir = (pSlash >= 0) ? pref.substr(0, pSlash) : '';
+						var pStem = (pSlash >= 0) ? pref.substr(pSlash + 1).toLowerCase() : pLow;
+						if ((pDir.length == 0 && pStem.length >= 6) || (pDir.length > 0 && pStem.length >= 3))
+						{
+							for (kind in ['images', 'sounds', 'music'])
+							{
+								for (sp in subPrefixes)
+								{
+									var dKey = (pDir.length > 0) ? (sp + kind + '/' + pDir).toLowerCase() : (sp + kind).toLowerCase();
+									var bucket = dirPrefixes.get(dKey);
+									if (bucket == null) continue;
+									for (cand in bucket)
+									{
+										var cBase = cand.substr(cand.lastIndexOf('/') + 1).toLowerCase();
+										if (!cBase.startsWith(pStem)) continue;
+										if (cBase.endsWith('.png') || cBase.endsWith('.xml') || cBase.endsWith('.txt')
+											|| cBase.endsWith('.ogg') || cBase.endsWith('.wav'))
+											addRel(cand, false);
+									}
+								}
+							}
+						}
+						var cm = concatRe.matchedPos();
+						cp = cm.pos + cm.len;
+					}
+					// also resolve any custom stage prop or Scripted*.init(...) gameplay classes referenced by active scripts
+					// (skip SubState/State scripts such as GameOver substates since online matches disable death screens)
 					var propRe = ~/\bnew\s+([A-Z][A-Za-z0-9_]+)\s*\(/g;
 					var pp = 0;
 					while (propRe.matchSub(content, pp))
@@ -4584,6 +4793,27 @@ class OnlineModSync
 						addAcrossSubs('scripts/stages/props/$clsName.hx', true);
 						var mp = propRe.matchedPos();
 						pp = mp.pos + mp.len;
+					}
+					var scriptedInitRe = ~/\bScripted(?:FlxSprite|FunkinSprite|FlxAtlasSprite|FlxRuntimeShader|FlxTypedSpriteGroup|Sprite|Bopper)\s*\.\s*init\s*\(\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]/g;
+					var spPos = 0;
+					while (scriptedInitRe.matchSub(content, spPos))
+					{
+						var scCls = scriptedInitRe.matched(1).trim();
+						if (scCls.length > 0)
+						{
+							var matchedStems = scriptStemMap.get(scCls.toLowerCase());
+							if (matchedStems != null)
+								for (sRel in matchedStems)
+									addRel(sRel, true);
+							addAcrossSubs('$scCls.hxc', true);
+							addAcrossSubs('$scCls.hx', true);
+							addAcrossSubs('scripts/$scCls.hxc', true);
+							addAcrossSubs('scripts/$scCls.hx', true);
+							addAcrossSubs('scripts/stages/props/$scCls.hxc', true);
+							addAcrossSubs('scripts/stages/props/$scCls.hx', true);
+						}
+						var sm = scriptedInitRe.matchedPos();
+						spPos = sm.pos + sm.len;
 					}
 				}
 				catch (_:Dynamic) {}
@@ -7477,6 +7707,51 @@ class OnlineModSync
 			var effectiveTemp = isTemporaryCache || requireStrictCache;
 			var targetRoot = getGuestTargetRoot(safeMod, effectiveTemp);
 			var optCrcs = streamOptimized ? loadOptCrcIndex(targetRoot) : new Map<String, String>();
+			var relToIdx:Map<String, Int> = new Map();
+			for (i in 0...manifest.length)
+			{
+				var me = manifest[i];
+				if (me != null && isSafeRelativePath(me.p))
+					relToIdx.set(me.p.toLowerCase(), i);
+			}
+			var optCrcsLower:Map<String, String> = new Map();
+			if (streamOptimized)
+			{
+				for (k => v in optCrcs)
+					optCrcsLower.set(k.toLowerCase(), v);
+			}
+			var modePrefix = streamOptExtreme ? 'E:' : 'L:';
+			function isOptEntryValid(idx:Int, fileSize:Int):Bool
+			{
+				if (!streamOptimized) return false;
+				var me = manifest[idx];
+				if (me == null) return false;
+				var savedTag = optCrcsLower.get(me.p.toLowerCase());
+				if (savedTag == null) return false;
+				if (savedTag == (modePrefix + me.c + ':' + fileSize)) return true;
+				return !streamOptExtreme && (savedTag == (me.c + ':' + fileSize) || savedTag == me.c);
+			}
+			function isOptPairIntact(idx:Int, fileSize:Int):Bool
+			{
+				if (!isOptEntryValid(idx, fileSize)) return false;
+				var low = manifest[idx].p.toLowerCase();
+				if (!low.endsWith('.png') && !low.endsWith('.xml')) return true;
+				var compKey = low.substr(0, low.length - 4) + (low.endsWith('.png') ? '.xml' : '.png');
+				if (!relToIdx.exists(compKey)) return true;
+				var compIdx = relToIdx.get(compKey);
+				var compAbs = resolveRelFileInRootCI(targetRoot, manifest[compIdx].p);
+				if (compAbs == null) return false;
+				try
+				{
+					var compSz = FileSystem.stat(compAbs).size;
+					if (manifest[compIdx].s > 0 && compSz <= 0) return false;
+					return isOptEntryValid(compIdx, compSz);
+				}
+				catch (_:Dynamic)
+				{
+					return false;
+				}
+			}
 
 			// whenever running isolated out of modsCache/<mod>/ (Stream song mode OR integrity mismatch)
 			if (effectiveTemp)
@@ -7492,14 +7767,8 @@ class OnlineModSync
 						try
 						{
 							var st = FileSystem.stat(dstAbs);
-							if (streamOptimized)
-							{
-								var savedTag = optCrcs.get(entry.p);
-								var modePrefix = streamOptExtreme ? 'E:' : 'L:';
-								if (savedTag != null && (savedTag == (modePrefix + entry.c + ':' + st.size)
-									|| (!streamOptExtreme && (savedTag == (entry.c + ':' + st.size) || savedTag == entry.c))))
-									alreadyGood = true;
-							}
+							if (streamOptimized && isOptPairIntact(i, st.size))
+								alreadyGood = true;
 							if (!alreadyGood && st.size == entry.s && (entry.c == null || entry.c.length == 0 || computeFileCrc(dstAbs) == entry.c))
 								alreadyGood = true;
 						}
@@ -7533,18 +7802,8 @@ class OnlineModSync
 						var nonEmptyOk = (entry.s == 0 || st.size > 0);
 						if (nonEmptyOk)
 						{
-							if (streamOptimized)
-							{
-								var savedTag = optCrcs.get(entry.p);
-								var modePrefix = streamOptExtreme ? 'E:' : 'L:';
-								if (savedTag != null)
-								{
-									if (savedTag == (modePrefix + entry.c + ':' + st.size))
-										matches = true;
-									else if (!streamOptExtreme && (savedTag == (entry.c + ':' + st.size) || savedTag == entry.c))
-										matches = true;
-								}
-							}
+							if (streamOptimized && isOptPairIntact(i, st.size))
+								matches = true;
 							if (!matches && st.size == entry.s && (entry.c == null || entry.c.length == 0 || computeFileCrc(abs) == entry.c))
 								matches = true;
 							if (!matches && entry.c != null && entry.c.length > 0 && isTextLikeFile(entry.p) && matchesTextNormalizedCrc(abs, entry.s, entry.c))
@@ -7569,6 +7828,32 @@ class OnlineModSync
 				{
 					missing.push(i);
 					missingBytes += entry.s;
+				}
+			}
+
+			// always download Sparrow .png and .xml companions together in optimized mode so repacked UVs never desync
+			if (streamOptimized && missing.length > 0)
+			{
+				var missingSet:Map<Int, Bool> = new Map();
+				for (mIdx in missing) missingSet.set(mIdx, true);
+				var initialMissing = missing.copy();
+				for (mIdx in initialMissing)
+				{
+					var me = manifest[mIdx];
+					if (me == null || !isSafeRelativePath(me.p)) continue;
+					var low = me.p.toLowerCase();
+					if (!low.endsWith('.png') && !low.endsWith('.xml')) continue;
+					var compKey = low.substr(0, low.length - 4) + (low.endsWith('.png') ? '.xml' : '.png');
+					if (relToIdx.exists(compKey))
+					{
+						var compIdx = relToIdx.get(compKey);
+						if (!missingSet.exists(compIdx))
+						{
+							missingSet.set(compIdx, true);
+							missing.push(compIdx);
+							missingBytes += manifest[compIdx].s;
+						}
+					}
 				}
 			}
 
@@ -8120,6 +8405,12 @@ class OnlineModSync
 				return 4;
 			}
 			var orderedIndices = requestedIndices.copy();
+			var requestedRelSet:Map<String, Bool> = new Map();
+			for (rIdx in requestedIndices)
+			{
+				if (rIdx >= 0 && rIdx < manifest.length && manifest[rIdx] != null && isSafeRelativePath(manifest[rIdx].p))
+					requestedRelSet.set(manifest[rIdx].p.toLowerCase(), true);
+			}
 			orderedIndices.sort(function(a, b)
 			{
 				var pa = streamPriority(a);
@@ -8192,7 +8483,10 @@ class OnlineModSync
 										}
 									}
 									if (FileSystem.exists(srcAbs))
-										res = prepareOptimizedFile(srcAbs, entry.p, entry.c, optRoot, isFb, streamOptExtreme, rootDir);
+									{
+										var allowRepack = isCompanionPairFullyRequested(srcAbs, entry.p, requestedRelSet);
+										res = prepareOptimizedFile(srcAbs, entry.p, entry.c, optRoot, isFb, streamOptExtreme, rootDir, allowRepack, requestedRelSet);
+									}
 								}
 							}
 							readyMutex.acquire();
@@ -8219,9 +8513,11 @@ class OnlineModSync
 			var lastSpeedSampleEffBytes = 0.0;
 			var ewmaSpeedBps = 0.0;
 
-			// streaming micro-file bundle accumulator: packs small files (<= 32 KB) into 1 fast-zlib packet
+			// streaming micro-file bundle accumulator: packs small files (<= 32 KB, or <= 64 KB text) into 1 frame
 			var bundleItems:Array<{idx:Int, data:Bytes, path:String}> = [];
 			var bundleRawBytes = 0;
+			var bundleWireBytes = 2;
+			var bundleHasCompressible = false;
 			function flushMicroBundle():Bool
 			{
 				if (bundleItems.length == 0) return true;
@@ -8245,16 +8541,19 @@ class OnlineModSync
 				}
 				var bFlags = 0;
 				var bPayload:Bytes = rawBuf;
-				try
+				if (bundleHasCompressible)
 				{
-					var comp:Bytes = useLz4 ? FastCodec.compress(rawBuf) : Compress.run(rawBuf, zlibLevel);
-					if (comp != null && comp.length < rawBuf.length)
+					try
 					{
-						bPayload = comp;
-						bFlags |= (useLz4 ? FLAG_LZ4 : FLAG_COMPRESSED);
+						var comp:Bytes = useLz4 ? FastCodec.compress(rawBuf) : Compress.run(rawBuf, zlibLevel);
+						if (comp != null && comp.length < rawBuf.length)
+						{
+							bPayload = comp;
+							bFlags |= (useLz4 ? FLAG_LZ4 : FLAG_COMPRESSED);
+						}
 					}
+					catch (_:Dynamic) {}
 				}
-				catch (_:Dynamic) {}
 
 				var waitStart = Sys.time();
 				var prevAcked = getJobAckedSeq(transferId);
@@ -8295,6 +8594,8 @@ class OnlineModSync
 				}
 				bundleItems.resize(0);
 				bundleRawBytes = 0;
+				bundleWireBytes = 2;
+				bundleHasCompressible = false;
 				return sentOk;
 			}
 
@@ -8418,7 +8719,9 @@ class OnlineModSync
 					hostSrcBytesDone += entry.s;
 					hostWireBytesDone += fileSize;
 				}
-				if (allowBundle && fileSize <= BUNDLE_MAX_ITEM_BYTES)
+				var itemIsText:Bool = isCompressible(entry.p);
+				var itemBundleCap:Int = itemIsText ? BUNDLE_MAX_TEXT_ITEM_BYTES : BUNDLE_MAX_ITEM_BYTES;
+				if (allowBundle && fileSize <= itemBundleCap)
 				{
 					var smallBytes:Bytes = null;
 					if (fileSize == 0)
@@ -8435,25 +8738,24 @@ class OnlineModSync
 					}
 					if (smallBytes != null)
 					{
-						if (bundleItems.length > 0 && (bundleItems.length >= BUNDLE_MAX_ITEMS || bundleRawBytes + 8 + smallBytes.length > BUNDLE_MAX_RAW_BYTES))
+						var nextWire:Int = bundleWireBytes + 8 + smallBytes.length;
+						if (bundleItems.length > 0 && (bundleItems.length >= BUNDLE_MAX_ITEMS || nextWire > BUNDLE_MAX_RAW_BYTES))
 						{
 							if (!flushMicroBundle()) { ok = false; break; }
 						}
 						bundleItems.push({idx: idx, data: smallBytes, path: entry.p});
 						bundleRawBytes += smallBytes.length;
-						if (bundleItems.length >= BUNDLE_MAX_ITEMS || bundleRawBytes >= BUNDLE_MAX_RAW_BYTES)
+						bundleWireBytes += 8 + smallBytes.length;
+						if (itemIsText && smallBytes.length > 64) bundleHasCompressible = true;
+						if (bundleItems.length >= BUNDLE_MAX_ITEMS || bundleWireBytes >= BUNDLE_MAX_RAW_BYTES)
 						{
 							if (!flushMicroBundle()) { ok = false; break; }
 						}
 						continue;
 					}
 				}
-				else if (allowBundle && bundleItems.length > 0)
-				{
-					if (!flushMicroBundle()) { ok = false; break; }
-				}
 
-				var compressThis = isCompressible(entry.p) && fileSize > 256;
+				var compressThis = itemIsText && fileSize > 256;
 
 				try
 				{

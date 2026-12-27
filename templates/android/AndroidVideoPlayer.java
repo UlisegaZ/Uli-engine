@@ -1188,17 +1188,24 @@ public final class AndroidVideoPlayer {
 		if (!inst.frameAvailable.compareAndSet(true, false)) return false;
 		if (targetGlTexId <= 0 || targetWidth <= 0 || targetHeight <= 0) {
 			// Consume frame so SurfaceTexture queue never stalls
-			try { inst.surfaceTexture.updateTexImage(); } catch (Throwable ignored) {}
+			synchronized (inst.lock) {
+				if (!inst.disposed && inst.surfaceTexture != null) {
+					try { inst.surfaceTexture.updateTexImage(); } catch (Throwable ignored) {}
+				}
+			}
 			return false;
 		}
 		if (!ensureBlitProgramOnGlThread()) return false;
 
-		try {
-			inst.surfaceTexture.updateTexImage();
-			inst.surfaceTexture.getTransformMatrix(inst.stMatrix);
-		} catch (Throwable t) {
-			Log.w(TAG, "updateTexImage warning: " + t.getMessage());
-			return false;
+		synchronized (inst.lock) {
+			if (inst.disposed || inst.surfaceTexture == null) return false;
+			try {
+				inst.surfaceTexture.updateTexImage();
+				inst.surfaceTexture.getTransformMatrix(inst.stMatrix);
+			} catch (Throwable t) {
+				Log.w(TAG, "updateTexImage warning: " + t.getMessage());
+				return false;
+			}
 		}
 
 		// Save ALL GLES2 state touched by our blit pass so OpenFL Context3D's state cache remains 100% consistent
@@ -1333,24 +1340,24 @@ public final class AndroidVideoPlayer {
 		synchronized (inst.lock) {
 			inst.releaseMediaPlayerLocked();
 			inst.sourceBytes = null;
-		}
-		if (inst.surface != null) {
-			try { inst.surface.release(); } catch (Throwable ignored) {}
-			inst.surface = null;
-		}
-		if (inst.surfaceTexture != null) {
-			try { inst.surfaceTexture.setOnFrameAvailableListener(null); } catch (Throwable ignored) {}
-			try { inst.surfaceTexture.release(); } catch (Throwable ignored) {}
-			inst.surfaceTexture = null;
-		}
-		if (inst.oesTexId != 0) {
-			if (EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT) {
-				try {
-					int[] tex = new int[] { inst.oesTexId };
-					GLES20.glDeleteTextures(1, tex, 0);
-				} catch (Throwable ignored) {}
+			if (inst.surface != null) {
+				try { inst.surface.release(); } catch (Throwable ignored) {}
+				inst.surface = null;
 			}
-			inst.oesTexId = 0;
+			if (inst.surfaceTexture != null) {
+				try { inst.surfaceTexture.setOnFrameAvailableListener(null); } catch (Throwable ignored) {}
+				try { inst.surfaceTexture.release(); } catch (Throwable ignored) {}
+				inst.surfaceTexture = null;
+			}
+			if (inst.oesTexId != 0) {
+				if (EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT) {
+					try {
+						int[] tex = new int[] { inst.oesTexId };
+						GLES20.glDeleteTextures(1, tex, 0);
+					} catch (Throwable ignored) {}
+				}
+				inst.oesTexId = 0;
+			}
 		}
 	}
 }

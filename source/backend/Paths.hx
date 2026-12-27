@@ -540,6 +540,10 @@ class Paths
 	{
 		if (key == null) return 'assets/videos/.$VIDEO_EXT';
 		var clean = key.trim().replace('\\', '/');
+		#if sys
+		if (clean.length > 0 && clean.indexOf('..') < 0 && FileSystem.exists(clean) && !FileSystem.isDirectory(clean))
+			return clean;
+		#end
 		while (clean.startsWith('/')) clean = clean.substr(1);
 		if (clean.toLowerCase().startsWith('videos/'))
 			clean = clean.substr(7);
