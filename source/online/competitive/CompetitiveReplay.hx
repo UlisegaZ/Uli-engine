@@ -174,6 +174,7 @@ class CompetitiveRecorder
 		queueGlobalPopup:Bool = true
 	):PendingRankPopup
 	{
+		if (states.PlayState.chartingMode) return null;
 		var accRatio = Math.isNaN(accuracyRatio) ? 0.0 : Math.max(0.0, Math.min(1.0, accuracyRatio));
 		var accPct = Math.floor(accRatio * 10000) / 100;
 		var density = FunkinPoints.calcSongDensity(playerNoteTimes, lengthMs, playbackRate);
@@ -190,16 +191,19 @@ class CompetitiveRecorder
 			healthloss: isOnlineMatchPlay ? 1.0 : ClientPrefs.getGameplaySetting('healthloss')
 		};
 
+		var canonicalObj:Dynamic = try Json.parse(canonicalJson) catch (_:Dynamic) null;
+		var baseChartKeys:Int = (canonicalObj != null && canonicalObj.keys != null) ? Std.int(canonicalObj.keys) : keys;
 		var validMods = FunkinPoints.areModifiersValidForFP(
 			overchart,
 			modsObj.botplay,
 			modsObj.practice,
 			modsObj.instakill,
 			Std.parseFloat(Std.string(modsObj.healthgain)),
-			Std.parseFloat(Std.string(modsObj.healthloss))
+			Std.parseFloat(Std.string(modsObj.healthloss)),
+			portkeys,
+			baseChartKeys
 		);
 
-		var canonicalObj:Dynamic = try Json.parse(canonicalJson) catch (_:Dynamic) null;
 		var isRankedLocal = false; // Server is authoritative for ranked status (prevents spoofed local Drive links)
 		// Never submit scores for non-base mods without a recorded GameBanana/Drive link
 		var hasValidSource = (modFolder.length == 0 || modUrl.length > 0);

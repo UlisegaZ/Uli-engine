@@ -67,8 +67,20 @@ enum abstract WaveformTarget(String)
 class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychUIEvent
 {
 	public static var audioFallbackMod:String = null;
+	public static var cneSourceChart:backend.CNECompact.CneChartData = null;
+	public static var cneSourceMod:String = null;
+	public static var cneSourceDiff:String = null;
+	public static var cneSourceVar:String = null;
 	public static var savedPlaytestTime:Null<Float> = null;
 	public static var savedPlaytestSong:String = null;
+
+	public static function clearCneSource()
+	{
+		cneSourceChart = null;
+		cneSourceMod = null;
+		cneSourceDiff = null;
+		cneSourceVar = null;
+	}
 
 	public static final defaultEvents:Array<Array<String>> =
 	[
@@ -1271,6 +1283,7 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 		saveChartAutosaveSnapshot(true);
 		savedPlaytestTime = null;
 		savedPlaytestSong = null;
+		clearCneSource();
 		PlayState.chartingMode = false;
 		MusicBeatState.switchState(new states.editors.MasterEditorMenu());
 		FlxG.sound.playMusic(Paths.music('freakyMenu'));
@@ -4356,6 +4369,7 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 					{
 						Song.chartPath = fileDialog.path;
 						audioFallbackMod = null;
+						clearCneSource();
 						loadChart(loadedChart);
 						reloadNotesDropdowns();
 						prepareReload();
@@ -5817,7 +5831,15 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 		savedPlaytestSong = (PlayState.SONG != null && PlayState.SONG.song != null) ? Paths.formatToSongPath(PlayState.SONG.song) : null;
 		setSongPlaying(false);
 		updateChartData();
-		StageData.loadDirectory(PlayState.SONG);
+		if (cneSourceChart != null && cneSourceMod != null && backend.CNECompact.isActive())
+		{
+			backend.CNECompact.applySwagSongEdits(cneSourceChart, PlayState.SONG);
+			backend.CNECompact.loadLoadedChart(cneSourceChart, cneSourceMod, cneSourceDiff != null ? cneSourceDiff : 'normal', cneSourceVar);
+		}
+		else
+		{
+			StageData.loadDirectory(PlayState.SONG);
+		}
 		LoadingState.loadAndSwitchState(new PlayState());
 		ClientPrefs.toggleVolumeKeys(true);
 	}

@@ -386,9 +386,15 @@ class CneReflectHelper {
 		if (o == null || field == null) return false;
 		if (Std.isOfType(o, CneSaveDataProxy)) {
 			var p:CneSaveDataProxy = cast o;
+			if (CneControlsProxy.customSaveOverrides.exists(field)) return true;
 			if (p._customData != null && p._customData.exists(field)) return true;
 			if (flixel.FlxG.save != null && flixel.FlxG.save.data != null && Reflect.hasField(flixel.FlxG.save.data, field)) return true;
+			if (CneControlsProxy.customSaveDefaults.exists(field)) return true;
 			return Reflect.hasField(p, field);
+		}
+		if (flixel.FlxG.save != null && flixel.FlxG.save.data != null && o == flixel.FlxG.save.data) {
+			if (CneControlsProxy.customSaveOverrides.exists(field)) return true;
+			if (!Reflect.hasField(o, field) && CneControlsProxy.customSaveDefaults.exists(field)) return true;
 		}
 		if (Std.isOfType(o, CneShader)) return cast(o, CneShader).hget(field) != null || Reflect.hasField(o, field);
 		if (Reflect.hasField(o, field)) return true;
@@ -400,6 +406,10 @@ class CneReflectHelper {
 	@:keep public static function field(o:Dynamic, field:String):Dynamic {
 		if (o == null || field == null) return null;
 		if (Std.isOfType(o, CneSaveDataProxy)) return cast(o, CneSaveDataProxy).getProp(field);
+		if (flixel.FlxG.save != null && flixel.FlxG.save.data != null && o == flixel.FlxG.save.data) {
+			if (CneControlsProxy.customSaveOverrides.exists(field)) return CneControlsProxy.customSaveOverrides.get(field);
+			if (!Reflect.hasField(o, field) && CneControlsProxy.customSaveDefaults.exists(field)) return CneControlsProxy.customSaveDefaults.get(field);
+		}
 		if (Std.isOfType(o, CneShader)) return cast(o, CneShader).hget(field);
 		if (Reflect.hasField(o, field)) return Reflect.field(o, field);
 		var hg:Dynamic = Reflect.field(o, 'hget');
@@ -410,6 +420,10 @@ class CneReflectHelper {
 	@:keep public static function getProperty(o:Dynamic, field:String):Dynamic {
 		if (o == null || field == null) return null;
 		if (Std.isOfType(o, CneSaveDataProxy)) return cast(o, CneSaveDataProxy).getProp(field);
+		if (flixel.FlxG.save != null && flixel.FlxG.save.data != null && o == flixel.FlxG.save.data) {
+			if (CneControlsProxy.customSaveOverrides.exists(field)) return CneControlsProxy.customSaveOverrides.get(field);
+			if (!Reflect.hasField(o, field) && CneControlsProxy.customSaveDefaults.exists(field)) return CneControlsProxy.customSaveDefaults.get(field);
+		}
 		if (Std.isOfType(o, CneShader)) return cast(o, CneShader).hget(field);
 		var hg:Dynamic = Reflect.field(o, 'hget');
 		if (hg != null && Reflect.isFunction(hg)) {
@@ -493,11 +507,14 @@ class CneSaveDataProxy {
 
 	public function getProp(name:String):Dynamic {
 		if (name == null) return null;
+		if (CneControlsProxy.customSaveOverrides.exists(name)) return CneControlsProxy.customSaveOverrides.get(name);
 		if (FlxG.save != null && FlxG.save.data != null) {
 			if (Reflect.hasField(FlxG.save.data, name))
 				return Reflect.field(FlxG.save.data, name);
 		}
-		return _customData.get(name);
+		if (_customData.exists(name)) return _customData.get(name);
+		if (CneControlsProxy.customSaveDefaults.exists(name)) return CneControlsProxy.customSaveDefaults.get(name);
+		return null;
 	}
 
 	public function setProp(name:String, val:Dynamic):Dynamic {
@@ -588,13 +605,13 @@ class CneOptions {
 	public static var P1_NOTE_RIGHT(get, never):Array<Int>;
 	static function get_P1_NOTE_RIGHT():Array<Int> return ClientPrefs.keyBinds != null && ClientPrefs.keyBinds.exists('note_right') ? cast ClientPrefs.keyBinds.get('note_right') : [68, 39];
 	public static var P2_NOTE_LEFT(get, never):Array<Int>;
-	static function get_P2_NOTE_LEFT():Array<Int> return get_P1_NOTE_LEFT();
+	static function get_P2_NOTE_LEFT():Array<Int> { var p = get_P1_NOTE_LEFT(); return (p != null && p.length >= 2) ? [p[1], p[0]] : p; }
 	public static var P2_NOTE_DOWN(get, never):Array<Int>;
-	static function get_P2_NOTE_DOWN():Array<Int> return get_P1_NOTE_DOWN();
+	static function get_P2_NOTE_DOWN():Array<Int> { var p = get_P1_NOTE_DOWN(); return (p != null && p.length >= 2) ? [p[1], p[0]] : p; }
 	public static var P2_NOTE_UP(get, never):Array<Int>;
-	static function get_P2_NOTE_UP():Array<Int> return get_P1_NOTE_UP();
+	static function get_P2_NOTE_UP():Array<Int> { var p = get_P1_NOTE_UP(); return (p != null && p.length >= 2) ? [p[1], p[0]] : p; }
 	public static var P2_NOTE_RIGHT(get, never):Array<Int>;
-	static function get_P2_NOTE_RIGHT():Array<Int> return get_P1_NOTE_RIGHT();
+	static function get_P2_NOTE_RIGHT():Array<Int> { var p = get_P1_NOTE_RIGHT(); return (p != null && p.length >= 2) ? [p[1], p[0]] : p; }
 
 	public static var splines(get, set):Bool;
 	static function get_splines():Bool return true;
@@ -615,6 +632,152 @@ class CneOptions {
 }
 
 class CneControlsProxy {
+	public static var customControls:Map<String, {saveName:String, p1:Int, p2:Int, menuName:String}> = new Map();
+	public static var customSaveDefaults:Map<String, Int> = new Map();
+	public static var customSaveOverrides:Map<String, Int> = new Map();
+	public static var customLaneOrderByKeyCount:Map<Int, Array<Int>> = new Map();
+
+	static function getUliCustomizedKeys(low:String):Null<Array<Int>> {
+		if (low == null || ClientPrefs.keyBinds == null || ClientPrefs.defaultKeys == null) return null;
+		var kIdx = low.indexOf('k');
+		if (kIdx <= 0 || kIdx >= low.length - 1) return null;
+		var kc:Null<Int> = Std.parseInt(low.substr(0, kIdx));
+		var lane:Null<Int> = Std.parseInt(low.substr(kIdx + 1));
+		if (kc == null || lane == null || kc < 1 || kc > 9 || lane < 0 || lane >= kc) return null;
+		var arr = ManiaUtil.getKeysArray(kc - 1);
+		if (arr == null || arr.length != kc) return null;
+		var slot = getTouchSlotForLane(kc, lane);
+		if (slot < 0 || slot >= arr.length) return null;
+		var act = arr[slot];
+		var cur = ClientPrefs.keyBinds.get(act);
+		var def = ClientPrefs.defaultKeys.get(act);
+		if (cur == null || def == null) return null;
+		var curClean:Array<Int> = [];
+		for (fk in cur) {
+			var kv:Int = (fk : Int);
+			if (kv > 0 && curClean.indexOf(kv) < 0) curClean.push(kv);
+		}
+		var defClean:Array<Int> = [];
+		for (fk in def) {
+			var kv:Int = (fk : Int);
+			if (kv > 0 && defClean.indexOf(kv) < 0) defClean.push(kv);
+		}
+		var same = (curClean.length == defClean.length);
+		if (same) {
+			for (i in 0...curClean.length) {
+				if (curClean[i] != defClean[i]) { same = false; break; }
+			}
+		}
+		return same ? null : curClean;
+	}
+
+	static function parseKeyName(raw:String):Int {
+		if (raw == null) return 0;
+		var t = StringTools.trim(raw).toUpperCase();
+		if (t == '' || t == 'NONE') return 0;
+		var fk:Int = (FlxKey.fromString(t) : Int);
+		return (fk > 0) ? fk : 0;
+	}
+
+	public static function loadFromConfig() {
+		customControls.clear();
+		customSaveDefaults.clear();
+		customSaveOverrides.clear();
+		customLaneOrderByKeyCount.clear();
+		if (!CneAssets.exists('data/config/controls.xml')) return;
+		try {
+			var raw = CneAssets.getText('data/config/controls.xml');
+			if (raw == null || raw == '') return;
+			if (raw.charCodeAt(0) == 0xFEFF) raw = raw.substr(1);
+			var root = Xml.parse(raw).firstElement();
+			if (root == null) return;
+			var visit:Xml->Void = null;
+			visit = function(el:Xml) {
+				for (child in el.elements()) {
+					var nodeName = child.nodeName.toLowerCase();
+					if (nodeName == 'control') {
+						var nameRaw = child.get('name');
+						if (nameRaw == null) continue;
+						var trimmed = StringTools.trim(nameRaw);
+						if (trimmed == '') continue;
+						var low = trimmed.toLowerCase();
+						var saveRaw = child.get('saveName');
+						var saveName = (saveRaw != null && StringTools.trim(saveRaw) != '') ? StringTools.trim(saveRaw) : ('control_' + trimmed);
+						var p1 = parseKeyName(child.get('keyP1'));
+						var p2 = parseKeyName(child.get('keyP2'));
+						var menuName = child.exists('menuName') ? child.get('menuName') : '';
+						customControls.set(low, {saveName: saveName, p1: p1, p2: p2, menuName: menuName});
+						if (p1 > 0) customSaveDefaults.set('P1_' + saveName, p1);
+						if (p2 > 0) customSaveDefaults.set('P2_' + saveName, p2);
+						var kIdx = low.indexOf('k');
+						if (kIdx > 0 && kIdx < low.length - 1) {
+							var kc:Null<Int> = Std.parseInt(low.substr(0, kIdx));
+							var lane:Null<Int> = Std.parseInt(low.substr(kIdx + 1));
+							if (kc != null && lane != null && kc >= 1 && kc <= 20 && lane >= 0 && lane < kc) {
+								var order = customLaneOrderByKeyCount.get(kc);
+								if (order == null) {
+									order = [];
+									customLaneOrderByKeyCount.set(kc, order);
+								}
+								if (order.indexOf(lane) < 0) order.push(lane);
+							}
+						}
+					} else {
+						visit(child);
+					}
+				}
+			};
+			visit(root);
+			for (low => entry in customControls) {
+				var uliKeys = getUliCustomizedKeys(low);
+				if (uliKeys != null) {
+					var k1:Int = (uliKeys.length > 0) ? uliKeys[0] : 0;
+					var k2:Int = (uliKeys.length > 1) ? uliKeys[1] : 0;
+					customSaveOverrides.set('P1_' + entry.saveName, k1);
+					customSaveOverrides.set('P2_' + entry.saveName, k2);
+					customSaveDefaults.set('P1_' + entry.saveName, k1);
+					customSaveDefaults.set('P2_' + entry.saveName, k2);
+				}
+			}
+		} catch (_:Dynamic) {}
+	}
+
+	public static function getControlKeys(name:String):Null<Array<Int>> {
+		if (name == null) return null;
+		var low = name.toLowerCase();
+		var entry = customControls.get(low);
+		if (entry == null) return null;
+		var uliKeys = getUliCustomizedKeys(low);
+		if (uliKeys != null) return uliKeys;
+		var p1:Int = entry.p1;
+		var p2:Int = entry.p2;
+		if (FlxG.save != null && FlxG.save.data != null) {
+			var k1 = 'P1_' + entry.saveName;
+			if (Reflect.hasField(FlxG.save.data, k1)) {
+				var v1:Dynamic = Reflect.field(FlxG.save.data, k1);
+				if (v1 != null) p1 = Std.int(v1);
+			}
+			var k2 = 'P2_' + entry.saveName;
+			if (Reflect.hasField(FlxG.save.data, k2)) {
+				var v2:Dynamic = Reflect.field(FlxG.save.data, k2);
+				if (v2 != null) p2 = Std.int(v2);
+			}
+		}
+		var out:Array<Int> = [];
+		if (p1 > 0) out.push(p1);
+		if (p2 > 0 && p2 != p1) out.push(p2);
+		return out;
+	}
+
+	public static function getTouchSlotForLane(kc:Int, lane:Int):Int {
+		var order = customLaneOrderByKeyCount.get(kc);
+		if (order != null && order.length == kc) {
+			var idx = order.indexOf(lane);
+			if (idx >= 0) return idx;
+		}
+		return lane;
+	}
+
 	public function new() {}
 	private inline function c():backend.Controls return backend.Controls.instance;
 
@@ -644,6 +807,67 @@ class CneControlsProxy {
 	public var NOTE_UP_R(get, never):Bool; function get_NOTE_UP_R():Bool return c().NOTE_UP_R;
 	public var NOTE_RIGHT_R(get, never):Bool; function get_NOTE_RIGHT_R():Bool return c().NOTE_RIGHT_R;
 
+	function checkMultiKey(name:String, status:flixel.input.FlxInput.FlxInputState):Bool {
+		if (name == null) return false;
+		var low = name.toLowerCase();
+		var kIdx = low.indexOf('k');
+		var kc:Null<Int> = null;
+		var lane:Null<Int> = null;
+		if (kIdx > 0 && kIdx < low.length - 1) {
+			kc = Std.parseInt(low.substr(0, kIdx));
+			lane = Std.parseInt(low.substr(kIdx + 1));
+		}
+		var customKeys = getControlKeys(low);
+		if (customKeys != null) {
+			for (fk in customKeys) {
+				if ((fk : Int) > 0 && FlxG.keys.checkStatus(fk, status)) return true;
+			}
+			if (kc != null && lane != null && kc >= 1 && kc <= 20 && lane >= 0 && lane < kc) {
+				var hb = mobile.TouchHitbox.current;
+				if (hb != null && lane < 20) {
+					var touchSlot = getTouchSlotForLane(kc, lane);
+					var act = (kc <= 9) ? ManiaUtil.getKeysArray(kc - 1)[touchSlot] : ('codename_lane_' + touchSlot);
+					return switch (status) {
+						case JUST_PRESSED: hb.isJustPressed(act);
+						case JUST_RELEASED: hb.isJustReleased(act);
+						default: hb.isPressed(act);
+					};
+				}
+			}
+			return false;
+		}
+		if (kc == null || lane == null || kc < 1 || kc > 20 || lane < 0 || lane >= kc) return false;
+		if (FlxG.save != null && FlxG.save.data != null) {
+			for (pfx in ['P1_control_', 'P2_control_']) {
+				var saved:Dynamic = Reflect.field(FlxG.save.data, pfx + low);
+				var fk:Int = (saved != null) ? Std.int(saved) : 0;
+				if (fk > 0 && FlxG.keys.checkStatus(fk, status)) return true;
+			}
+		}
+		if (kc <= 9 && ClientPrefs.keyBinds != null) {
+			var arr = ManiaUtil.getKeysArray(kc - 1);
+			if (arr != null && lane < arr.length) {
+				var binds = ClientPrefs.keyBinds.get(arr[lane]);
+				if (binds != null) {
+					for (fk in binds) {
+						if ((fk : Int) > 0 && FlxG.keys.checkStatus(fk, status)) return true;
+					}
+				}
+			}
+		}
+		var hb = mobile.TouchHitbox.current;
+		if (hb != null && lane < 20) {
+			var touchSlot = getTouchSlotForLane(kc, lane);
+			var act = (kc <= 9) ? ManiaUtil.getKeysArray(kc - 1)[touchSlot] : ('codename_lane_' + touchSlot);
+			return switch (status) {
+				case JUST_PRESSED: hb.isJustPressed(act);
+				case JUST_RELEASED: hb.isJustReleased(act);
+				default: hb.isPressed(act);
+			};
+		}
+		return false;
+	}
+
 	public function getJustPressed(name:String):Bool {
 		if (name == null) return false;
 		switch (name.toUpperCase()) {
@@ -659,7 +883,7 @@ class CneControlsProxy {
 			case 'DOWN': return DOWN_P;
 			case 'LEFT': return LEFT_P;
 			case 'RIGHT': return RIGHT_P;
-			default: return false;
+			default: return checkMultiKey(name, JUST_PRESSED);
 		}
 	}
 	public function getPressed(name:String):Bool {
@@ -673,7 +897,7 @@ class CneControlsProxy {
 			case 'DOWN': return DOWN;
 			case 'LEFT': return LEFT;
 			case 'RIGHT': return RIGHT;
-			default: return false;
+			default: return checkMultiKey(name, PRESSED);
 		}
 	}
 	public function getJustReleased(name:String):Bool {
@@ -683,7 +907,7 @@ class CneControlsProxy {
 			case 'NOTE_DOWN': return NOTE_DOWN_R;
 			case 'NOTE_UP': return NOTE_UP_R;
 			case 'NOTE_RIGHT': return NOTE_RIGHT_R;
-			default: return false;
+			default: return checkMultiKey(name, JUST_RELEASED);
 		}
 	}
 }
@@ -2209,9 +2433,54 @@ class CnePaths {
 		}
 
 		var gfx:FlxGraphic = getGraphic(imgId, true);
-		if (!Paths.isGraphicValid(gfx)) return null;
-
 		var noExt = imgId.substr(0, imgId.length - 4);
+		if (!Paths.isGraphicValid(gfx)) {
+			// CNE multi-sparrow folder support (e.g. images/characters/foo/1.png + 1.xml, 2.png + 2.xml)
+			var folderEntries = getFolderContent(noExt, false);
+			if (folderEntries != null && folderEntries.length > 0) {
+				var stems:Array<String> = [];
+				var seenStems:Map<String, Bool> = new Map();
+				for (fe in folderEntries) {
+					var fl = fe.toLowerCase();
+					if (fl.endsWith('.xml') || fl.endsWith('.txt') || fl.endsWith('.json')) {
+						if (fl == 'animation.json' || fl.startsWith('spritemap')) continue;
+						var stem = fe.substr(0, fe.lastIndexOf('.'));
+						var sl = stem.toLowerCase();
+						if (!seenStems.exists(sl)) {
+							seenStems.set(sl, true);
+							stems.push(stem);
+						}
+					}
+				}
+				if (stems.length > 0) {
+					stems.sort(function(a, b):Int {
+						var ia = Std.parseInt(a);
+						var ib = Std.parseInt(b);
+						if (ia != null && ib != null && ia != ib) return ia - ib;
+						return a < b ? -1 : (a > b ? 1 : 0);
+					});
+					var parts:Array<FlxAtlasFrames> = [];
+					for (stem in stems) {
+						var subCol = getFrames(noExt + '/' + stem, library);
+						if (subCol != null && Std.isOfType(subCol, FlxAtlasFrames))
+							parts.push(cast subCol);
+					}
+					if (parts.length == 1) {
+						framesCache.set(cacheKey, parts[0]);
+						return parts[0];
+					} else if (parts.length > 1) {
+						var dummyGfx = FlxGraphic.fromRectangle(1, 1, 0, false, cacheKey + '__multi');
+						if (dummyGfx != null) dummyGfx.destroyOnNoUse = false;
+						var merged = new FlxAtlasFrames(dummyGfx);
+						for (p in parts) merged.addAtlas(p);
+						framesCache.set(cacheKey, merged);
+						return merged;
+					}
+				}
+			}
+			return null;
+		}
+
 		var cols:FlxFramesCollection = null;
 
 		if (CneAssets.exists(noExt + '.xml')) {
@@ -5468,7 +5737,8 @@ class CnePlayAnimEvent extends CneScriptEvent {
 
 @:keep
 class CnePlayAnimContextHelper {
-	public static inline var NONE:String = "NONE";
+	public static var NONE(get, never):String;
+	static inline function get_NONE():String return "NONE";
 	public static inline var SING:String = "SING";
 	public static inline var DANCE:String = "DANCE";
 	public static inline var MISS:String = "MISS";
@@ -6748,9 +7018,16 @@ class CneFlxCamFollowHelper {
 	public static var NO_DEAD_ZONE = FlxCameraFollowStyle.NO_DEAD_ZONE;
 }
 
+@:keep
 class CneFlxKeyHelper {
-	public static inline function fromString(s:String):Int return FlxKey.fromString(s);
+	public static var fromStringMap(get, never):Map<String, FlxKey>;
+	static inline function get_fromStringMap():Map<String, FlxKey> return FlxKey.fromStringMap;
+	public static var toStringMap(get, never):Map<FlxKey, String>;
+	static inline function get_toStringMap():Map<FlxKey, String> return FlxKey.toStringMap;
+	public static inline function fromString(s:String):Int return (s != null) ? (FlxKey.fromString(s) : Int) : (FlxKey.NONE : Int);
 	public static inline function toString(k:Int):String return FlxKey.toStringMap.get(k);
+	public static var NONE(get, never):Int;
+	static inline function get_NONE():Int return (FlxKey.NONE : Int);
 }
 
 @:keep
@@ -6763,7 +7040,8 @@ class CneFlxGamepadInputIDHelper {
 	public static inline function toString(id:Int):String return FlxGamepadInputID.toStringMap.get(id);
 
 	public static inline var ANY:Int = FlxGamepadInputID.ANY;
-	public static inline var NONE:Int = FlxGamepadInputID.NONE;
+	public static var NONE(get, never):Int;
+	static inline function get_NONE():Int return FlxGamepadInputID.NONE;
 	public static inline var A:Int = FlxGamepadInputID.A;
 	public static inline var B:Int = FlxGamepadInputID.B;
 	public static inline var X:Int = FlxGamepadInputID.X;
@@ -9892,6 +10170,7 @@ class CneMultiKey {
 
 	public static function getDefaultKeysForCount(keyCount:Int, ?includeModSave4K:Bool = false):Array<Array<Int>> {
 		var k = clampKeyCount(keyCount);
+		var res:Array<Array<Int>> = null;
 		if (k <= 9 && ClientPrefs.keyBinds != null) {
 			if (k == 4) {
 				var l = ClientPrefs.keyBinds.get('note_left');
@@ -9921,25 +10200,33 @@ class CneMultiKey {
 							out[lane].push(extraKey);
 					}
 				}
-				return out;
-			}
-			var maniaArr = ManiaUtil.getKeysArray(k - 1);
-			if (maniaArr != null && maniaArr.length == k) {
-				var out:Array<Array<Int>> = [];
-				for (act in maniaArr) {
-					var binds = ClientPrefs.keyBinds.get(act);
-					out.push(binds != null ? binds : []);
+				res = out;
+			} else {
+				var maniaArr = ManiaUtil.getKeysArray(k - 1);
+				if (maniaArr != null && maniaArr.length == k) {
+					var out:Array<Array<Int>> = [];
+					for (act in maniaArr) {
+						var binds = ClientPrefs.keyBinds.get(act);
+						out.push(binds != null ? binds : []);
+					}
+					res = out;
 				}
-				return out;
 			}
 		}
-		var fallbackPool:Array<Int> = [
-			FlxKey.A, FlxKey.S, FlxKey.D, FlxKey.F, FlxKey.G,
-			FlxKey.H, FlxKey.J, FlxKey.K, FlxKey.L, FlxKey.SPACE,
-			FlxKey.Z, FlxKey.X, FlxKey.C, FlxKey.V, FlxKey.B,
-			FlxKey.N, FlxKey.M, FlxKey.Q, FlxKey.W, FlxKey.E
-		];
-		return [for (i in 0...k) [fallbackPool[i % fallbackPool.length]]];
+		if (res == null) {
+			var fallbackPool:Array<Int> = [
+				FlxKey.A, FlxKey.S, FlxKey.D, FlxKey.F, FlxKey.G,
+				FlxKey.H, FlxKey.J, FlxKey.K, FlxKey.L, FlxKey.SPACE,
+				FlxKey.Z, FlxKey.X, FlxKey.C, FlxKey.V, FlxKey.B,
+				FlxKey.N, FlxKey.M, FlxKey.Q, FlxKey.W, FlxKey.E
+			];
+			res = [for (i in 0...k) [fallbackPool[i % fallbackPool.length]]];
+		}
+		for (i in 0...k) {
+			var ck = CneControlsProxy.getControlKeys(k + 'k' + i);
+			if (ck != null) res[i] = ck;
+		}
+		return res;
 	}
 
 	public static function buildKeyCountTimeline(chart:CneChartData, slId:Int):Array<{time:Float, kc:Int}> {
@@ -10034,17 +10321,25 @@ class CneMultiKey {
 		var hb = mobile.TouchHitbox.current;
 		if (hb == null) return;
 		var pat = getPatternForCount(keyCount);
-		var cols:Array<FlxColor> = [for (d in pat) switch (d % 4) {
-			case 0: 0xFFC24B99;
-			case 1: 0xFF00FFFF;
-			case 2: 0xFF12FA05;
-			default: 0xFFF9393F;
+		var order = CneControlsProxy.customLaneOrderByKeyCount.get(keyCount);
+		var useOrder = (order != null && order.length == keyCount);
+		var cols:Array<FlxColor> = [for (i in 0...pat.length) {
+			var srcLane = useOrder ? order[i] : i;
+			switch (pat[srcLane] % 4) {
+				case 0: 0xFFC24B99;
+				case 1: 0xFF00FFFF;
+				case 2: 0xFF12FA05;
+				default: 0xFFF9393F;
+			}
 		}];
-		var labels:Array<String> = [for (i in 0...pat.length) switch (pat[i] % 4) {
-			case 0: 'L';
-			case 1: 'D';
-			case 2: 'U';
-			default: 'R';
+		var labels:Array<String> = [for (i in 0...pat.length) {
+			var srcLane = useOrder ? order[i] : i;
+			switch (pat[srcLane] % 4) {
+				case 0: 'L';
+				case 1: 'D';
+				case 2: 'U';
+				default: 'R';
+			}
 		}];
 		hb.setCodenameDynamicLayout(keyCount, cols, labels);
 	}
@@ -10232,6 +10527,16 @@ class CneNoteGroup extends FlxTypedGroup<CneNote> {
 
 	public function new() { super(); }
 
+	override function set_cameras(Value:Array<FlxCamera>):Array<FlxCamera> {
+		var res = super.set_cameras(Value);
+		if (members != null) {
+			for (n in members) {
+				if (n != null) n.cameras = (Value != null) ? Value.copy() : null;
+			}
+		}
+		return res;
+	}
+
 	inline function activeSongPos():Float {
 		return (__forcedSongPos != null) ? __forcedSongPos : CneConductor.songPosition;
 	}
@@ -10388,7 +10693,7 @@ class CneStrum extends CneSprite {
 		return this.angle;
 	}
 
-	public function loadStrumGraphic(?spriteOverride:String) {
+	public function loadStrumGraphic(?spriteOverride:String, ?animPrefixOverride:String) {
 		var sp = (spriteOverride != null && spriteOverride.length > 0) ? spriteOverride : 'game/notes/default';
 		if (!CneAssets.exists(CnePaths.image(sp))) sp = 'NOTE_assets';
 		var framesCol = CnePaths.getFrames(sp);
@@ -10409,7 +10714,9 @@ class CneStrum extends CneSprite {
 		var sc:Float = baseScale * mult;
 		var pat = CneMultiKey.getPatternForCount(kc);
 		var dir = pat[ID % pat.length] % 4;
-		var animName = CneMultiKey.ANIM_NAMES[dir];
+		var animName = (animPrefixOverride != null && animPrefixOverride.trim().length > 0)
+			? animPrefixOverride.trim()
+			: CneMultiKey.ANIM_NAMES[dir];
 		var arrowName = 'arrow' + animName.toUpperCase();
 		_usesPsychRgb = usedPsychRgb;
 		_psychRgbDir = dir;
@@ -10467,6 +10774,7 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 	public var characters:Array<CneCharacter> = [];
 	public var cpu:Bool = false;
 	public var opponentSide:Bool = false;
+	public var controls:CneControlsProxy = CnePlayerSettings.solo.controls;
 	public var vocals:FlxSound = null;
 	public var vocalsSuffix:String = "";
 	public var keyCount:Int = 4;
@@ -10509,7 +10817,12 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 
 	override function set_cameras(Value:Array<FlxCamera>):Array<FlxCamera> {
 		var res = super.set_cameras(Value);
-		if (notes != null && Value != null) notes.cameras = Value.copy();
+		if (members != null) {
+			for (s in members) {
+				if (s != null) s.cameras = (Value != null) ? Value.copy() : null;
+			}
+		}
+		if (notes != null) notes.cameras = (Value != null) ? Value.copy() : null;
 		return res;
 	}
 
@@ -10562,9 +10875,9 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 					s.getJustPressed = null;
 					s.getJustReleased = null;
 					s.setPosition(baseX + stepX * i, baseY);
-					s.loadStrumGraphic(spritePath);
+					s.loadStrumGraphic(spritePath, ev.animPrefix);
 				} else if (!ev.cancelled) {
-					s.loadStrumGraphic(spritePath);
+					s.loadStrumGraphic(spritePath, ev.animPrefix);
 				} else if (s.animation != null && s.animation.curAnim == null && s.animation.getByName('static') != null) {
 					s.playAnim('static');
 				}
@@ -10668,6 +10981,7 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 				if (ntName != null && ntName.length > 0 && CneAssets.exists(CnePaths.image('game/notes/' + ntName))) {
 					defaultSpritePath = 'game/notes/' + ntName;
 				}
+				var postEvents:Array<CneNoteCreationEvent> = null;
 				inline function spawnSingle(timeMs:Float, susLen:Float, isSus:Bool, prevN:CneNote, isEnd:Bool, parentHead:CneNote):CneNote {
 					var nObj = new CneNote(this, nid, timeMs, susLen, isSus, prevN, nData.type, ntName, true);
 					nObj.mustPress = !cpu && !opponentSide;
@@ -10710,8 +11024,8 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 						}
 						if (targetCams != null && targetCams.length > 0 && (nObj.cameras == null || nObj.cameras.length == 0)) nObj.cameras = targetCams.copy();
 						notes.add(nObj);
-						sess.scripts.event('onPostNoteCreation', ev);
-						CneGlobalScript.event('onPostNoteCreation', ev);
+						if (postEvents == null) postEvents = [];
+						postEvents.push(ev);
 					} else {
 						nObj.loadDefaultGraphic(defaultSpritePath);
 						if (isSus) {
@@ -10752,6 +11066,16 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 							head.tail.push(sus);
 							prev = sus;
 							rem -= curLen;
+						}
+					}
+				}
+				if (postEvents != null) {
+					for (pe in postEvents) {
+						sess.scripts.event('onPostNoteCreation', pe);
+						CneGlobalScript.event('onPostNoteCreation', pe);
+						if (!pe.note.isSustainNote) {
+							pe.note._cneCanonicalScaleX = Math.max(0.2, Math.abs(pe.note.scale.x));
+							pe.note._cneCanonicalScaleY = Math.max(0.2, Math.abs(pe.note.scale.y));
 						}
 					}
 				}
@@ -10994,6 +11318,16 @@ class CneSplashHandler extends FlxTypedGroup<CneSprite> {
 	public var grpMap:Map<String, CneSplashGroup> = new Map();
 	@:keep public var __grp:CneSplashGroup;
 	public function new() { super(); }
+
+	override function set_cameras(Value:Array<FlxCamera>):Array<FlxCamera> {
+		var res = super.set_cameras(Value);
+		if (members != null) {
+			for (n in members) {
+				if (n != null) n.cameras = (Value != null) ? Value.copy() : null;
+			}
+		}
+		return res;
+	}
 	@:keep public function getSplashGroup(name:String):CneSplashGroup {
 		var key = (name == null || name.length == 0) ? 'default' : name;
 		if (!grpMap.exists(key)) grpMap.set(key, new CneSplashGroup(key));
@@ -11727,6 +12061,13 @@ class CneCharacter extends CneSprite {
 	public var xmlImportedScripts:Array<CneHScript> = [];
 	public var charPosName:String = "dad";
 	public var lastAnimContext:String = "NONE";
+	public var singAnims:Array<String> = ['singLEFT', 'singDOWN', 'singUP', 'singRIGHT'];
+	public inline function getSingAnim(direction:Int, ?suffix:String = ""):String {
+		var arr = (singAnims != null && singAnims.length > 0) ? singAnims : ['singLEFT', 'singDOWN', 'singUP', 'singRIGHT'];
+		var dIdx = direction % arr.length;
+		if (dIdx < 0) dIdx += arr.length;
+		return arr[dIdx] + (suffix != null ? suffix : "");
+	}
 	public var danceOnBeat:Bool = true;
 	public var idleSuffix:String = "";
 	public var __baseFlipped:Bool = false;
@@ -12018,9 +12359,9 @@ class CneCharacter extends CneSprite {
 
 	public function sing(dir:Int, ?suffix:String = "", ?context:String = "SING", ?force:Bool = true) {
 		clearMissTint();
-		var anims = ['singLEFT', 'singDOWN', 'singUP', 'singRIGHT'];
-		var dIdx = dir % 4;
-		if (dIdx < 0) dIdx += 4;
+		var anims = (singAnims != null && singAnims.length > 0) ? singAnims : ['singLEFT', 'singDOWN', 'singUP', 'singRIGHT'];
+		var dIdx = dir % anims.length;
+		if (dIdx < 0) dIdx += anims.length;
 		var suf = (suffix != null) ? suffix : "";
 		var animName = anims[dIdx] + suf;
 		if (!hasAnim(animName)) animName = anims[dIdx];
@@ -12030,9 +12371,9 @@ class CneCharacter extends CneSprite {
 	}
 
 	@:keep public function playSingAnim(dir:Int, ?suffix:String = "", ?context:Dynamic = "SING", ?force:Bool = true) {
-		var anims = ['singLEFT', 'singDOWN', 'singUP', 'singRIGHT'];
-		var dIdx = dir % 4;
-		if (dIdx < 0) dIdx += 4;
+		var anims = (singAnims != null && singAnims.length > 0) ? singAnims : ['singLEFT', 'singDOWN', 'singUP', 'singRIGHT'];
+		var dIdx = dir % anims.length;
+		if (dIdx < 0) dIdx += anims.length;
 		var suf = (suffix != null) ? suffix : "";
 		var isMiss = (context == 1 || (context != null && Std.string(context).toUpperCase() == 'MISS'));
 		var ctxStr = isMiss ? 'MISS' : (context != null ? Std.string(context) : 'SING');
@@ -12696,7 +13037,8 @@ class CneSession {
 				if (fk > 0 && FlxG.keys.checkStatus(fk, PRESSED)) { pr = true; break; }
 			}
 			if (!pr && hb != null && i < 20) {
-				var act = (keyCount <= 9) ? ManiaUtil.getKeysArray(keyCount - 1)[i] : ('codename_lane_' + i);
+				var touchSlot = CneControlsProxy.getTouchSlotForLane(keyCount, i);
+				var act = (keyCount <= 9) ? ManiaUtil.getKeysArray(keyCount - 1)[touchSlot] : ('codename_lane_' + touchSlot);
 				if (hb.isPressed(act)) pr = true;
 			}
 			nextHold.push(pr);
@@ -12731,6 +13073,7 @@ class CneSession {
 		CnePaths.init();
 		CneFlags.reset();
 		CneFlags.loadFromData();
+		CneControlsProxy.loadFromConfig();
 		health = CneFlags.DEFAULT_HEALTH;
 		maxHealth = CneFlags.MAX_HEALTH;
 		minHealth = CneFlags.MIN_HEALTH;
@@ -13970,7 +14313,7 @@ class CneSession {
 		try {
 			var cOnline = online.OnlineManager.isInMatch();
 			var cRoomOver = cOnline && (online.OnlineManager.room != null && online.OnlineManager.room.overchart != null && online.OnlineManager.room.overchart > 0);
-			if (!isBotplay() && !practiceMode && (!cOnline || (!isNotesOnlyMode() && !cRoomOver)) && _prePortCompCanon != null && _prePortCompHash != null && _prePortCompHash.length == 64) {
+			if (!states.PlayState.chartingMode && !isBotplay() && !practiceMode && (!cOnline || (!isNotesOnlyMode() && !cRoomOver)) && _prePortCompCanon != null && _prePortCompHash != null && _prePortCompHash.length == 64) {
 				var cMod = (CNECompact.activeMod != null) ? CNECompact.activeMod : '';
 				var cDiff = (difficulty != null && difficulty.length > 0) ? difficulty : 'normal';
 				var cSong = (SONG != null && SONG.meta != null && SONG.meta.name != null) ? SONG.meta.name : 'Unknown';
@@ -15377,7 +15720,8 @@ class CneSession {
 				if (FlxG.keys.checkStatus(fk, JUST_RELEASED)) jr = true;
 			}
 			if (hb != null && i < 20) {
-				var act = (keyCount <= 9) ? ManiaUtil.getKeysArray(keyCount - 1)[i] : ('codename_lane_' + i);
+				var touchSlot = CneControlsProxy.getTouchSlotForLane(keyCount, i);
+				var act = (keyCount <= 9) ? ManiaUtil.getKeysArray(keyCount - 1)[touchSlot] : ('codename_lane_' + touchSlot);
 				if (hb.isJustPressed(act)) jp = true;
 				if (hb.isPressed(act)) pr = true;
 				if (hb.isJustReleased(act)) jr = true;
@@ -15397,14 +15741,24 @@ class CneSession {
 				var laneJP = (lane < touchJustPressedStates.length && touchJustPressedStates[lane]);
 				var laneJR = (lane < touchJustReleasedStates.length && touchJustReleasedStates[lane]);
 				var lanePR = (lane < touchHoldStates.length && touchHoldStates[lane]);
+				var hbJP = false;
+				var hbJR = false;
+				var hbPR = false;
+				if (hb != null && lane < 20) {
+					var touchSlot = CneControlsProxy.getTouchSlotForLane(keyCount, lane);
+					var act = (keyCount <= 9) ? ManiaUtil.getKeysArray(keyCount - 1)[touchSlot] : ('codename_lane_' + touchSlot);
+					hbJP = hb.isJustPressed(act);
+					hbPR = hb.isPressed(act);
+					hbJR = hb.isJustReleased(act);
+				}
 				if (s.getJustPressed != null && Reflect.isFunction(s.getJustPressed)) {
-					try { if (Reflect.callMethod(s, s.getJustPressed, [sl]) == true) laneJP = true; } catch (_:Dynamic) {}
+					try { laneJP = (Reflect.callMethod(s, s.getJustPressed, [sl]) == true) || hbJP; } catch (_:Dynamic) {}
 				}
 				if (s.getJustReleased != null && Reflect.isFunction(s.getJustReleased)) {
-					try { if (Reflect.callMethod(s, s.getJustReleased, [sl]) == true) laneJR = true; } catch (_:Dynamic) {}
+					try { laneJR = (Reflect.callMethod(s, s.getJustReleased, [sl]) == true) || hbJR; } catch (_:Dynamic) {}
 				}
 				if (s.getPressed != null && Reflect.isFunction(s.getPressed)) {
-					try { if (Reflect.callMethod(s, s.getPressed, [sl]) == true) lanePR = true; } catch (_:Dynamic) {}
+					try { lanePR = (Reflect.callMethod(s, s.getPressed, [sl]) == true) || hbPR; } catch (_:Dynamic) {}
 				}
 				if (lane < touchHoldStates.length) touchHoldStates[lane] = lanePR;
 				var gracePrevJP = false;
@@ -16058,6 +16412,7 @@ class CneSession {
 
 	public function triggerGameOver() {
 		var ev = scripts.event('onGameOver', new CneScriptEvent());
+		backend.DebugTrace.code('CNE:GO', 'health=' + health + ' min=' + minHealth + ' cancel=' + ev.cancelled + ' paused=' + paused);
 		if (ev.cancelled) return;
 		paused = true;
 		_lastRawInstTime = -1.0;
@@ -16089,7 +16444,7 @@ class CneSession {
 		for (sl in strumLines.members) if (sl != null && sl.vocals != null) sl.vocals.stop();
 
 		var cneRankPopup:online.competitive.CompetitiveClient.PendingRankPopup = null;
-		if (online.competitive.CompetitiveReplay.activeRecorder != null) {
+		if (online.competitive.CompetitiveReplay.activeRecorder != null && !states.PlayState.chartingMode) {
 			try {
 				var cWeighted:Float = sicks + goods * 0.67 + bads * 0.34;
 				cneRankPopup = online.competitive.CompetitiveReplay.activeRecorder.finalizeAndSubmit(
@@ -16130,7 +16485,7 @@ class CneSession {
 			? SONG.meta.name : backend.Song.loadedSongName;
 		var cSongTitle:String = (SONG != null && SONG.meta != null && SONG.meta.displayName != null && SONG.meta.displayName.trim().length > 0)
 			? SONG.meta.displayName : cSongRaw;
-		var validCneScore:Bool = !isBotplay() && !practiceMode;
+		var validCneScore:Bool = !isBotplay() && !practiceMode && !states.PlayState.chartingMode;
 		var cHits:Int = sicks + goods + bads + shits;
 		var cTotal:Int = cHits + misses;
 		var prevBestCne:Int = backend.Highscore.getScore(cSongRaw, states.PlayState.storyDifficulty);
@@ -16144,6 +16499,10 @@ class CneSession {
 				}
 			} catch (_:Dynamic) {}
 		}
+		if (states.PlayState.chartingMode && host != null) {
+			host.openChartEditor();
+			return;
+		}
 		var cneResChar:Null<String> = (ClientPrefs.data.resultsScreen && host != null)
 			? substates.ResultsSubState.resolvePlayableResultChar(
 				boyfriend != null ? boyfriend.curCharacter : '',
@@ -16151,6 +16510,7 @@ class CneSession {
 			)
 			: null;
 		var exitCne = function():Void {
+			states.PlayState.chartingMode = false;
 			CNECompact.clearPendingSong();
 			FlxG.sound.playMusic(Paths.music('freakyMenu'));
 			if (states.PlayState.isStoryMode)
@@ -16705,7 +17065,8 @@ class CNECompact {
 					var hasCharts = FileSystem.exists(full + '/charts') && FileSystem.isDirectory(full + '/charts');
 					var hasMeta = FileSystem.exists(full + '/meta.json');
 					if (!hasCharts && !hasMeta) continue;
-					if (getRegisteredSongEntryFast(modFolder, dirName) != null) continue;
+					var existingReg = getRegisteredSongEntryFast(modFolder, dirName);
+					if (existingReg != null && existingReg.rawSongDir != null && existingReg.rawSongDir.toLowerCase() == dirName.toLowerCase()) continue;
 					var meta = CneChart.loadChartMeta(dirName);
 					var diffs:Array<String> = [];
 					var scannedCharts:Array<String> = [];
@@ -17051,6 +17412,322 @@ class CNECompact {
 		};
 	}
 
+	/** Converts a CNE chart into an editable Psych SwagSong for ChartingState. */
+	public static function toEditableSwagSong(c:CneChartData, ?modFolder:String, ?diff:String, ?variation:String):SwagSong {
+		var base = toSwagSong(c);
+		var kc:Int = CneMultiKey.resolveSongKeyCount(c);
+		if (kc < 1) kc = 4;
+		if (kc > 9) kc = 9;
+		base.mania = kc - 1;
+		base.keyCount = kc;
+		base.format = 'psych_v1';
+
+		if (c == null) {
+			base.notes = [{ sectionNotes: [], sectionBeats: 4, mustHitSection: true }];
+			return base;
+		}
+
+		var baseBpm:Float = (c.meta != null && c.meta.bpm != null && c.meta.bpm > 0) ? c.meta.bpm : 100.0;
+		var baseBeats:Float = (c.meta != null && c.meta.beatsPerMeasure != null && c.meta.beatsPerMeasure > 0) ? c.meta.beatsPerMeasure : 4.0;
+		base.bpm = baseBpm;
+
+		var timingEvs:Array<{time:Float, bpm:Float, beats:Float}> = [];
+		var camEvs:Array<{time:Float, target:Int}> = [];
+		var otherEvs:Array<CneChartEvent> = [];
+		var maxTime:Float = 0.0;
+
+		if (c.strumLines != null) {
+			for (sl in c.strumLines) {
+				if (sl == null || sl.notes == null) continue;
+				for (rn in sl.notes) {
+					if (rn == null) continue;
+					var endT:Float = rn.time + (rn.sLen > 0 ? rn.sLen : 0.0);
+					if (endT > maxTime) maxTime = endT;
+				}
+			}
+		}
+
+		if (c.events != null) {
+			for (ev in c.events) {
+				if (ev == null || ev.name == null) continue;
+				if (ev.time > maxTime) maxTime = ev.time;
+				if (ev.name == 'BPM Change' && ev.params != null && ev.params.length > 0) {
+					var parsedB = Std.parseFloat(Std.string(ev.params[0]));
+					if (!Math.isNaN(parsedB) && parsedB > 0)
+						timingEvs.push({time: ev.time, bpm: parsedB, beats: -1.0});
+				} else if (ev.name == 'Time Signature Change' && ev.params != null && ev.params.length > 0) {
+					var parsedBm = Std.parseFloat(Std.string(ev.params[0]));
+					if (!Math.isNaN(parsedBm) && parsedBm > 0)
+						timingEvs.push({time: ev.time, bpm: -1.0, beats: parsedBm});
+				} else if (ev.name == 'Camera Movement') {
+					var rawTarget:Dynamic = (ev.params != null && ev.params.length > 0) ? ev.params[0] : 0;
+					var targetIdx:Null<Int> = (rawTarget != null) ? Std.parseInt(Std.string(rawTarget)) : 0;
+					camEvs.push({time: ev.time, target: (targetIdx != null) ? targetIdx : 0});
+				} else {
+					otherEvs.push(ev);
+				}
+			}
+		}
+
+		timingEvs.sort((a, b) -> a.time < b.time ? -1 : (a.time > b.time ? 1 : 0));
+		camEvs.sort((a, b) -> a.time < b.time ? -1 : (a.time > b.time ? 1 : 0));
+		otherEvs.sort((a, b) -> a.time < b.time ? -1 : (a.time > b.time ? 1 : 0));
+
+		var sections:Array<backend.Song.SwagSection> = [];
+		var secRanges:Array<{start:Float, end:Float}> = [];
+		var curTime:Float = 0.0;
+		var curBpm:Float = baseBpm;
+		var curBeats:Float = baseBeats;
+		var prevBpm:Float = baseBpm;
+		var ti:Int = 0;
+		var ci:Int = 0;
+		var curTarget:Int = 0;
+
+		while ((sections.length == 0 || curTime <= maxTime + 1.0) && sections.length < 4096) {
+			var bpmChanged = false;
+			while (ti < timingEvs.length && timingEvs[ti].time <= curTime + 5.0) {
+				var te = timingEvs[ti++];
+				if (te.bpm > 0 && te.bpm != curBpm) {
+					curBpm = te.bpm;
+					bpmChanged = true;
+				}
+				if (te.beats > 0) curBeats = te.beats;
+			}
+			if (sections.length == 0 && curBpm != baseBpm) {
+				base.bpm = curBpm;
+				bpmChanged = false;
+			}
+			while (ci < camEvs.length && camEvs[ci].time <= curTime + 5.0) {
+				curTarget = camEvs[ci++].target;
+			}
+			var slType:Int = 0;
+			if (c.strumLines != null && curTarget >= 0 && curTarget < c.strumLines.length && c.strumLines[curTarget] != null)
+				slType = c.strumLines[curTarget].type;
+			var mustHit = (slType == 1 || slType == 2);
+			var gfSec = (slType == 2);
+			var secMs:Float = curBeats * (60000.0 / Math.max(1.0, curBpm));
+			var sec:backend.Song.SwagSection = {
+				sectionNotes: [],
+				sectionBeats: curBeats,
+				mustHitSection: mustHit,
+				gfSection: gfSec,
+				bpm: curBpm,
+				changeBPM: bpmChanged || (sections.length > 0 && curBpm != prevBpm)
+			};
+			sections.push(sec);
+			secRanges.push({start: curTime, end: curTime + secMs});
+			prevBpm = curBpm;
+			curTime += secMs;
+		}
+
+		function findSec(t:Float):Int {
+			var lo:Int = 0;
+			var hi:Int = secRanges.length - 1;
+			while (lo < hi) {
+				var mid:Int = (lo + hi) >> 1;
+				if (t < secRanges[mid].end) hi = mid;
+				else lo = mid + 1;
+			}
+			return lo;
+		}
+
+		if (c.strumLines != null) {
+			for (sl in c.strumLines) {
+				if (sl == null || sl.notes == null || (sl.type != 0 && sl.type != 1)) continue;
+				var isPlr = (sl.type == 1);
+				for (rn in sl.notes) {
+					if (rn == null) continue;
+					var secIdx = findSec(rn.time);
+					var sec = sections[secIdx];
+					var rawLane:Int = ((rn.id % kc) + kc) % kc;
+					var laneVal:Int = (isPlr == sec.mustHitSection) ? rawLane : (rawLane + kc);
+					var ntStr:String = (rn.type > 0 && c.noteTypes != null && rn.type <= c.noteTypes.length && c.noteTypes[rn.type - 1] != null)
+						? c.noteTypes[rn.type - 1] : '';
+					var noteRow:Array<Dynamic> = [rn.time, laneVal, rn.sLen > 0 ? rn.sLen : 0.0, ntStr];
+					sec.sectionNotes.push(noteRow);
+				}
+			}
+		}
+		for (sec in sections) {
+			sec.sectionNotes.sort((a:Dynamic, b:Dynamic) -> (a[0] < b[0]) ? -1 : (a[0] > b[0] ? 1 : 0));
+		}
+		base.notes = sections;
+
+		var evGroups:Array<Dynamic> = [];
+		for (ev in otherEvs) {
+			var v1 = (ev.params != null && ev.params.length > 0 && ev.params[0] != null) ? Std.string(ev.params[0]) : '';
+			var v2 = '';
+			if (ev.params != null && ev.params.length > 1) {
+				var rest:Array<String> = [];
+				for (pi in 1...ev.params.length)
+					rest.push(ev.params[pi] != null ? Std.string(ev.params[pi]) : '');
+				v2 = rest.join(', ');
+			}
+			if (evGroups.length > 0 && Math.abs((evGroups[evGroups.length - 1][0] : Float) - ev.time) < 0.5) {
+				var sub:Array<Dynamic> = cast evGroups[evGroups.length - 1][1];
+				sub.push([ev.name, v1, v2]);
+			} else {
+				evGroups.push([ev.time, [[ev.name, v1, v2]]]);
+			}
+		}
+		base.events = evGroups;
+		return base;
+	}
+
+	/** Applies ChartingState edits back onto a CNE chart without stripping strumLine positions, scripts, events, or multi-strumLine splits. */
+	public static function applySwagSongEdits(c:CneChartData, song:SwagSong) {
+		if (c == null || song == null || c.strumLines == null) return;
+		if (song.speed > 0) c.scrollSpeed = song.speed;
+		if (c.meta != null) {
+			if (song.bpm > 0) c.meta.bpm = song.bpm;
+			c.meta.needsVoices = song.needsVoices;
+		}
+		if (song.stage != null && song.stage.length > 0) c.stage = song.stage;
+		var kc:Int = CneMultiKey.resolveSongKeyCount(c);
+		if (kc < 1) kc = 4;
+		if (kc > 9) kc = 9;
+		if (c.noteTypes == null) c.noteTypes = [];
+
+		inline function noteTypeIndex(nt:String):Int {
+			if (nt == null || nt.length == 0) return 0;
+			var idx = c.noteTypes.indexOf(nt);
+			if (idx >= 0) return idx + 1;
+			c.noteTypes.push(nt);
+			return c.noteTypes.length;
+		}
+
+		var oppNotes:Array<CneChartNote> = [];
+		var plrNotes:Array<CneChartNote> = [];
+		if (song.notes != null) {
+			for (sec in song.notes) {
+				if (sec == null || sec.sectionNotes == null) continue;
+				for (rawNote in sec.sectionNotes) {
+					if (rawNote == null || rawNote.length < 2) continue;
+					var t:Float = (rawNote[0] : Float);
+					var laneRaw:Int = Std.int(rawNote[1]);
+					if (laneRaw < 0) continue;
+					var sLen:Float = (rawNote.length > 2 && rawNote[2] != null) ? (rawNote[2] : Float) : 0.0;
+					if (sLen < 0) sLen = 0.0;
+					var ntStr:String = (rawNote.length > 3 && rawNote[3] != null) ? Std.string(rawNote[3]) : '';
+					var inFirstHalf = (laneRaw < kc);
+					var isPlr = sec.mustHitSection ? inFirstHalf : !inFirstHalf;
+					var rawLane = inFirstHalf ? laneRaw : (laneRaw - kc);
+					var cn:CneChartNote = {time: t, id: rawLane, type: noteTypeIndex(ntStr), sLen: sLen};
+					if (isPlr) plrNotes.push(cn) else oppNotes.push(cn);
+				}
+			}
+		}
+
+		function noteKey(n:CneChartNote):String {
+			return Math.round(n.time * 10) + '_' + (((n.id % kc) + kc) % kc) + '_' + Math.round(Math.max(0, n.sLen) * 10);
+		}
+
+		function syncType(slType:Int, incoming:Array<CneChartNote>) {
+			var matching:Array<CneChartStrumLine> = [];
+			for (sl in c.strumLines)
+				if (sl != null && sl.type == slType) matching.push(sl);
+			if (matching.length == 0) return;
+			if (matching.length == 1) {
+				incoming.sort((a, b) -> a.time < b.time ? -1 : (a.time > b.time ? 1 : 0));
+				matching[0].notes = incoming;
+				return;
+			}
+			var incCounts:Map<String, Int> = new Map();
+			for (n in incoming) {
+				var k = noteKey(n);
+				incCounts.set(k, (incCounts.exists(k) ? incCounts.get(k) : 0) + 1);
+			}
+			var keptCounts:Map<String, Int> = new Map();
+			for (sl in matching) {
+				if (sl.notes == null) { sl.notes = []; continue; }
+				var kept:Array<CneChartNote> = [];
+				for (oldN in sl.notes) {
+					if (oldN == null) continue;
+					var k = noteKey(oldN);
+					var rem = incCounts.exists(k) ? incCounts.get(k) : 0;
+					if (rem > 0) {
+						incCounts.set(k, rem - 1);
+						kept.push(oldN);
+						keptCounts.set(k, (keptCounts.exists(k) ? keptCounts.get(k) : 0) + 1);
+					}
+				}
+				sl.notes = kept;
+			}
+			var primary = matching[0];
+			var added = false;
+			for (n in incoming) {
+				var k = noteKey(n);
+				var kp = keptCounts.exists(k) ? keptCounts.get(k) : 0;
+				if (kp > 0) {
+					keptCounts.set(k, kp - 1);
+				} else {
+					primary.notes.push(n);
+					added = true;
+				}
+			}
+			if (added) primary.notes.sort((a, b) -> a.time < b.time ? -1 : (a.time > b.time ? 1 : 0));
+		}
+
+		syncType(0, oppNotes);
+		syncType(1, plrNotes);
+	}
+
+	/** Resolves CNE Inst/Voices Sound for Chart Editor and chart playtest without double-loading plain Voices.ogg. */
+	public static function resolveEditorAudio(songTitle:String, isInst:Bool, ?postfix:String = null, ?diffName:String = 'normal', allowPlainFallback:Bool = true, ?fallbackMod:String = null):openfl.media.Sound {
+		if (!isActive() || songTitle == null || songTitle.trim().length == 0) return null;
+		var modCands:Array<String> = [];
+		inline function addMod(m:String) {
+			if (m != null && m.length > 0 && !modCands.contains(m)) modCands.push(m);
+		}
+		addMod(fallbackMod);
+		addMod(Mods.currentModDirectory);
+		addMod(activeMod);
+
+		function findVoicePath(songDir:String, diff:String, suf:String):String {
+			var base = 'songs/' + songDir + '/song/Voices' + suf;
+			if (diff != null && diff.length > 0) {
+				var dPath = base + '-' + diff.toLowerCase() + '.' + CnePaths.SOUND_EXT;
+				if (CneAssets.exists(dPath)) return dPath;
+			}
+			var plain = base + '.' + CnePaths.SOUND_EXT;
+			if (CneAssets.exists(plain)) return plain;
+			return null;
+		}
+
+		for (mod in modCands) {
+			if (!isCodenameModFolder(mod)) continue;
+			var entry = getSongEntry(mod, songTitle);
+			if (entry == null && !isCodenameSong(mod, songTitle)) continue;
+			ensureModMounted(mod);
+			var rawDir = (entry != null) ? entry.rawSongDir : songTitle;
+			if (isInst) {
+				var instPath = CnePaths.inst(rawDir, diffName);
+				if (CneAssets.exists(instPath)) {
+					var snd = CneAssets.getSound(instPath, true);
+					if (snd != null) return snd;
+				}
+			} else {
+				if (postfix != null && postfix.length > 0) {
+					for (suf in ['-' + postfix, postfix]) {
+						var vp = findVoicePath(rawDir, diffName, suf);
+						if (vp != null) {
+							var snd = CneAssets.getSound(vp, true);
+							if (snd != null) return snd;
+						}
+					}
+				}
+				if (allowPlainFallback) {
+					var plainVp = findVoicePath(rawDir, diffName, '');
+					if (plainVp != null) {
+						var snd = CneAssets.getSound(plainVp, true);
+						if (snd != null) return snd;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
 	public static function clearCaches(?clearUnused:Bool = true) {
 		CneAssets.clearCaches(clearUnused);
 		CneShader.clearCache();
@@ -17149,6 +17826,7 @@ class CneGameOverSubState extends MusicBeatSubstate {
 		var sfx = CneAssets.getSound(CnePaths.sound('fnf_loss_sfx'));
 		if (sfx == null) sfx = Paths.sound('fnf_loss_sfx');
 		if (sfx != null) lossSFX = FlxG.sound.play(sfx, 1.0);
+		backend.DebugTrace.code('CNE:GO_SUB', 'char=' + character.curCharacter + ' first=' + character.hasAnim('firstDeath') + ' frames=' + (character.frames != null) + ' sfx=' + (sfx != null) + ' zoom=' + goCam.zoom + ' cpos=' + Math.round(charX) + ',' + Math.round(charY) + ' cam=' + Math.round(camPt.x) + ',' + Math.round(camPt.y));
 	}
 
 	override public function update(elapsed:Float) {

@@ -674,6 +674,7 @@ class FunkinLua {
 					var groupOrArray:Dynamic = CustomSubstate.instance != null ? CustomSubstate.instance : LuaUtils.getTargetInstance();
 					if(groupOrArray != null)
 					{
+						var promotedFromUiGroup:Bool = false;
 						if (targetPos >= 100000 && CustomSubstate.instance == null && PlayState.instance != null && PlayState.instance.uiGroup != null && Std.isOfType(leObj, FlxSprite))
 						{
 							var uiGrp = PlayState.instance.uiGroup;
@@ -686,6 +687,7 @@ class FunkinLua {
 							if (uiIdx > uiGrp.members.length + 12)
 							{
 								targetPos = uiIdx;
+								promotedFromUiGroup = true;
 							}
 							else
 							{
@@ -711,8 +713,13 @@ class FunkinLua {
 						{
 							var uiGrp = PlayState.instance.uiGroup;
 							var uiSpr:FlxSprite = cast leObj;
-							if (uiGrp.members.indexOf(uiSpr) >= 0)
+							var curUiIdx:Int = uiGrp.members.indexOf(uiSpr);
+							if (curUiIdx >= 0)
 							{
+								// If caller passed a raw uiGroup-relative index (e.g. getObjectOrder('iconP1', 'uiGroup') + 1
+								// without the 3rd 'uiGroup' arg), keep the sprite inside uiGroup matching Psych 1.0.4.
+								if (!promotedFromUiGroup && targetPos == curUiIdx)
+									return;
 								var prevCams = (uiSpr.cameras != null && uiSpr.cameras.length > 0)
 									? uiSpr.cameras.copy()
 									: ((uiGrp.cameras != null && uiGrp.cameras.length > 0) ? uiGrp.cameras.copy() : [PlayState.instance.camHUD]);

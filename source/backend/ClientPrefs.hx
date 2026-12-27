@@ -384,8 +384,8 @@ class ClientPrefs {
 
 	public static function loadDefaultKeys()
 	{
-		defaultKeys = keyBinds.copy();
-		defaultButtons = gamepadBinds.copy();
+		defaultKeys = [for (k => v in keyBinds) k => (v != null ? v.copy() : null)];
+		defaultButtons = [for (k => v in gamepadBinds) k => (v != null ? v.copy() : null)];
 	}
 
 	public static inline final MAX_EXTRA_KEYS:Int = 8;

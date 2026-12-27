@@ -45,13 +45,25 @@ class FunkinPoints
 		practice:Bool,
 		instakill:Bool,
 		healthGain:Float,
-		healthLoss:Float
+		healthLoss:Float,
+		?portkeys:String = 'Off',
+		?baseKeys:Int = 4
 	):Bool
 	{
 		var oc = overchart != null ? StringTools.trim(overchart).toLowerCase() : 'off';
 		if (oc != '' && oc != 'off' && oc != '0') return false;
 		if (botplay || practice || instakill) return false;
 		if (healthGain > 1.0001 || healthLoss < 0.9999) return false;
+		if (portkeys != null && baseKeys > 0)
+		{
+			var pkStr = StringTools.trim(portkeys).toLowerCase();
+			if (pkStr != '' && pkStr != 'off' && pkStr != '0')
+			{
+				if (StringTools.endsWith(pkStr, 'k')) pkStr = pkStr.substr(0, pkStr.length - 1);
+				var pk = Std.parseInt(pkStr);
+				if (pk != null && pk > 0 && pk < baseKeys) return false;
+			}
+		}
 		return true;
 	}
 }

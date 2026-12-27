@@ -1419,11 +1419,46 @@ class FreeplayState extends MusicBeatState
 
 		if (selectedSong.folder != null && selectedSong.folder.length > 0 && backend.CNECompact.isActive() && backend.CNECompact.isCodenameSong(selectedSong.folder, selectedSong.songName))
 		{
-			FlxG.sound.play(Paths.sound('cancelMenu'));
-			missingText.text = 'CODENAME ENGINE SONGS ARE NOT SUPPORTED IN CHART EDITOR YET';
-			missingText.screenCenter(Y);
-			missingText.visible = true;
-			missingTextBG.visible = true;
+			try
+			{
+				var diffName:String = Difficulty.getString(curDifficulty, false);
+				if (diffName == null || diffName.trim().length == 0) diffName = 'normal';
+				var cneChart = backend.CNECompact.loadChartForPlay(selectedSong.folder, selectedSong.songName, diffName);
+				if (cneChart == null)
+					throw new haxe.Exception('Missing Codename chart for ${selectedSong.songName} ($diffName)');
+				backend.CNECompact.clearPendingSong();
+				PlayState.SONG = backend.CNECompact.toEditableSwagSong(cneChart, selectedSong.folder, diffName);
+				PlayState.isVSliceSongSession = false;
+				PlayState.isStoryMode = false;
+				PlayState.seenCutscene = false;
+				PlayState.storyDifficulty = curDifficulty;
+				PlayState.chartingMode = true;
+				Song.chartPath = null;
+				Song.loadedSongName = Paths.formatToSongPath(selectedSong.songName);
+				states.editors.ChartingState.audioFallbackMod = selectedSong.folder;
+				states.editors.ChartingState.cneSourceChart = cneChart;
+				states.editors.ChartingState.cneSourceMod = selectedSong.folder;
+				states.editors.ChartingState.cneSourceDiff = diffName;
+				states.editors.ChartingState.cneSourceVar = null;
+			}
+			catch (e:haxe.Exception)
+			{
+				trace('ERROR opening CNE Chart Editor: ${e.message}');
+				missingText.text = 'ERROR WHILE LOADING CHART:\n${e.message}';
+				missingText.screenCenter(Y);
+				missingText.visible = true;
+				missingTextBG.visible = true;
+				FlxG.sound.play(Paths.sound('cancelMenu'));
+				return;
+			}
+			persistentUpdate = false;
+			lastSongName = selectedSong.songName;
+			lastSongFolder = selectedSong.folder;
+			stopMusicPlay = true;
+			clearActivePreviewSong();
+			destroyFreeplayVocals();
+			if (FlxG.sound.music != null) FlxG.sound.music.stop();
+			LoadingState.loadAndSwitchState(new states.editors.ChartingState(), false);
 			return;
 		}
 
@@ -1440,6 +1475,7 @@ class FreeplayState extends MusicBeatState
 			PlayState.storyDifficulty = curDifficulty;
 			PlayState.chartingMode = true;
 			states.editors.ChartingState.audioFallbackMod = (selectedSong.folder != null) ? selectedSong.folder : '';
+			states.editors.ChartingState.clearCneSource();
 		}
 		catch (e:haxe.Exception)
 		{

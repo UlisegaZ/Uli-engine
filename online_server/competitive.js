@@ -868,13 +868,17 @@ function resimulateReplay(canonicalObj, replay) {
 
   const playbackRate = modCheck.songspeed;
   const rawPortKeys = String(replay.portkeys || mods.portkeys || 'Off').trim().toLowerCase();
-  let effectiveKeys = canonicalObj.keys || 4;
+  const baseKeys = Number(canonicalObj.keys) || 4;
+  let effectiveKeys = baseKeys;
   if (rawPortKeys && rawPortKeys !== 'off' && rawPortKeys !== '0') {
     const pm = /^(\d+)k?$/.exec(rawPortKeys);
     if (pm) {
       const pk = parseInt(pm[1], 10);
       if (pk >= 4 && pk <= 9) effectiveKeys = pk;
     }
+  }
+  if (effectiveKeys < baseKeys) {
+    flags.push('portkeys_downport');
   }
   const targetSide = replay.opponent_mode ? 0 : 1;
   const noteOffset = Number.isFinite(Number(replay.note_offset)) ? Number(replay.note_offset) : 0;

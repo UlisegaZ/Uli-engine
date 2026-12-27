@@ -1814,7 +1814,7 @@ class PlayState extends MusicBeatState
 		var hudW:Int = getHudWidth();
 		var hudX:Float = backend.WidescreenUtil.getHudOffsetX();
 
-		var isCnePending = backend.CNECompact.hasPendingSong() && !chartingMode;
+		var isCnePending = backend.CNECompact.hasPendingSong() && (!chartingMode || states.editors.ChartingState.cneSourceChart != null);
 		if (isCnePending)
 		{
 			var cGame = backend.CNECompact.createGameCamera();
@@ -5039,6 +5039,8 @@ class PlayState extends MusicBeatState
 				var skipBaseVoiceFallback = (backend.VSliceModCompat.isActive() && activeVtAudio.length > 0 && activeVtAudio != 'default'
 					&& activeVtAudio != 'erect' && activeVtAudio != 'nightmare');
 				var resolvedPlayerVocals = (playerVocals != null) ? playerVocals : (skipBaseVoiceFallback ? null : Paths.voices(songData.song));
+				if (resolvedPlayerVocals == null && fallbackAudioMod != null && backend.CNECompact.isActive())
+					resolvedPlayerVocals = backend.CNECompact.resolveEditorAudio(songData.song, false, playerPostfix, diffName, !skipBaseVoiceFallback, fallbackAudioMod);
 				if (resolvedPlayerVocals != null)
 					vocals.loadEmbedded(resolvedPlayerVocals);
 				
@@ -5051,6 +5053,8 @@ class PlayState extends MusicBeatState
 					oppVocals = Paths.voicesForDifficulty(songData.song, oppPostfix, diffName);
 					Mods.currentModDirectory = prevMod;
 				}
+				if (oppVocals == null && fallbackAudioMod != null && backend.CNECompact.isActive())
+					oppVocals = backend.CNECompact.resolveEditorAudio(songData.song, false, oppPostfix, diffName, false, fallbackAudioMod);
 				if(oppVocals != null && oppVocals.length > 0) opponentVocals.loadEmbedded(oppVocals);
 				backend.DebugTrace.code('PS:VOCALS', 'p=' + Math.round(vocals.length) + ' o=' + Math.round(opponentVocals.length) + ' pf=' + playerPostfix + ' opf=' + oppPostfix);
 			}
@@ -5081,6 +5085,8 @@ class PlayState extends MusicBeatState
 			}
 			if (resolvedInst == null && backend.VSliceModCompat.isActive() && backend.VSliceModCompat.activeSongSlug != null && backend.VSliceModCompat.activeSongSlug.length > 0)
 				resolvedInst = backend.VSliceModCompat.resolveAudio(backend.VSliceModCompat.activeSongSlug, true, null, diffName);
+			if (resolvedInst == null && fallbackAudioMod != null && backend.CNECompact.isActive())
+				resolvedInst = backend.CNECompact.resolveEditorAudio(songData.song, true, null, diffName, true, fallbackAudioMod);
 			if (resolvedInst != null)
 				inst.loadEmbedded(resolvedInst);
 		}
@@ -11222,6 +11228,34 @@ class PlayState extends MusicBeatState
 		persistentUpdate = false;
 		chartingMode = true;
 		paused = true;
+
+		if (isCNESession() && cne != null && cne.SONG != null)
+		{
+			if (cne.inst != null) cne.inst.stop();
+			if (cne.vocals != null) cne.vocals.pause();
+			if (cne.strumLines != null && cne.strumLines.members != null)
+			{
+				for (sl in cne.strumLines.members)
+					if (sl != null && sl.vocals != null) sl.vocals.pause();
+			}
+			var cneMod:String = backend.CNECompact.activeMod;
+			var cneDiff:String = backend.CNECompact.difficulty;
+			var cneVar:String = backend.CNECompact.variation;
+			SONG = backend.CNECompact.toEditableSwagSong(cne.SONG, cneMod, cneDiff, cneVar);
+			ChartingState.audioFallbackMod = cneMod;
+			ChartingState.cneSourceChart = cne.SONG;
+			ChartingState.cneSourceMod = cneMod;
+			ChartingState.cneSourceDiff = cneDiff;
+			ChartingState.cneSourceVar = cneVar;
+			Song.chartPath = null;
+			Song.loadedSongName = Paths.formatToSongPath(cne.curSong);
+			isVSliceSongSession = false;
+			backend.CNECompact.clearPendingSong();
+		}
+		else
+		{
+			ChartingState.clearCneSource();
+		}
 
 		if(FlxG.sound.music != null)
 			FlxG.sound.music.stop();

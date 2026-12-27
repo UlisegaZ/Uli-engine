@@ -446,6 +446,18 @@ class Song
 					catch (_:Dynamic) {}
 				}
 			}
+			if (CNECompact.isActive())
+			{
+				for (s in slugs)
+				{
+					try
+					{
+						var cneSnd = CNECompact.resolveEditorAudio(s, true, null, diffName, true, fallbackMod);
+						if (cneSnd != null) return cneSnd;
+					}
+					catch (_:Dynamic) {}
+				}
+			}
 			for (s in slugs)
 			{
 				try
@@ -515,6 +527,18 @@ class Song
 						if (vsSnd == null && allowPlainFallback)
 							vsSnd = VSliceModCompat.resolveAudio(Paths.formatToSongPath(s), false, null, diffName);
 						if (vsSnd != null) return vsSnd;
+					}
+					catch (_:Dynamic) {}
+				}
+			}
+			if (CNECompact.isActive())
+			{
+				for (s in slugs)
+				{
+					try
+					{
+						var cneSnd = CNECompact.resolveEditorAudio(s, false, postfix, diffName, allowPlainFallback, fallbackMod);
+						if (cneSnd != null) return cneSnd;
 					}
 					catch (_:Dynamic) {}
 				}

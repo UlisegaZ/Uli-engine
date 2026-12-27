@@ -477,13 +477,15 @@ async function submitScore(account, body) {
   const adminOverrideRanked = false;
   const fairnessBlocked = !playFairness.ok && !adminOverrideRanked;
   const simStats = sim.simulated;
+  const baseChartKeys = Number(canonicalObj.keys) || 4;
+  const isDownPort = simStats.effectiveKeys < baseChartKeys;
   const keysInRankedRange = simStats.effectiveKeys >= 4 && simStats.effectiveKeys <= 9;
-  const ranked = (fairnessBlocked || !keysInRankedRange) ? false : isChartRanked(chartRec, cleanMirror);
+  const ranked = (fairnessBlocked || !keysInRankedRange || isDownPort) ? false : isChartRanked(chartRec, cleanMirror);
   const before = getPlayerRankAndTotal(userLower);
 
   const scoreId = crypto.randomUUID();
   const effFpMultiplier = adminOverrideRanked ? 1.0 : (playFairness.ok ? playFairness.fpMultiplier : 0);
-  const adjustedPoints = fairnessBlocked
+  const adjustedPoints = (fairnessBlocked || isDownPort)
     ? 0
     : (effFpMultiplier < 1.0 ? Math.floor(simStats.points * effFpMultiplier) : simStats.points);
   simStats.rawPoints = simStats.points;
