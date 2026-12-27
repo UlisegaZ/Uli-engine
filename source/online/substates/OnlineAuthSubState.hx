@@ -794,6 +794,7 @@ class OnlineAuthSubState extends MusicBeatSubstate
 			return;
 		}
 		online.OnlineServerInfo.executeButton(cb, function(msg:String) {
+			if (!exists || !alive || _closing) return;
 			setStatus(msg, OnlineUiKit.ACCENT_CYAN);
 			if (_drawerOpen) { _drawerOpen = false; refreshDrawerVisibility(); }
 		}, null, null, openSubState);

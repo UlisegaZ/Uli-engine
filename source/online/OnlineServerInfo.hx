@@ -356,8 +356,8 @@ class OnlineServerInfo
 			var cached = readDiskCache(clean);
 			var cachedEtag = (cached != null) ? cached.etag : '';
 			var res = CompetitiveClient.httpRequestEx('GET', clean + '/api/server/info', null, 6.0, cachedEtag);
-			if (res.status == 404 || res.status == 0)
-				res = CompetitiveClient.httpRequestEx('GET', clean + '/api/server-info', null, 6.0, cachedEtag);
+			if (res.status == 404)
+				res = CompetitiveClient.httpRequestEx('GET', clean + '/api/server-info', null, 4.0, cachedEtag);
 			var effectiveBody:String = '';
 			var shouldWriteDisk:Bool = false;
 			var newEtag:String = res.etag != null ? res.etag.trim() : '';

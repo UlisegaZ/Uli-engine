@@ -430,6 +430,7 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 					if (aAction == 'installMod' && aUrl.trim().length > 0)
 					{
 						online.mods.CustomModInstaller.promptAndInstall(openSubState, aUrl, aSha, albl, function(msg:String) {
+							if (!exists || !alive || _closing) return;
 							if (_noticeTxt != null) { _noticeTxt.color = OnlineUiKit.ACCENT_RED_TXT; _noticeTxt.text = msg; }
 						});
 					}
@@ -756,12 +757,13 @@ class OnlineServerViewSubState extends MusicBeatSubstate
 		PsychUIInputText.focusOn = null;
 		OnlineServerExt.onUiViewUpdated = _prevOnViewUpdated;
 		OnlineManager.onRoomJoined = _prevOnRoomJoined;
-		if (_camModal != null)
-		{
-			FlxG.cameras.remove(_camModal, true);
-			_camModal = null;
-		}
+		var cam = _camModal;
+		_camModal = null;
 		super.destroy();
+		if (cam != null)
+		{
+			try { FlxG.cameras.remove(cam, true); } catch (_:Dynamic) {}
+		}
 	}
 
 	override function update(elapsed:Float)

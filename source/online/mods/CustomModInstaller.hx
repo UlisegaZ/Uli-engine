@@ -261,7 +261,8 @@ class CustomModInstaller
 		Thread.create(function() {
 			var tmpDir = mobile.StorageUtil.getModsDirectory() + '.gb_tmp';
 			try { if (!FileSystem.exists(tmpDir)) FileSystem.createDirectory(tmpDir); } catch (_:Dynamic) {}
-			var destPath = tmpDir + '/cm_' + Std.int(Sys.time() * 1000) + '_' + baseName;
+			var stampTag = Std.string(Std.int(haxe.Timer.stamp() * 1000) & 0x7FFFFFFF) + '_' + Std.random(999999);
+			var destPath = tmpDir + '/cm_' + stampTag + '_' + baseName;
 			var lastTick = Sys.time();
 			var lastGot:Float = 0;
 
@@ -323,7 +324,8 @@ class CustomModInstaller
 				var extSafe = sanitizeFileName(dl.fileName);
 				if (extSafe != baseName && hasSupportedArchiveExt(extSafe))
 				{
-					var nextPath = tmpDir + '/cm_' + Std.int(Sys.time() * 1000) + '_' + extSafe;
+					var nextTag = Std.string(Std.int(haxe.Timer.stamp() * 1000) & 0x7FFFFFFF) + '_' + Std.random(999999);
+					var nextPath = tmpDir + '/cm_' + nextTag + '_' + extSafe;
 					try
 					{
 						FileSystem.rename(destPath, nextPath);

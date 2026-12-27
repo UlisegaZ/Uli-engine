@@ -804,7 +804,8 @@ class GameBananaClient
 			catch (_:Dynamic) {}
 
 			var safeName = sanitizeTempFileName(task.fileName);
-			var destPath = tmpDir + '/' + Std.int(Sys.time() * 1000) + '_' + safeName;
+			var stampTag = Std.string(Std.int(haxe.Timer.stamp() * 1000) & 0x7FFFFFFF) + '_' + Std.random(999999);
+			var destPath = tmpDir + '/' + stampTag + '_' + safeName;
 
 			var startStamp = Sys.time();
 			var lastTick = startStamp;
@@ -866,7 +867,8 @@ class GameBananaClient
 				var extSafe = sanitizeTempFileName(dl.fileName);
 				if (extSafe != safeName && isArchiveSupported(extSafe))
 				{
-					var newDest = tmpDir + '/' + Std.int(Sys.time() * 1000) + '_' + extSafe;
+					var nextTag = Std.string(Std.int(haxe.Timer.stamp() * 1000) & 0x7FFFFFFF) + '_' + Std.random(999999);
+					var newDest = tmpDir + '/' + nextTag + '_' + extSafe;
 					try
 					{
 						FileSystem.rename(destPath, newDest);
