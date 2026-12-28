@@ -63,6 +63,28 @@ class MusicBeatState extends FlxState
 		return isGlobalInviteEligibleFor(st);
 	}
 
+	#if CHECK_FOR_UPDATES
+	public static function isUpdatePromptEligibleFor(st:flixel.FlxState):Bool
+	{
+		if (st == null || online.OnlineManager.isInMatch()) return false;
+		if (st.subState != null || @:privateAccess st._requestedSubState != null) return false;
+		if (backend.ui.PsychUIInputText.focusOn != null) return false;
+		if (Std.isOfType(st, states.PlayState)
+			|| Std.isOfType(st, states.LoadingState)
+			|| Std.isOfType(st, states.ErrorState)
+			|| Std.isOfType(st, states.FlashingState)
+			|| Std.isOfType(st, states.FreeplayBootState)
+			|| Std.isOfType(st, states.LanguageBootState)
+			#if android
+			|| Std.isOfType(st, states.AndroidAssetsExtractState)
+			#end
+		) return false;
+		if (Std.isOfType(st, states.TitleState) && @:privateAccess cast(st, states.TitleState).transitioning) return false;
+		if (Std.isOfType(st, states.MainMenuState) && @:privateAccess cast(st, states.MainMenuState).selectedSomethin) return false;
+		return true;
+	}
+	#end
+
 	public function canOpenSuggestionNow():Bool
 	{
 		return backend.ui.PsychUIInputText.focusOn == null;
@@ -261,6 +283,10 @@ class MusicBeatState extends FlxState
 			online.OnlineManager.connectQuietMain();
 		if (isSuggestionEligibleFor(this))
 			online.OnlineManager.fetchActiveSuggestionsAsync();
+		#if CHECK_FOR_UPDATES
+		if (isUpdatePromptEligibleFor(this))
+			backend.UpdateChecker.checkAsync();
+		#end
 
 		#if mobile
 		var isEditorState = Std.isOfType(this, states.editors.ChartingState)
@@ -307,6 +333,16 @@ class MusicBeatState extends FlxState
 	{
 		online.OnlineManager.poll();
 		syncGlobalInviteBanner();
+		#if CHECK_FOR_UPDATES
+		if (isUpdatePromptEligibleFor(this) && backend.UpdateChecker.hasPendingUpdatePrompt())
+		{
+			backend.UpdateChecker.isPromptOpen = true;
+			states.MainMenuState.showOutdatedWarning = false;
+			if (!(Std.isOfType(this, online.states.OnlineMenuState) || Std.isOfType(this, online.states.OnlineRoomState)))
+				persistentUpdate = false;
+			openSubState(new substates.OutdatedSubState());
+		}
+		#end
 		if (canOpenSuggestionNow() && isSuggestionEligibleFor(this) && online.OnlineManager.tryOpenPendingSuggestion(this))
 		{
 			if (!(Std.isOfType(this, online.states.OnlineMenuState) || Std.isOfType(this, online.states.OnlineRoomState)))

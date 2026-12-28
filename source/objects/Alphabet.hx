@@ -297,6 +297,8 @@ class Alphabet extends FlxSpriteGroup
 						letter.revive();
 					else
 						letter = cast recycle(AlphaCharacter, true);
+					letter.alpha = 1;
+					letter.color = color;
 					letter.alignOffset = 0;
 					letter.scale.x = scaleX;
 					letter.scale.y = scaleY;

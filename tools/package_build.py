@@ -495,6 +495,19 @@ def package_build(full: bool = True, patch: bool = False, platform: str = "windo
                 entries.append((rel_p, p))
                 seen_rel.add(rel_p.as_posix().lower())
 
+    # Bundle Psych Engine 1.0.4 example_mods/ (modTemplate.zip + readme.txt) into mods/
+    # without sweeping user-installed mods from bin_dir/mods/.
+    example_mods_dir = ROOT / "example_mods"
+    if example_mods_dir.is_dir():
+        seen_rel = {rel.as_posix().lower() for rel, _ in entries}
+        for fname in ("modTemplate.zip", "readme.txt"):
+            src = example_mods_dir / fname
+            if src.is_file():
+                rel_p = Path("mods") / fname
+                if rel_p.as_posix().lower() not in seen_rel:
+                    entries.append((rel_p, src))
+                    seen_rel.add(rel_p.as_posix().lower())
+
     # Sort by file extension first so LZMA2 solid stream groups similar binaries/JSONs/XMLs for tighter lossless compression
     entries.sort(key=lambda item: (item[0].suffix.lower(), item[0].as_posix()))
 

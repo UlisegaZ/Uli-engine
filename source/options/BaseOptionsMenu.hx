@@ -80,6 +80,7 @@ class BaseOptionsMenu extends MusicBeatSubstate
 		for (i in 0...optionsArray.length)
 		{
 			var optionText = new Alphabet(220, 260, optionsArray[i].name, false);
+			optionText.directAlpha = true;
 			optionText.isMenuItem = true;
 			/*optionText.forceX = 300;
 			optionText.yMult = 90;*/
@@ -99,6 +100,7 @@ class BaseOptionsMenu extends MusicBeatSubstate
 				optionText.startPosition.x -= 80;
 				//optionText.xAdd -= 80;
 				var valueText = new AttachedText('' + optionsArray[i].getValue(), optionText.width + 60);
+				valueText.directAlpha = true;
 				valueText.sprTracker = optionText;
 				valueText.copyAlpha = true;
 				valueText.ID = i;
@@ -656,20 +658,20 @@ class BaseOptionsMenu extends MusicBeatSubstate
 		{
 			item.targetY = num - curSelected;
 			var isDis:Bool = (num < optionsArray.length && optionsArray[num] != null && optionsArray[num].disabled);
-			item.color = isDis ? 0xFF777777 : FlxColor.WHITE;
-			item.alpha = isDis ? (item.targetY == 0 ? 0.45 : 0.25) : (item.targetY == 0 ? 1 : 0.6);
+			item.color = isDis ? 0xFF888888 : FlxColor.WHITE;
+			item.alpha = isDis ? (item.targetY == 0 ? 0.55 : 0.4) : (item.targetY == 0 ? 1 : 0.6);
 		}
 		for (text in grpTexts)
 		{
 			var isDis:Bool = (text.ID >= 0 && text.ID < optionsArray.length && optionsArray[text.ID] != null && optionsArray[text.ID].disabled);
-			text.color = isDis ? 0xFF777777 : FlxColor.WHITE;
-			text.alpha = isDis ? (text.ID == curSelected ? 0.45 : 0.25) : (text.ID == curSelected ? 1 : 0.6);
+			text.color = isDis ? 0xFF888888 : FlxColor.WHITE;
+			text.alpha = isDis ? (text.ID == curSelected ? 0.55 : 0.4) : (text.ID == curSelected ? 1 : 0.6);
 		}
 		for (checkbox in checkboxGroup)
 		{
 			var isDis:Bool = (checkbox.ID >= 0 && checkbox.ID < optionsArray.length && optionsArray[checkbox.ID] != null && optionsArray[checkbox.ID].disabled);
-			checkbox.color = isDis ? 0xFF777777 : FlxColor.WHITE;
-			checkbox.alpha = isDis ? 0.35 : 1.0;
+			checkbox.color = isDis ? 0xFF888888 : FlxColor.WHITE;
+			checkbox.alpha = isDis ? 0.5 : 1.0;
 		}
 	}
 

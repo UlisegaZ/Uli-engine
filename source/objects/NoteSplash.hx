@@ -177,8 +177,6 @@ class NoteSplash extends FlxSprite
 	var _vsliceSplashAlpha:Float = 0.85;
 	var _vsliceSplashOffX:Float = 0.0;
 	var _vsliceSplashOffY:Float = 0.0;
-	var _vsliceStrumOffX:Float = 0.0;
-	var _vsliceStrumOffY:Float = 0.0;
 	var _maniaScaleRatio:Float = 1.0;
 	var _maniaOffsetX:Float = 0.0;
 	var _maniaOffsetY:Float = 0.0;
@@ -308,8 +306,6 @@ class NoteSplash extends FlxSprite
 		_vsliceSplashAlpha = 0.85;
 		_vsliceSplashOffX = 0.0;
 		_vsliceSplashOffY = 0.0;
-		_vsliceStrumOffX = 0.0;
-		_vsliceStrumOffY = 0.0;
 
 		var isLegacyModSplash = false;
 		var legacyMatch:{key:String, pngKey:String, pngPath:String, xmlPath:String} = null;
@@ -328,9 +324,6 @@ class NoteSplash extends FlxSprite
 					_isVSliceCustomSplash = true;
 					var aRaw:Float = (vsStyle.splashAlpha != null) ? Std.parseFloat(Std.string(vsStyle.splashAlpha)) : 0.85;
 					_vsliceSplashAlpha = (!Math.isNaN(aRaw) && aRaw > 0) ? Math.min(1.0, Math.max(0.85, aRaw)) : 0.85;
-					var stOff:Array<Float> = (vsStyle.strumOffsets != null) ? cast vsStyle.strumOffsets : null;
-					_vsliceStrumOffX = (stOff != null && stOff.length >= 1 && !Math.isNaN(stOff[0])) ? stOff[0] : 0.0;
-					_vsliceStrumOffY = (stOff != null && stOff.length >= 2 && !Math.isNaN(stOff[1])) ? stOff[1] : 0.0;
 					var vsCacheKey:String = #if MODS_ALLOWED '${Mods.currentModDirectory}:${Mods.onlineModCacheRoot}:vslice:' + #end vsSplashPath;
 					if (configs.exists(vsCacheKey))
 					{
@@ -800,11 +793,12 @@ class NoteSplash extends FlxSprite
 		if (_isVSliceCustomSplash && babyArrow != null)
 		{
 			updateHitbox();
+			offset.set(width * 0.3, height * 0.3);
 			_vsliceSplashOffX = (conf != null && conf.offsets != null && conf.offsets.length >= 1) ? conf.offsets[0] : 0.0;
 			_vsliceSplashOffY = (conf != null && conf.offsets != null && conf.offsets.length >= 2) ? conf.offsets[1] : 0.0;
 			setPosition(
-				babyArrow.x - _vsliceStrumOffX - width * 0.3 + _vsliceSplashOffX * scale.x,
-				babyArrow.y - _vsliceStrumOffY + 28.6 * _maniaScaleRatio - height * 0.3 + _vsliceSplashOffY * scale.y
+				babyArrow.x - babyArrow.vsliceAppliedOffsetX - 28.6 * _maniaScaleRatio + _vsliceSplashOffX * scale.x,
+				babyArrow.y - babyArrow.vsliceAppliedOffsetY + _vsliceSplashOffY * scale.y
 			);
 		}
 		else
@@ -909,8 +903,8 @@ class NoteSplash extends FlxSprite
 		{
 			if (_isVSliceCustomSplash)
 			{
-				if (copyX) x = babyArrow.x - _vsliceStrumOffX - width * 0.3 + _vsliceSplashOffX * scale.x;
-				if (copyY) y = babyArrow.y - _vsliceStrumOffY + 28.6 * _maniaScaleRatio - height * 0.3 + _vsliceSplashOffY * scale.y;
+				if (copyX) x = babyArrow.x - babyArrow.vsliceAppliedOffsetX - 28.6 * _maniaScaleRatio + _vsliceSplashOffX * scale.x;
+				if (copyY) y = babyArrow.y - babyArrow.vsliceAppliedOffsetY + _vsliceSplashOffY * scale.y;
 			}
 			else if (_maniaScaleRatio != 1.0)
 			{

@@ -95,11 +95,11 @@ function formatVersionLabel(v) {
 }
 
 const REQUIRE_BUILD_SIG = false;
-const REQUIRE_OFFICIAL_HASH = String(process.env.REQUIRE_OFFICIAL_HASH || '').trim() === '1';
+const REQUIRE_OFFICIAL_HASH = String(process.env.REQUIRE_OFFICIAL_HASH || '1').trim() !== '0';
 const OFFICIAL_RELEASE_SOURCE_HASHES = [
-  '48ba0464fe0a0b80b538c7ceec0e101a301fc58b369bd2d8a9a0d0a5ce198fa9' // v5.5.3 Windows + Linux + Android (f99136be / a16bed04)
+  'bcb4415ab085d36a689efed6b56fb2a2a500cf74b6784c6827a7080a4a6fb582' // v5.5.4 Windows + Linux + Android (af064343c97f)
 ];
-const OFFICIAL_RELEASE_COMMITS = ['f99136be', 'a16bed04'];
+const OFFICIAL_RELEASE_COMMITS = ['af064343'];
 
 function isSupportedClientVersion(rawVersion) {
   const clean = normalizeVersionKey(rawVersion);
@@ -108,7 +108,7 @@ function isSupportedClientVersion(rawVersion) {
   const major = parseInt(m[1], 10);
   const minor = parseInt(m[2], 10);
   const patch = m[3] !== undefined ? parseInt(m[3], 10) : 0;
-  return major > 5 || (major === 5 && (minor > 5 || (minor === 5 && patch >= 3)));
+  return major > 5 || (major === 5 && (minor > 5 || (minor === 5 && patch >= 4)));
 }
 
 function isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) {
@@ -1790,14 +1790,14 @@ function handleJsonMessage(client, msg) {
           }
         }
 
-        // 2. Restrict server strictly to official Uli Engine v5.5.3+ build commit + sourceHash
+        // 2. Restrict server strictly to official Uli Engine v5.5.4+ build commit + sourceHash
         if ((process.env.REQUIRE_BUILD_SIG !== '0' && !isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) && !matchesDraftBetaAllowlist(rawVersion, rawCommit, rawSourceHash)) || (process.env.REQUIRE_BUILD_SIG === '0' && !isSupportedClientVersion(rawVersion))) {
           sendJson(client.ws, {
             t: 'error',
             code: 'OUTDATED_VERSION',
-            message: `Update required! Only official Uli Engine v5.5.3 or newer builds can connect to Ulisegas Online (your build: ${rawVersion || 'unknown'}). Please update from the Main Menu.`
+            message: `Update required! Only official Uli Engine v5.5.4 or newer builds can connect to Ulisegas Online (your build: ${rawVersion || 'unknown'}). Please update from the Main Menu.`
           });
-          setTimeout(() => { try { client.ws.close(4001, 'Outdated or unverified build (requires v5.5.3+)'); } catch (_) {} }, 800);
+          setTimeout(() => { try { client.ws.close(4001, 'Outdated or unverified build (requires v5.5.4+)'); } catch (_) {} }, 800);
           return;
         }
 
@@ -2912,7 +2912,9 @@ function handleJsonMessage(client, msg) {
       if (msg.hostNoteColorScope === 'All' || msg.hostNoteColorScope === 'Mods Only' || msg.hostNoteColorScope === 'Base Game Only') {
         room.hostNoteColorScope = msg.hostNoteColorScope;
       }
-      if (typeof msg.overchart === 'number' && isFinite(msg.overchart)) {
+      const hostOwnsOverchart = (!room.songProviderId || room.songProviderId === client.id)
+        && (!room.songSelectorId || room.songSelectorId === client.id);
+      if (hostOwnsOverchart && typeof msg.overchart === 'number' && isFinite(msg.overchart)) {
         const rawOcStart = Math.round(msg.overchart);
         room.overchart = (rawOcStart >= 1 && rawOcStart <= 3) ? rawOcStart : 0;
       }
@@ -3876,7 +3878,8 @@ function handleJsonMessage(client, msg) {
       if (msg.hostNoteColorScope === 'All' || msg.hostNoteColorScope === 'Mods Only' || msg.hostNoteColorScope === 'Base Game Only') {
         room.hostNoteColorScope = msg.hostNoteColorScope;
       }
-      if (typeof msg.overchart === 'number' && isFinite(msg.overchart)) {
+      const hostOwnsSong = !room.songProviderId || room.songProviderId === client.id;
+      if (hostOwnsSong && typeof msg.overchart === 'number' && isFinite(msg.overchart)) {
         const rawOcStart = Math.round(msg.overchart);
         room.overchart = (rawOcStart >= 1 && rawOcStart <= 3) ? rawOcStart : 0;
       }

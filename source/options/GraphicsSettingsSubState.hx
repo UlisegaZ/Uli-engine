@@ -57,7 +57,7 @@ class GraphicsSettingsSubState extends BaseOptionsMenu
 			"Controls internal resolution for camera shaders.\nBalanced (720p) looks 100% identical to game art while saving huge GPU/VRAM on phones & 1080p+ screens.",
 			'shaderQuality',
 			STRING,
-			['High', 'Balanced', 'Low', 'Ultra Low']);
+			['High', 'Balanced', 'Low', 'Ultra Low', 'Minimum']);
 		option.disabled = ClientPrefs.data.autoShaderQuality;
 		option.displayFormat = ClientPrefs.data.autoShaderQuality ? 'Automatic' : '%v';
 		option.onChange = ClientPrefs.applyShaderQuality;
@@ -133,7 +133,19 @@ class GraphicsSettingsSubState extends BaseOptionsMenu
 
 		super();
 		syncShaderQualityOptionState();
+		refreshOptionStates();
 		insert(1, boyfriend);
+	}
+
+	override function updateTextFrom(option:Option)
+	{
+		if (option == shaderQualityOption && ClientPrefs.data.autoShaderQuality)
+		{
+			if (option.child != null)
+				option.child.text = Language.getPhrase('setting_shader_quality-automatic', 'Automatic');
+			return;
+		}
+		super.updateTextFrom(option);
 	}
 
 	function syncShaderQualityOptionState()

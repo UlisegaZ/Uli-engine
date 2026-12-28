@@ -2831,9 +2831,10 @@ class OnlineManager
 			hostDisableNoteRGBPixel: backend.ClientPrefs.data.disableNoteRGBPixel,
 			hostColorlessNotes: backend.ClientPrefs.data.colorlessNotes,
 			hostDisableSplashRGB: backend.ClientPrefs.data.disableSplashRGB,
-			hostNoteColorScope: backend.ClientPrefs.data.noteColorScope,
-			overchart: backend.OverchartUtil.getConfiguredLevel()
+			hostNoteColorScope: backend.ClientPrefs.data.noteColorScope
 		};
+		if (isSongProvider())
+			payload.overchart = backend.OverchartUtil.getConfiguredLevel();
 		if (isPrivate != null) payload.isPrivate = isPrivate;
 		if (noFail != null) payload.noFail = noFail;
 		if (syncMode != null && canCustomizeTransfer())
@@ -3877,9 +3878,10 @@ class OnlineManager
 			hostDisableNoteRGBPixel: backend.ClientPrefs.data.disableNoteRGBPixel,
 			hostColorlessNotes: backend.ClientPrefs.data.colorlessNotes,
 			hostDisableSplashRGB: backend.ClientPrefs.data.disableSplashRGB,
-			hostNoteColorScope: backend.ClientPrefs.data.noteColorScope,
-			overchart: backend.OverchartUtil.getConfiguredLevel()
+			hostNoteColorScope: backend.ClientPrefs.data.noteColorScope
 		};
+		if (isSongProvider())
+			startPayload.overchart = backend.OverchartUtil.getConfiguredLevel();
 
 		// check host's optimized mirror is ready when stream-opt is enabled
 		// so everyone sees & hears the exact same optimized assets

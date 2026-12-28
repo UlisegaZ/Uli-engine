@@ -136,6 +136,7 @@ class OutdatedSubState extends MusicBeatSubstate
 	override function create()
 	{
 		super.create();
+		UpdateChecker.isPromptOpen = true;
 		FlxG.mouse.visible = true;
 
 		overlayCam = new backend.PsychCamera();
@@ -526,6 +527,7 @@ class OutdatedSubState extends MusicBeatSubstate
 
 	override function destroy()
 	{
+		UpdateChecker.isPromptOpen = false;
 		if (_isUpdating) InAppUpdater.cancel();
 		super.destroy();
 		if (overlayCam != null)

@@ -138,8 +138,8 @@
 	<define name="CHECK_FOR_UPDATES" if="desktop || android"/>
 
 	<section if="MODS_ALLOWED">
-		<assets path='example_mods' rename='mods' embed='false' type='template' unless="mac"/>
-		<assets path='example_mods' rename='mods' embed='false' if="mac"/>
+		<assets path='example_mods' rename='mods' embed='false' type='template' unless="mac || android"/>
+		<assets path='example_mods' rename='mods' embed='false' if="mac || android"/>
 		<assets path='list.txt' rename='modsList.txt' />
 	</section>
 	<!-- Unified edition: always bundle full base game assets unless explicitly building LITE_ASSETS -->

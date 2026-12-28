@@ -143,7 +143,7 @@ class DisplayObjectRenderer extends EventDispatcher
 
 		if (scaleFactor < 0.999)
 		{
-			if (scaleFactor < 0.25) scaleFactor = 0.25;
+			if (scaleFactor < 0.15) scaleFactor = 0.15;
 			return scaleFactor;
 		}
 		return 1.0;
@@ -567,7 +567,7 @@ class DisplayObjectRenderer extends EventDispatcher
 
 					if (scaleFactor < 0.999)
 					{
-						if (scaleFactor < 0.25) scaleFactor = 0.25;
+						if (scaleFactor < 0.15) scaleFactor = 0.15;
 						pixelRatio *= scaleFactor;
 						filterDownscaled = true;
 					}

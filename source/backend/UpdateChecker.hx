@@ -87,6 +87,7 @@ class UpdateChecker
 
 	static var _started:Bool = false;
 	public static var warningDismissed:Bool = false;
+	public static var isPromptOpen:Bool = false;
 	#if sys
 	static var _mutex:Mutex = new Mutex();
 	#end
@@ -201,7 +202,7 @@ class UpdateChecker
 
 	public static function hasPendingUpdatePrompt():Bool
 	{
-		if (warningDismissed) return false;
+		if (warningDismissed || isPromptOpen) return false;
 		var snap = getResultSnapshot();
 		if (!snap.checked || !snap.updateAvailable) return false;
 		if (snap.isAssetRepair && isAssetRepairSnoozed()) return false;

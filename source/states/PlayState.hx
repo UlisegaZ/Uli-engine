@@ -167,6 +167,9 @@ class PlayState extends MusicBeatState
 	private var _autoABotShaderSynced:Bool = false;
 	private var lastChangedCharacter:String = null;
 	private var _autoHidGfForDad:Bool = false;
+	private var _vsliceInitCamFilters:Array<{cam:FlxCamera, filters:Array<openfl.filters.BitmapFilter>, enabled:Bool}> = [];
+	private var _vsliceInitGameFilters:Array<openfl.filters.BitmapFilter> = null;
+	private var _vsliceInitCharShaders:Map<Character, flixel.system.FlxAssets.FlxShader> = new Map();
 
 	public var notes:FlxTypedGroup<Note>;
 	public var unspawnNotes:Array<Note> = [];
@@ -3433,6 +3436,7 @@ class PlayState extends MusicBeatState
 		callOnScripts('onCreatePost');
 		_psMark('on_create_post_done');
 		syncAutoABotShader();
+		captureVSliceInitialShaders();
 		if (isOnlineMatch())
 		{
 			normalizeOnlineOpponentHurtNotes();
@@ -5843,6 +5847,35 @@ class PlayState extends MusicBeatState
 		});
 	}
 
+	function captureVSliceInitialShaders():Void
+	{
+		_vsliceInitCamFilters = [];
+		_vsliceInitGameFilters = null;
+		_vsliceInitCharShaders.clear();
+		if (!isVSliceSession()) return;
+		for (cam in [FlxG.camera, camHUD, camOther])
+		{
+			if (cam == null) continue;
+			var curF:Array<openfl.filters.BitmapFilter> = cam.filters;
+			_vsliceInitCamFilters.push({
+				cam: cam,
+				filters: (curF != null) ? curF.copy() : [],
+				enabled: cam.filtersEnabled
+			});
+		}
+		if (FlxG.game != null)
+			_vsliceInitGameFilters = (FlxG.game.filters != null) ? FlxG.game.filters.copy() : [];
+		inline function snapChar(ch:Character) {
+			if (ch != null && ch.shader != null) _vsliceInitCharShaders.set(ch, ch.shader);
+		}
+		snapChar(boyfriend);
+		snapChar(dad);
+		snapChar(gf);
+		if (boyfriendMap != null) for (c in boyfriendMap) snapChar(c);
+		if (dadMap != null) for (c in dadMap) snapChar(c);
+		if (gfMap != null) for (c in gfMap) snapChar(c);
+	}
+
 	function resetPlayStateForVSliceRestart()
 	{
 		#if LUA_ALLOWED
@@ -5945,16 +5978,40 @@ class PlayState extends MusicBeatState
 		}
 
 		// restore cameras (filters, shaders, FX, alpha, angle)
+		var preserveVSliceInitShaders:Bool = isVSliceSession();
 		for (cam in [FlxG.camera, camHUD, camOther])
 		{
 			if (cam == null) continue;
 			FlxTween.cancelTweensOf(cam);
-			cam.setFilters([]);
+			if (preserveVSliceInitShaders)
+			{
+				var restoredCam = false;
+				for (snap in _vsliceInitCamFilters)
+				{
+					if (snap != null && snap.cam == cam)
+					{
+						cam.setFilters(snap.filters != null ? snap.filters.copy() : []);
+						cam.filtersEnabled = snap.enabled;
+						restoredCam = true;
+						break;
+					}
+				}
+				if (!restoredCam)
+					cam.setFilters([]);
+			}
+			else
+			{
+				cam.setFilters([]);
+			}
 			cam.alpha = 1;
 			cam.visible = true;
 			cam.angle = 0;
 			cam.stopFX();
 			cam.targetOffset.set(0, 0);
+		}
+		if (preserveVSliceInitShaders && FlxG.game != null)
+		{
+			FlxG.game.setFilters(_vsliceInitGameFilters != null ? _vsliceInitGameFilters.copy() : []);
 		}
 
 		// Restore initial characters, icons, health bar colors & group transforms
@@ -6011,7 +6068,7 @@ class PlayState extends MusicBeatState
 			ch.alpha = 1;
 			ch.angle = 0;
 			ch.color = FlxColor.WHITE;
-			ch.shader = null;
+			ch.shader = (preserveVSliceInitShaders && _vsliceInitCharShaders.exists(ch)) ? _vsliceInitCharShaders.get(ch) : null;
 			ch.idleSuffix = '';
 			ch.skipDance = false;
 			ch.specialAnim = false;
@@ -15069,6 +15126,9 @@ public var transitioning = false;
 	}
 
 	override function destroy() {
+		_vsliceInitCamFilters = [];
+		_vsliceInitGameFilters = null;
+		_vsliceInitCharShaders.clear();
 		clearOnlineFairPlayToast();
 		if (_onlineWaitArcBmp != null) { try { _onlineWaitArcBmp.dispose(); } catch (_:Dynamic) {} _onlineWaitArcBmp = null; }
 		if (!options.OptionsState.onPlayState)

@@ -370,8 +370,12 @@ class StorageUtil
 		{
 			if (FileSystem.exists(modsMarkerPath))
 			{
-				_assetsCopied = true;
-				return;
+				var markerVal = StringTools.trim(File.getContent(modsMarkerPath));
+				if (markerVal == 'ok_tpl')
+				{
+					_assetsCopied = true;
+					return;
+				}
 			}
 		}
 		catch (_:Dynamic) {}
@@ -395,7 +399,7 @@ class StorageUtil
 		if (assetList.length == 0)
 		{
 			_assetsCopied = true;
-			try { File.saveContent(modsMarkerPath, 'none'); } catch (_:Dynamic) {}
+			try { File.saveContent(modsMarkerPath, 'ok_tpl'); } catch (_:Dynamic) {}
 			return;
 		}
 
@@ -429,7 +433,7 @@ class StorageUtil
 			{
 				if (FileSystem.exists(getModsDirectory()))
 				{
-					File.saveContent(modsMarkerPath, 'ok');
+					File.saveContent(modsMarkerPath, 'ok_tpl');
 					if (copiedMods > 0)
 						backend.Mods.updatedOnState = false;
 				}

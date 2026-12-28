@@ -86,7 +86,7 @@ class MainMenuState extends MusicBeatState
 		}
 	}
 
-	static var showOutdatedWarning:Bool = true;
+	public static var showOutdatedWarning:Bool = true;
 	public static var purgeOnlineMemoryOnEnter:Bool = false;
 	override function create()
 	{
