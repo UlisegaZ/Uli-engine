@@ -51,6 +51,25 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 	static var _cachedChars:Array<OnlineCharEntry> = null;
 	static var _cachedScanKey:String = '';
 
+	public static function invalidateCache()
+	{
+		#if sys
+		_cacheMutex.acquire();
+		_cachedChars = null;
+		_cachedScanKey = '';
+		_cacheMutex.release();
+		try
+		{
+			var p = getDiskIndexPath();
+			if (FileSystem.exists(p)) FileSystem.deleteFile(p);
+		}
+		catch (_:Dynamic) {}
+		#else
+		_cachedChars = null;
+		_cachedScanKey = '';
+		#end
+	}
+
 	var overlayCam:FlxCamera;
 	var stagePreviewCam:FlxCamera;
 	var stageOverlayCam:FlxCamera;
@@ -785,19 +804,25 @@ class OnlineCharacterSelectSubState extends MusicBeatSubstate
 			if (FileSystem.exists(d) && FileSystem.isDirectory(d))
 			{
 				var chStamp:Int = 0;
-				try
+				for (sub in ['characters', 'data/characters', 'shared/data/characters', 'preload/data/characters'])
 				{
-					var chDir = d + '/characters';
-					if (FileSystem.exists(chDir) && FileSystem.isDirectory(chDir))
-						chStamp = Std.int(FileSystem.stat(chDir).mtime.getTime() / 1000.0);
+					try
+					{
+						var chDir = d + '/' + sub;
+						if (FileSystem.exists(chDir) && FileSystem.isDirectory(chDir))
+						{
+							var mt = Std.int(FileSystem.stat(chDir).mtime.getTime() / 1000.0);
+							if (mt > chStamp) chStamp = mt;
+						}
+					}
+					catch (_:Dynamic) {}
 				}
-				catch (_:Dynamic) {}
 				liveMods.push(m + '@' + chStamp);
 			}
 		}
-		return liveMods.join('|') + '|singonly_v5';
+		return liveMods.join('|') + '|singonly_v6';
 		#else
-		return 'base|singonly_v5';
+		return 'base|singonly_v6';
 		#end
 	}
 

@@ -9623,6 +9623,8 @@ class OnlineModSync
 			backend.Mods.parseList();
 			backend.Mods.pushGlobalMods();
 			states.FreeplayCategoryState.invalidateCache();
+			online.substates.OnlineCharacterSelectSubState.invalidateCache();
+			online.OnlineCharPreviewUtil.invalidateSkinSourceCache();
 		}
 		catch (e:Dynamic)
 		{

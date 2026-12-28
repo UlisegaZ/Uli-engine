@@ -95,6 +95,7 @@ function formatVersionLabel(v) {
 }
 
 const REQUIRE_BUILD_SIG = false;
+const REQUIRE_OFFICIAL_HASH = String(process.env.REQUIRE_OFFICIAL_HASH || '').trim() === '1';
 const OFFICIAL_RELEASE_SOURCE_HASHES = [
   '48ba0464fe0a0b80b538c7ceec0e101a301fc58b369bd2d8a9a0d0a5ce198fa9' // v5.5.3 Windows + Linux + Android (f99136be / a16bed04)
 ];
@@ -112,6 +113,7 @@ function isSupportedClientVersion(rawVersion) {
 
 function isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) {
   if (!isSupportedClientVersion(rawVersion)) return false;
+  if (!REQUIRE_OFFICIAL_HASH && !REQUIRE_BUILD_SIG) return true;
   const c = String(rawCommit || '').trim().toLowerCase();
   const h = String(rawSourceHash || '').trim().toLowerCase();
   if (!c || c.length < 7 || !h || h.length !== 64) return false;

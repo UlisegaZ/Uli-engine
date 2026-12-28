@@ -176,6 +176,7 @@ class Paths
 		}
 		evictUnusedStreamedSounds();
 		prunePendingTextureStreams();
+		clearPixelReadCache();
 		_missingImageCache.clear();
 
 		// Avoid stop-the-world GC hitches on light menu transitions where almost nothing was freed
@@ -283,6 +284,7 @@ class Paths
 	@:access(openfl.media.Sound)
 	public static function clearStoredMemory()
 	{
+		clearPixelReadCache();
 		var protected:Array<FlxGraphic> = [];
 		for (g in currentTrackedAssets)
 			if (g != null) protected.push(g);
@@ -446,11 +448,148 @@ class Paths
 		catch (_:Dynamic) {}
 	}
 
+	// Single-slot transient CPU readback cache for GPU-only BitmapData.getPixel/getPixel32 calls.
+	// Decodes a disk PNG at most once per sprite for tight pixel loops and clears on state transitions.
+	static var _pixelReadSrcBmp:BitmapData = null;
+	static var _pixelReadCpuBmp:BitmapData = null;
+	static var _pixelReadOwned:Bool = false;
+
+	public static function clearPixelReadCache():Void
+	{
+		if (_pixelReadOwned && _pixelReadCpuBmp != null)
+		{
+			try { _pixelReadCpuBmp.dispose(); } catch (_:Dynamic) {}
+		}
+		_pixelReadSrcBmp = null;
+		_pixelReadCpuBmp = null;
+		_pixelReadOwned = false;
+	}
+
+	@:access(flixel.system.frontEnds.BitmapFrontEnd._cache)
+	public static function findGraphicByBitmap(bmp:BitmapData):Null<FlxGraphic>
+	{
+		if (bmp == null) return null;
+		for (g in currentTrackedAssets)
+		{
+			if (g != null && g.bitmap == bmp)
+				return g;
+		}
+		if (FlxG.bitmap != null && FlxG.bitmap._cache != null)
+		{
+			for (g in FlxG.bitmap._cache)
+			{
+				if (g != null && g.bitmap == bmp)
+					return g;
+			}
+		}
+		return null;
+	}
+
+	public static function readBitmapPixel(bmp:BitmapData, x:Int, y:Int, includeAlpha:Bool = true, ?hintGraphic:FlxGraphic = null):Int
+	{
+		if (bmp == null || x < 0 || y < 0 || x >= bmp.width || y >= bmp.height)
+			return 0;
+		if (bmp.readable && bmp.image != null && bmp.image.data != null)
+			return includeAlpha ? bmp.getPixel32(x, y) : bmp.getPixel(x, y);
+
+		var cpu:BitmapData = null;
+		if (_pixelReadSrcBmp == bmp && _pixelReadCpuBmp != null && _pixelReadCpuBmp.image != null && _pixelReadCpuBmp.image.data != null)
+		{
+			cpu = _pixelReadCpuBmp;
+		}
+		else
+		{
+			clearPixelReadCache();
+			var gfx:FlxGraphic = (hintGraphic != null && hintGraphic.bitmap == bmp) ? hintGraphic : findGraphicByBitmap(bmp);
+			if (gfx != null)
+			{
+				var res = objects.VSliceSustainTrail.resolveReadableBitmap(gfx);
+				if (res.bmp != null && res.bmp.image != null && res.bmp.image.data != null)
+				{
+					_pixelReadSrcBmp = bmp;
+					_pixelReadCpuBmp = res.bmp;
+					_pixelReadOwned = res.owned;
+					cpu = res.bmp;
+				}
+			}
+		}
+		if (cpu == null) return 0;
+
+		var sx:Int = x;
+		var sy:Int = y;
+		if (cpu.width != bmp.width || cpu.height != bmp.height)
+		{
+			if (bmp.width <= 0 || bmp.height <= 0) return 0;
+			sx = Std.int(Math.min(cpu.width - 1, Math.max(0, Math.floor((x / bmp.width) * cpu.width))));
+			sy = Std.int(Math.min(cpu.height - 1, Math.max(0, Math.floor((y / bmp.height) * cpu.height))));
+		}
+		return includeAlpha ? cpu.getPixel32(sx, sy) : cpu.getPixel(sx, sy);
+	}
+
+	public static function runBenchPixelReadTest():Void
+	{
+		var total:Int = 0;
+		var gpuOnly:Int = 0;
+		var tested:Int = 0;
+		for (k => g in currentTrackedAssets)
+		{
+			if (g == null || g.bitmap == null) continue;
+			total++;
+			var b:BitmapData = g.bitmap;
+			if (!b.readable || b.image == null || b.image.data == null)
+			{
+				gpuOnly++;
+				if (tested < 3)
+				{
+					tested++;
+					var rawVal:Int = 0;
+					var fallbackVal:Int = 0;
+					var foundX:Int = Std.int(b.width * 0.5);
+					var foundY:Int = Std.int(b.height * 0.5);
+					var t0:Float = haxe.Timer.stamp();
+					for (iy in 1...11)
+					{
+						var py:Int = Std.int((b.height * iy) / 11);
+						for (ix in 1...11)
+						{
+							var px:Int = Std.int((b.width * ix) / 11);
+							var v:Int = readBitmapPixel(b, px, py, true, g);
+							if (((v >>> 24) & 0xFF) > 0)
+							{
+								foundX = px;
+								foundY = py;
+								fallbackVal = v;
+								break;
+							}
+						}
+						if (((fallbackVal >>> 24) & 0xFF) > 0) break;
+					}
+					var coldMs:Int = Std.int(Math.round((haxe.Timer.stamp() - t0) * 1000.0));
+					rawVal = b.getPixel32(foundX, foundY);
+					var t1:Float = haxe.Timer.stamp();
+					var warmOk:Bool = true;
+					for (_ in 0...100)
+					{
+						if (readBitmapPixel(b, foundX, foundY, true, g) != fallbackVal)
+							warmOk = false;
+					}
+					var warmMs:Int = Std.int(Math.round((haxe.Timer.stamp() - t1) * 1000.0));
+					clearPixelReadCache();
+					var ok:Bool = (rawVal == 0 && ((fallbackVal >>> 24) & 0xFF) > 0 && warmOk);
+					backend.DebugTrace.code('BENCH:PXTEST', 'key=$k size=${b.width}x${b.height} raw=$rawVal px=0x${StringTools.hex(fallbackVal, 8)} coldMs=$coldMs warm100Ms=$warmMs ok=$ok');
+				}
+			}
+		}
+		backend.DebugTrace.code('BENCH:PXSUMMARY', 'total=$total gpuOnly=$gpuOnly tested=$tested');
+	}
+
 	public static function destroyGraphic(graphic:FlxGraphic)
 	{
 		// free some gpu memory
 		if (graphic != null)
 		{
+			if (graphic.bitmap != null && graphic.bitmap == _pixelReadSrcBmp)
+				clearPixelReadCache();
 			if (graphic.bitmap != null && isBitmapReferencedElsewhere(graphic, graphic.bitmap))
 			{
 				if (FlxG.bitmap != null && FlxG.bitmap._cache != null && graphic.key != null)
@@ -1094,9 +1233,10 @@ class Paths
 		var forceGpuOnHugeSheet = false;
 		var pixelArea:Int = bitmap.width * bitmap.height;
 		#if android
+		var lowRamForceGpuPx:Int = mobile.StorageUtil.isLowRamDevice() ? 524288 : 2097152;
 		if (allowGPU && pixelArea < 262144)
 			allowGPU = false;
-		else if (allowGPU && pixelArea >= 2097152)
+		else if (allowGPU && pixelArea >= lowRamForceGpuPx)
 			forceGpuOnHugeSheet = true;
 		#else
 		if (allowGPU && pixelArea >= 2097152)
@@ -1106,12 +1246,14 @@ class Paths
 		var skipStreamUi:Bool = (lowK.contains('note_assets') || lowK.contains('notesplashes') || lowK.contains('healthbar')
 			|| lowK.contains('timebar') || lowK.contains('alphabet') || lowK.contains('icon-') || lowK.contains('/ui/')
 			|| lowK.contains('spritemap'));
-		var wantTextureStream:Bool = (ClientPrefs.data != null && ClientPrefs.data.textureStreaming
+		var hasGpuContext:Bool = (FlxG.stage != null && FlxG.stage.context3D != null);
+		var wantTextureStream:Bool = (!hasGpuContext
+			&& ClientPrefs.data != null && ClientPrefs.data.textureStreaming
 			&& allowGPU && !skipStreamUi && bitmap.image != null
 			&& (bitmap.width >= 512 || bitmap.height >= 512)
 			&& pixelArea <= 33554432);
 		var streamedHdBitmap:BitmapData = null;
-		var streamedUseGpu:Bool = (allowGPU && !lowK.contains('spritemap') && (ClientPrefs.data.cacheOnGPU || forceGpuOnHugeSheet || wantTextureStream));
+		var streamedUseGpu:Bool = (allowGPU && !lowK.contains('spritemap') && (ClientPrefs.data.cacheOnGPU || forceGpuOnHugeSheet || ClientPrefs.data.textureStreaming));
 
 		if (wantTextureStream)
 		{
@@ -1158,6 +1300,15 @@ class Paths
 				}
 				// must remain false once CPU image is freed so OpenFL getSurface/Cairo hitTest never dereferences null image
 				bitmap.readable = false;
+				#if (cpp && android)
+				_androidDisposedBmpBytes += (bitmap.width : Float) * (bitmap.height : Float) * 4.0;
+				if (_androidDisposedBmpBytes >= 41943040.0)
+				{
+					_androidDisposedBmpBytes = 0.0;
+					cpp.vm.Gc.run(true);
+					backend.Native.trimProcessMemory();
+				}
+				#end
 			}
 		}
 
@@ -1632,7 +1783,10 @@ class Paths
 
 	public static var currentTrackedSounds:Map<String, Sound> = [];
 	#if sys
-	static var _vorbisMutex:sys.thread.Mutex = new sys.thread.Mutex();
+	public static var _vorbisMutex:sys.thread.Mutex = new sys.thread.Mutex();
+	#if (cpp && android)
+	static var _androidDisposedBmpBytes:Float = 0.0;
+	#end
 	#end
 	static var _streamedSounds:Array<{snd:Sound, pinBytes:haxe.io.Bytes}> = [];
 	static var _pendingTextureStreams:Array<{cacheKey:String, graphic:FlxGraphic, hdBitmap:BitmapData, useGpu:Bool, delay:Float}> = [];
@@ -1796,9 +1950,49 @@ class Paths
 		_streamedSounds = kept;
 	}
 
-	public static function tryLoadStreamedOggPath(file:String):Null<Sound>
+	@:access(openfl.media.Sound)
+	public static function releaseStreamedSound(snd:Sound):Void
 	{
-		if (file == null || file.length == 0 || !isAudioStreamingEnabled()) return null;
+		if (snd == null) return;
+		var kept:Array<{snd:Sound, pinBytes:haxe.io.Bytes}> = [];
+		for (entry in _streamedSounds)
+		{
+			if (entry == null || entry.snd == null) continue;
+			if (entry.snd == snd) continue;
+			kept.push(entry);
+		}
+		_streamedSounds = kept;
+		try
+		{
+			if (snd.__buffer != null)
+			{
+				disposeAudioBuffer(snd.__buffer);
+				snd.__buffer = null;
+			}
+		}
+		catch (_:Dynamic) {}
+		try { snd.close(); } catch (_:Dynamic) {}
+	}
+
+	public static function loadMusicStreamed(key:String, ?modsAllowed:Bool = true):Null<Sound>
+	{
+		var translatedKey = Language.getFileTranslation('music/$key') + '.$SOUND_EXT';
+		var file:String = getPath(translatedKey, SOUND, null, modsAllowed);
+		var streamed:Sound = tryLoadStreamedOggPath(file, true);
+		#if MODS_ALLOWED
+		if (streamed == null && modsAllowed && !bypassMods)
+		{
+			var baseFile:String = getPath(translatedKey, SOUND, null, false);
+			if (baseFile != file)
+				streamed = tryLoadStreamedOggPath(baseFile, true);
+		}
+		#end
+		return streamed;
+	}
+
+	public static function tryLoadStreamedOggPath(file:String, forceStream:Bool = false):Null<Sound>
+	{
+		if (file == null || file.length == 0 || (!forceStream && !isAudioStreamingEnabled())) return null;
 		if (!file.toLowerCase().endsWith('.ogg')) return null;
 		#if (lime_cffi && lime_vorbis && !macro)
 		var vf:lime.media.vorbis.VorbisFile = null;
@@ -1875,6 +2069,9 @@ class Paths
 		if (streamedSnd != null)
 		{
 			_streamedSounds.push({snd: streamedSnd, pinBytes: pinnedBytes});
+			var baseIdx:Int = file.lastIndexOf('/');
+			var shortFile:String = (baseIdx >= 0) ? file.substr(baseIdx + 1) : file;
+			backend.DebugTrace.code('SND:STREAM', 'file=$shortFile mem=${pinnedBytes != null ? pinnedBytes.length : 0}');
 			return streamedSnd;
 		}
 		#end

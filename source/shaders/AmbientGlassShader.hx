@@ -30,26 +30,39 @@ class AmbientGlassShader extends FlxShader
 				uUvRect.y + localUv.y * uUvRect.w
 			);
 
-			float radius = max(uBlurRadius, 0.002);
-			vec3 accum = vec3(0.0);
-			float weightSum = 0.0;
-
-			// 24-tap concentric Vogel spiral Gaussian weights (sigma ~ radius * 0.55)
-			const float GOLDEN_ANGLE = 2.39996323;
-			for (int i = 0; i < 24; i++)
+			vec3 blurred;
+			if (uBlurRadius <= 0.0005)
 			{
-				float fi = float(i) + 0.5;
-				float rNorm = sqrt(fi / 24.0);
-				float theta = fi * GOLDEN_ANGLE;
-				vec2 offset = vec2(cos(theta), sin(theta)) * (rNorm * radius);
-				vec2 sampleUv = clamp(baseUv + offset, vec2(0.003), vec2(0.997));
-				float w = exp(-2.2 * rNorm * rNorm);
-				vec4 tap = flixel_texture2D(bitmap, sampleUv);
-				accum += tap.rgb * w;
-				weightSum += w;
+				// Pre-blurred texture (e.g. buildPyramidBlurBitmap): single tap avoids 24x redundant fetches
+				blurred = flixel_texture2D(bitmap, clamp(baseUv, vec2(0.003), vec2(0.997))).rgb;
 			}
+			else
+			{
+				float radius = max(uBlurRadius, 0.002);
+				vec3 accum = vec3(0.0);
+				float weightSum = 0.0;
 
-			vec3 blurred = accum / max(weightSum, 0.0001);
+				// Concentric Vogel spiral Gaussian weights (24 taps desktop, 8 taps GL_ES mobile)
+				const float GOLDEN_ANGLE = 2.39996323;
+				#ifdef GL_ES
+				const int TAP_COUNT = 8;
+				#else
+				const int TAP_COUNT = 24;
+				#endif
+				for (int i = 0; i < TAP_COUNT; i++)
+				{
+					float fi = float(i) + 0.5;
+					float rNorm = sqrt(fi / float(TAP_COUNT));
+					float theta = fi * GOLDEN_ANGLE;
+					vec2 offset = vec2(cos(theta), sin(theta)) * (rNorm * radius);
+					vec2 sampleUv = clamp(baseUv + offset, vec2(0.003), vec2(0.997));
+					float w = exp(-2.2 * rNorm * rNorm);
+					vec4 tap = flixel_texture2D(bitmap, sampleUv);
+					accum += tap.rgb * w;
+					weightSum += w;
+				}
+				blurred = accum / max(weightSum, 0.0001);
+			}
 			vec3 glass = _applyVibrancy(blurred, uSaturation, uBrightness);
 
 			// Soft radial + top/bottom dark glass scrim so foreground UI/video stands out

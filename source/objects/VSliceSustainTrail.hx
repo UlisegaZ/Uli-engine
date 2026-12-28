@@ -214,9 +214,10 @@ class VSliceSustainTrail extends FlxSprite
 				}
 				#end
 				var isBase:Bool = k.startsWith('__base__::');
+				var isCne:Bool = k.startsWith('cne::');
 				var sep:Int = k.lastIndexOf('::');
 				var relKey:String = (sep >= 0) ? k.substr(sep + 2) : k;
-				var resolvedPath:String = Paths.getPath(relKey, IMAGE, null, !isBase);
+				var resolvedPath:String = isCne ? backend.CNECompact.CneAssets.getPath(relKey, IMAGE) : Paths.getPath(relKey, IMAGE, null, !isBase);
 				#if sys
 				if (resolvedPath != null && sys.FileSystem.exists(resolvedPath) && !sys.FileSystem.isDirectory(resolvedPath))
 				{

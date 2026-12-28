@@ -290,6 +290,23 @@ class FreeplayState extends MusicBeatState
 
 	static var _gfxCache:Map<String, FlxGraphic> = new Map();
 
+	public static function clearStaticGfxCache()
+	{
+		for (k in [for (key in _gfxCache.keys()) key])
+		{
+			var g:FlxGraphic = _gfxCache.get(k);
+			if (g == null || g.isDestroyed)
+			{
+				_gfxCache.remove(k);
+			}
+			else if (g.useCount <= 0)
+			{
+				_gfxCache.remove(k);
+				Paths.destroyGraphic(g);
+			}
+		}
+	}
+
 	@:access(flixel.graphics.FlxGraphic)
 	static function persistentGfx(key:String, build:Void->BitmapData):FlxGraphic
 	{
@@ -3524,13 +3541,11 @@ updateTexts(elapsed);
 			if (cneChart != null)
 			{
 				backend.CNECompact.loadLoadedChart(cneChart, selectedSong.folder, diffName);
+				prepareMemoryForSongLaunch();
 				LoadingState.prepareToCodenameSong();
 				#if mobile
 				mobile.MobileHaptic.vibrate(38, 180);
 				#end
-				if (FlxG.sound.music != null) FlxG.sound.music.stop();
-				stopMusicPlay = true;
-				destroyFreeplayVocals();
 				#if (MODS_ALLOWED && DISCORD_ALLOWED)
 				DiscordClient.loadModRPC();
 				#end
@@ -3582,6 +3597,7 @@ updateTexts(elapsed);
 			trace('CHANGED MOD DIRECTORY, RELOADING STUFF');
 			Paths.freeGraphicsFromMemory();
 		}
+		prepareMemoryForSongLaunch();
 		LoadingState.prepareToSong();
 		#if mobile
 		mobile.MobileHaptic.vibrate(38, 180);
@@ -3589,22 +3605,29 @@ updateTexts(elapsed);
 		if (!onlineSelectMode && !modchartSelectMode && !isPickerSelectMode()
 			&& tryPlayVSliceFreeplayTransition(selectedSong))
 		{
-			stopMusicPlay = true;
-			destroyFreeplayVocals();
 			#if (MODS_ALLOWED && DISCORD_ALLOWED)
 			DiscordClient.loadModRPC();
 			#end
 			return true;
 		}
-		LoadingState.loadAndSwitchState(new PlayState());
-		#if !SHOW_LOADING_SCREEN if (FlxG.sound.music != null) FlxG.sound.music.stop(); #end
-		stopMusicPlay = true;
-
-		destroyFreeplayVocals();
+		LoadingState.loadAndSwitchState(new PlayState(), true);
 		#if (MODS_ALLOWED && DISCORD_ALLOWED)
 		DiscordClient.loadModRPC();
 		#end
 		return true;
+	}
+
+	function prepareMemoryForSongLaunch()
+	{
+		clearActivePreviewSong();
+		destroyFreeplayVocals();
+		if (FlxG.sound.music != null) FlxG.sound.music.stop();
+		stopMusicPlay = true;
+		trimFreeplayIconCache(true);
+		#if cpp
+		cpp.vm.Gc.run(true);
+		backend.Native.trimProcessMemory();
+		#end
 	}
 
 	function tryPlayVSliceFreeplayTransition(selectedSong:SongMetadata):Bool
@@ -3656,7 +3679,7 @@ updateTexts(elapsed);
 
 		new flixel.util.FlxTimer().start(0.7, function(_:flixel.util.FlxTimer)
 		{
-			LoadingState.loadAndSwitchState(new PlayState());
+			LoadingState.loadAndSwitchState(new PlayState(), true);
 		});
 		return true;
 	}

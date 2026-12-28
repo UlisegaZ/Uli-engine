@@ -171,14 +171,16 @@ class ExtraFunctions
 					return false;
 			}
 			#if MODS_ALLOWED
-			if(absolute) return FileSystem.exists(filename);
+			if(absolute) return FileSystem.exists(filename) || Assets.exists(filename, TEXT) || Assets.exists(filename);
 
-			return FileSystem.exists(Paths.getPath(filename, TEXT));
+			var resolved:String = Paths.getPath(filename, TEXT);
+			return FileSystem.exists(resolved) || Assets.exists(resolved, TEXT) || Assets.exists(resolved);
 
 			#else
-			if(absolute) return Assets.exists(filename, TEXT);
+			if(absolute) return Assets.exists(filename, TEXT) || Assets.exists(filename);
 
-			return Assets.exists(Paths.getPath(filename, TEXT));
+			var resolved:String = Paths.getPath(filename, TEXT);
+			return Assets.exists(resolved, TEXT) || Assets.exists(resolved);
 			#end
 		});
 		Lua_helper.add_callback(lua, "saveFile", function(path:String, content:String, ?absolute:Bool = false)

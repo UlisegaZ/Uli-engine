@@ -2901,6 +2901,15 @@ void main() {
 
 		super.__initGL();
 
+		@:privateAccess
+		if (program != null && program.__glProgram == null && __context != null) {
+			shaders.ErrorHandledShader.evictNullProgramCache(__context, program);
+			program = null;
+			glProgram = null;
+			__glSourceDirty = true;
+			super.__initGL();
+		}
+
 		if (needsDataRebuild && __data != null) {
 			_uniformSlots.clear();
 			_uniformKinds.clear();
@@ -2994,6 +3003,7 @@ void main() {
 				}
 			}
 			// safe passthrough fallback so a failed camera shader never blanks out camHUD/camGame
+			backend.DebugTrace.code('CNE:SHADER_FALLBACK', 'passthrough active');
 			try {
 				return super.__createGLProgram(shaders.ErrorHandledShader.PASS_VERT_GLSL, shaders.ErrorHandledShader.PASS_FRAG_GLSL);
 			} catch (_passErr:Dynamic) {
@@ -6469,6 +6479,18 @@ class CneHScriptClassAlias {
 			'funkin.backend.scripting.events.sprite.PlayAnimContext' => CnePlayAnimContextHelper,
 
 			// CNE engine classes -> CNECompact mappings
+			'TitleState' => states.TitleState,
+			'funkin.menus.TitleState' => states.TitleState,
+			'codename.menus.TitleState' => states.TitleState,
+			'MainMenuState' => states.MainMenuState,
+			'funkin.menus.MainMenuState' => states.MainMenuState,
+			'codename.menus.MainMenuState' => states.MainMenuState,
+			'FreeplayState' => states.FreeplayState,
+			'funkin.menus.FreeplayState' => states.FreeplayState,
+			'codename.menus.FreeplayState' => states.FreeplayState,
+			'StoryMenuState' => states.StoryMenuState,
+			'funkin.menus.StoryMenuState' => states.StoryMenuState,
+			'codename.menus.StoryMenuState' => states.StoryMenuState,
 			'PlayState' => CnePlayStateProxy,
 			'funkin.game.PlayState' => CnePlayStateProxy,
 			'codename.game.PlayState' => CnePlayStateProxy,
@@ -8076,9 +8098,24 @@ class CneInterp extends Interp {
 
 	override function fcall(o:Dynamic, f:String, args:Array<Dynamic>):Dynamic {
 		if (o == null) return null;
+		if ((f == 'getPixel32' || f == 'getPixel') && Std.isOfType(o, openfl.display.BitmapData)) {
+			var bmpPx:openfl.display.BitmapData = cast o;
+			var pxX:Int = (args != null && args.length > 0 && args[0] != null) ? Std.int(args[0]) : 0;
+			var pxY:Int = (args != null && args.length > 1 && args[1] != null) ? Std.int(args[1]) : 0;
+			return Paths.readBitmapPixel(bmpPx, pxX, pxY, f == 'getPixel32');
+		}
 		if (o == flixel.FlxG && (f == 'switchState' || f == 'resetState')) {
 			if (f == 'resetState') {
 				MusicBeatState.resetState();
+				return null;
+			}
+			if (args != null && args.length >= 1 && args[0] != null && Std.isOfType(args[0], flixel.FlxState)) {
+				var targetState:flixel.FlxState = cast args[0];
+				if (!Std.isOfType(targetState, states.PlayState)) {
+					states.PlayState.chartingMode = false;
+					CNECompact.clearPendingSong();
+				}
+				MusicBeatState.switchState(targetState);
 				return null;
 			}
 		}
@@ -11443,14 +11480,18 @@ class CneHoldCover extends FlxSprite {
 			var cached = _noteColorCache.get(cacheKey);
 			return cached != 0 ? cached : null;
 		}
-		var bmp = note.graphic.bitmap;
-		if (bmp == null || !bmp.readable) return null;
+		var bmpRes = objects.VSliceSustainTrail.resolveReadableBitmap(note.graphic);
+		var bmp = bmpRes.bmp;
+		if (bmp == null || bmp.image == null || bmp.image.data == null) return null;
 		var fr = note.frame.frame;
 		var rx = Std.int(Math.max(0, fr.x));
 		var ry = Std.int(Math.max(0, fr.y));
 		var rw = Std.int(Math.min(fr.width, bmp.width - rx));
 		var rh = Std.int(Math.min(fr.height, bmp.height - ry));
-		if (rw <= 2 || rh <= 2) return null;
+		if (rw <= 2 || rh <= 2) {
+			if (bmpRes.owned) try { bmp.dispose(); } catch (_:Dynamic) {}
+			return null;
+		}
 		var sumR = 0.0;
 		var sumG = 0.0;
 		var sumB = 0.0;
@@ -11488,6 +11529,7 @@ class CneHoldCover extends FlxSprite {
 				}
 			}
 		}
+		if (bmpRes.owned) try { bmp.dispose(); } catch (_:Dynamic) {}
 		var outR = 0;
 		var outG = 0;
 		var outB = 0;
@@ -12990,6 +13032,12 @@ class CneSession {
 	var _onlineLockedDadStrumLine:CneStrumLine = null;
 	var _onlinePrimaryOppLine:CneStrumLine = null;
 	var _onlinePrimaryPlrLine:CneStrumLine = null;
+	var _onlinePlayerChars:Map<String, CneCharacter> = new Map();
+	var _onlineExtraChars:Map<String, CneCharacter> = new Map();
+	var _onlineRemoteCombos:Map<String, Int> = new Map();
+	var _onlineRemoteComboGroup:FlxTypedGroup<CneSprite> = null;
+	var _onlineRemoteNameGroup:FlxTypedGroup<CneText> = null;
+	var _onlineRemotePopupOwners:Map<flixel.FlxBasic, String> = new Map();
 	public var vsliceHoldCovers:FlxTypedGroup<CneHoldCover> = null;
 	var _activeHoldCovers:Map<CneStrum, CneHoldCover> = new Map();
 	var _uiGraphicCache:Map<String, FlxGraphic> = new Map();
@@ -14216,7 +14264,14 @@ class CneSession {
 			}
 		}
 
-		// spawn extra online teammates (slotIndex >= 1) in 3-8 player rooms
+		// spawn extra online teammates (slotIndex >= 1) in 3-8 player rooms, mapped per-player so each player drives only their own character
+		_onlinePlayerChars.clear();
+		_onlineExtraChars.clear();
+		_onlineRemoteCombos.clear();
+		if (isOnline) {
+			if (onlineBfSlot0Id.length > 0 && boyfriend != null) _onlinePlayerChars.set(onlineBfSlot0Id, boyfriend);
+			if (onlineDadSlot0Id.length > 0 && dad != null) _onlinePlayerChars.set(onlineDadSlot0Id, dad);
+		}
 		if (isOnline && !isNotesOnlyMode()) {
 			for (op in online.OnlineManager.getActivePlayers()) {
 				if (op == null || op.slotIndex < 1) continue;
@@ -14239,7 +14294,8 @@ class CneSession {
 				var exDrag = online.OnlineManager.getLobbyCharOffset(op.id);
 				exChar.x += shiftX + exDrag.ox;
 				exChar.y += shiftY + exDrag.oy;
-				slTarget.characters.push(exChar);
+				_onlineExtraChars.set(op.id, exChar);
+				_onlinePlayerChars.set(op.id, exChar);
 			}
 		}
 
@@ -14830,82 +14886,128 @@ class CneSession {
 		};
 		online.OnlineManager.onRemoteNoteHit = function(d:Dynamic) {
 			if (d == null) return;
-			var isOppositeSide:Bool = (d.bfSide == null) ? true : ((d.bfSide == true) != online.OnlineManager.playsAsBF());
+			var fromId:String = (d.from != null) ? Std.string(d.from) : '';
+			var effBf:Bool = (d.bfSide == null) ? !online.OnlineManager.playsAsBF() : (d.bfSide == true);
+			var isOppositeSide:Bool = (effBf != online.OnlineManager.playsAsBF());
+			var isSus:Bool = (d.sus == true);
+			var raw:Int = Std.int(d.data != null ? d.data : 0);
+			var remoteChar:CneCharacter = (fromId.length > 0) ? _onlinePlayerChars.get(fromId) : null;
+			var isExtraRemote:Bool = (fromId.length > 0 && _onlineExtraChars.exists(fromId));
+
 			if (isOppositeSide) {
 				var oppLine = getPrimaryOnlineStrumLine(opponentMode ? PLAYER : OPPONENT);
 				if (oppLine != null && oppLine.keyCount > 0 && oppLine.members != null && oppLine.members.length > 0) {
-					var raw:Int = Std.int(d.data != null ? d.data : 0);
 					var nid:Int = ((raw % oppLine.keyCount) + oppLine.keyCount) % oppLine.keyCount;
-					var isSus:Bool = (d.sus == true);
-					var nTime:Float = (d.time != null) ? Std.parseFloat(Std.string(d.time)) : -1.0;
-					var matched:CneNote = null;
-					var bestDiff:Float = 999999.0;
-					if (oppLine.notes != null && oppLine.notes.members != null && nTime >= 0) {
-						for (cand in oppLine.notes.members) {
-							if (cand == null || !cand.exists || cand.wasGoodHit || cand.onlinePendingHit) continue;
-							var cLane:Int = ((cand.noteData % oppLine.keyCount) + oppLine.keyCount) % oppLine.keyCount;
-							if (cLane == nid && cand.isSustainNote == isSus) {
-								var dt:Float = Math.abs(cand.strumTime - nTime);
-								if (dt < 340.0 && dt < bestDiff) {
-									bestDiff = dt;
-									matched = cand;
+					var pat = CneMultiKey.getPatternForCount(oppLine.keyCount);
+					var dir = pat[nid % pat.length] % 4;
+					if (isExtraRemote && remoteChar != null) {
+						remoteChar.sing(dir, oppLine.altAnim, 'SING', true);
+						if (oppLine.vocals != null) oppLine.vocals.volume = 1.0;
+					} else {
+						var nTime:Float = (d.time != null) ? Std.parseFloat(Std.string(d.time)) : -1.0;
+						var matched:CneNote = null;
+						var bestDiff:Float = 999999.0;
+						if (oppLine.notes != null && oppLine.notes.members != null && nTime >= 0) {
+							for (cand in oppLine.notes.members) {
+								if (cand == null || !cand.exists || cand.wasGoodHit || cand.onlinePendingHit) continue;
+								var cLane:Int = ((cand.noteData % oppLine.keyCount) + oppLine.keyCount) % oppLine.keyCount;
+								if (cLane == nid && cand.isSustainNote == isSus) {
+									var dt:Float = Math.abs(cand.strumTime - nTime);
+									if (dt < 340.0 && dt < bestDiff) {
+										bestDiff = dt;
+										matched = cand;
+									}
 								}
 							}
 						}
-					}
-					if (matched != null) {
-						if (matched.strumTime - CneConductor.songPosition > 90.0) {
-							matched.onlinePendingHit = true;
+						if (matched != null) {
+							if (matched.strumTime - CneConductor.songPosition > 90.0) {
+								matched.onlinePendingHit = true;
+							} else {
+								registerNoteHit(oppLine, matched, false);
+							}
 						} else {
-							registerNoteHit(oppLine, matched, false);
+							var st = (nid < oppLine.members.length) ? oppLine.members[nid] : null;
+							if (st != null) st.press(isSus ? 0.1 : 0.15);
+							for (c in oppLine.characters) if (c != null) c.sing(dir, oppLine.altAnim, 'SING', true);
+							if (oppLine.vocals != null) oppLine.vocals.volume = 1.0;
 						}
-					} else {
-						var st = (nid < oppLine.members.length) ? oppLine.members[nid] : null;
-						if (st != null) st.press(isSus ? 0.1 : 0.15);
-						var pat = CneMultiKey.getPatternForCount(oppLine.keyCount);
-						var dir = pat[nid % pat.length] % 4;
-						for (c in oppLine.characters) if (c != null) c.sing(dir, oppLine.altAnim, 'SING', true);
-						if (oppLine.vocals != null) oppLine.vocals.volume = 1.0;
 					}
 				}
+			} else if (remoteChar != null) {
+				var myLine = getPrimaryOnlineStrumLine(opponentMode ? OPPONENT : PLAYER);
+				var kc:Int = (myLine != null && myLine.keyCount > 0) ? myLine.keyCount : 4;
+				var nid:Int = ((raw % kc) + kc) % kc;
+				var pat = CneMultiKey.getPatternForCount(kc);
+				var dir = pat[nid % pat.length] % 4;
+				remoteChar.sing(dir, (myLine != null) ? myLine.altAnim : '', 'SING', true);
+			}
+
+			if (!isSus) {
+				var pKey:String = (fromId.length > 0) ? fromId : '__opp__';
+				var pCombo:Int = (_onlineRemoteCombos.exists(pKey) ? _onlineRemoteCombos.get(pKey) : 0) + 1;
+				if (pCombo > 9999) pCombo = 9999;
+				_onlineRemoteCombos.set(pKey, pCombo);
+				var nRating:String = (d.rating != null && Std.string(d.rating).length > 0) ? Std.string(d.rating) : 'sick';
+				popRemoteJudgement(nRating, pCombo, fromId, effBf);
 			}
 			if (host != null) @:privateAccess if (host.onlineLeaderboard != null) host.onlineLeaderboard.markDirty();
 		};
 		online.OnlineManager.onRemoteNoteMiss = function(d:Dynamic) {
 			if (d == null) return;
-			var isOppositeSide:Bool = (d.bfSide == null) ? true : ((d.bfSide == true) != online.OnlineManager.playsAsBF());
+			var fromId:String = (d.from != null) ? Std.string(d.from) : '';
+			var effBf:Bool = (d.bfSide == null) ? !online.OnlineManager.playsAsBF() : (d.bfSide == true);
+			var isOppositeSide:Bool = (effBf != online.OnlineManager.playsAsBF());
+			var raw:Int = Std.int(d.data != null ? d.data : 0);
+			var pKey:String = (fromId.length > 0) ? fromId : '__opp__';
+			_onlineRemoteCombos.set(pKey, 0);
+			var remoteChar:CneCharacter = (fromId.length > 0) ? _onlinePlayerChars.get(fromId) : null;
+			var isExtraRemote:Bool = (fromId.length > 0 && _onlineExtraChars.exists(fromId));
+
 			if (isOppositeSide) {
 				var oppLine = getPrimaryOnlineStrumLine(opponentMode ? PLAYER : OPPONENT);
 				if (oppLine != null && oppLine.keyCount > 0) {
-					var raw:Int = Std.int(d.data != null ? d.data : 0);
 					var nid:Int = ((raw % oppLine.keyCount) + oppLine.keyCount) % oppLine.keyCount;
-					var isSus:Bool = (d.sus == true);
-					var nTime:Float = (d.time != null) ? Std.parseFloat(Std.string(d.time)) : -1.0;
-					if (oppLine.notes != null && oppLine.notes.members != null && nTime >= 0) {
-						for (cand in oppLine.notes.members) {
-							if (cand == null || !cand.exists || cand.wasGoodHit) continue;
-							var cLane:Int = ((cand.noteData % oppLine.keyCount) + oppLine.keyCount) % oppLine.keyCount;
-							if (cLane == nid && cand.isSustainNote == isSus && Math.abs(cand.strumTime - nTime) < 120.0) {
-								cand.tooLate = true;
-								if (!cand.isSustainNote) oppLine.deleteNote(cand);
-								break;
-							}
-						}
-					}
-					if (oppLine.members != null && nid < oppLine.members.length) {
-						var st = oppLine.members[nid];
-						if (st != null && _activeHoldCovers.exists(st)) endVSliceHoldCover(st, false);
-					}
-					if (oppLine.vocals != null) oppLine.vocals.volume = 0.0;
 					var pat = CneMultiKey.getPatternForCount(oppLine.keyCount);
 					var dir = pat[nid % pat.length] % 4;
-					for (c in oppLine.characters) if (c != null) c.playSingAnim(dir, '', 'MISS', true);
+					if (isExtraRemote && remoteChar != null) {
+						remoteChar.playSingAnim(dir, '', 'MISS', true);
+					} else {
+						var isSus:Bool = (d.sus == true);
+						var nTime:Float = (d.time != null) ? Std.parseFloat(Std.string(d.time)) : -1.0;
+						if (oppLine.notes != null && oppLine.notes.members != null && nTime >= 0) {
+							for (cand in oppLine.notes.members) {
+								if (cand == null || !cand.exists || cand.wasGoodHit) continue;
+								var cLane:Int = ((cand.noteData % oppLine.keyCount) + oppLine.keyCount) % oppLine.keyCount;
+								if (cLane == nid && cand.isSustainNote == isSus && Math.abs(cand.strumTime - nTime) < 120.0) {
+									cand.tooLate = true;
+									if (!cand.isSustainNote) oppLine.deleteNote(cand);
+									break;
+								}
+							}
+						}
+						if (oppLine.members != null && nid < oppLine.members.length) {
+							var st = oppLine.members[nid];
+							if (st != null && _activeHoldCovers.exists(st)) endVSliceHoldCover(st, false);
+						}
+						if (oppLine.vocals != null) oppLine.vocals.volume = 0.0;
+						for (c in oppLine.characters) if (c != null) c.playSingAnim(dir, '', 'MISS', true);
+					}
 				}
+			} else if (remoteChar != null) {
+				var myLine = getPrimaryOnlineStrumLine(opponentMode ? OPPONENT : PLAYER);
+				var kc:Int = (myLine != null && myLine.keyCount > 0) ? myLine.keyCount : 4;
+				var nid:Int = ((raw % kc) + kc) % kc;
+				var pat = CneMultiKey.getPatternForCount(kc);
+				var dir = pat[nid % pat.length] % 4;
+				remoteChar.playSingAnim(dir, '', 'MISS', true);
 			}
 			if (host != null) @:privateAccess if (host.onlineLeaderboard != null) host.onlineLeaderboard.markDirty();
 		};
 		online.OnlineManager.onRemoteStrumPlay = function(d:Dynamic) {
 			if (d == null || d.anim == null || d.data == null) return;
+			var fromId:String = (d.from != null) ? Std.string(d.from) : '';
+			if (fromId.length > 0 && _onlineExtraChars.exists(fromId)) return;
 			var isOppositeSide:Bool = (d.bfSide == null) ? true : ((d.bfSide == true) != online.OnlineManager.playsAsBF());
 			if (!isOppositeSide) return;
 			var oppLine = getPrimaryOnlineStrumLine(opponentMode ? PLAYER : OPPONENT);
@@ -15271,6 +15373,9 @@ class CneSession {
 			} else {
 				_lastRawInstTime = -1.0;
 				CneConductor.songPosition += elapsed * 1000.0 * rate;
+				if (!endingSong && songLength > 1500 && CneConductor.songPosition >= songLength + 500) {
+					finishSong();
+				}
 			}
 		}
 
@@ -15298,7 +15403,7 @@ class CneSession {
 		if (host.controls.RESET && !endingSong && !online.OnlineManager.isInMatch()) {
 			health = 0;
 		}
-		if (health <= minHealth && !practiceMode && !online.OnlineManager.isInMatch()) {
+		if (health <= minHealth && !practiceMode && !isBotplay() && !online.OnlineManager.isInMatch()) {
 			triggerGameOver();
 		}
 
@@ -15357,6 +15462,7 @@ class CneSession {
 			if (sl == null) continue;
 			for (ch in sl.characters) if (ch != null) ch.tryDance();
 		}
+		for (exCh in _onlineExtraChars) if (exCh != null) exCh.tryDance();
 		if (stage != null && stage.stageSprites != null) {
 			for (m in stage.stageSprites) {
 				if (Std.isOfType(m, CneSprite)) cast(m, CneSprite).beatHit(curBeat);
@@ -16070,8 +16176,15 @@ class CneSession {
 		if (ev.cancelled) return;
 
 		if (!ev.animCancelled) {
-			var singChars = (ev.characters != null) ? ev.characters : sl.characters;
-			for (c in singChars) if (c != null) c.sing(ev.direction, sl.altAnim + ev.animSuffix, 'SING', ev.forceAnim);
+			var myExChar:CneCharacter = (isPlr && online.OnlineManager.isInMatch() && online.OnlineManager.myId != null)
+				? _onlineExtraChars.get(online.OnlineManager.myId)
+				: null;
+			if (myExChar != null) {
+				myExChar.sing(ev.direction, sl.altAnim + ev.animSuffix, 'SING', ev.forceAnim);
+			} else {
+				var singChars = (ev.characters != null) ? ev.characters : sl.characters;
+				for (c in singChars) if (c != null) c.sing(ev.direction, sl.altAnim + ev.animSuffix, 'SING', ev.forceAnim);
+			}
 		}
 		if (!ev.strumGlowCancelled) {
 			var s = sl.members[n.noteData % sl.members.length];
@@ -16221,8 +16334,15 @@ class CneSession {
 		if (!ev.animCancelled) {
 			var pat = CneMultiKey.getPatternForCount(sl.keyCount);
 			var dir = pat[lane % pat.length] % 4;
-			var missChars = (ev.characters != null) ? ev.characters : sl.characters;
-			for (c in missChars) if (c != null) c.playSingAnim(dir, '', 'MISS', ev.forceAnim);
+			var myExMiss:CneCharacter = (!sl.cpu && online.OnlineManager.isInMatch() && online.OnlineManager.myId != null)
+				? _onlineExtraChars.get(online.OnlineManager.myId)
+				: null;
+			if (myExMiss != null) {
+				myExMiss.playSingAnim(dir, '', 'MISS', ev.forceAnim);
+			} else {
+				var missChars = (ev.characters != null) ? ev.characters : sl.characters;
+				for (c in missChars) if (c != null) c.playSingAnim(dir, '', 'MISS', ev.forceAnim);
+			}
 		}
 		if (ev.gfSad && gf != null && ev.gfSadAnim != null && gf.hasAnim(ev.gfSadAnim)) {
 			gf.playAnim(ev.gfSadAnim, ev.forceGfAnim);
@@ -16353,6 +16473,225 @@ class CneSession {
 				startDelay: CneConductor.crochet * 0.002,
 				onComplete: function(_) { numSpr.kill(); }
 			});
+		}
+	}
+
+	function popRemoteJudgement(ratingName:String, oppCombo:Int, ?playerId:String = '', ?isBfSide:Null<Bool> = null) {
+		if (camHUD == null || !camHUD.visible || (ClientPrefs.data != null && ClientPrefs.data.hideHud)) return;
+		if (_onlineRemoteComboGroup == null) {
+			_onlineRemoteComboGroup = new FlxTypedGroup<CneSprite>();
+			_onlineRemoteComboGroup.cameras = [camHUD];
+			add(_onlineRemoteComboGroup);
+		}
+		if (_onlineRemoteNameGroup == null) {
+			_onlineRemoteNameGroup = new FlxTypedGroup<CneText>();
+			_onlineRemoteNameGroup.cameras = [camHUD];
+			add(_onlineRemoteNameGroup);
+		}
+
+		var ownerKey:String = (playerId != null && playerId.length > 0) ? playerId : '__opp__';
+		var effBf:Bool = (isBfSide != null) ? isBfSide : !online.OnlineManager.playsAsBF();
+		var myId:String = (online.OnlineManager.myId != null) ? online.OnlineManager.myId : '';
+		var slots:Array<{id:String, bfSide:Bool, slotIndex:Int, name:String}> = [];
+		var seenIds:Map<String, Bool> = new Map();
+		if (online.OnlineManager.room != null && online.OnlineManager.room.members != null) {
+			for (m in online.OnlineManager.room.members) {
+				if (m == null || m.isSpectator || m.id == null || m.id.length == 0 || m.id == myId || seenIds.exists(m.id)) continue;
+				seenIds.set(m.id, true);
+				var ls = online.OnlineManager.liveScores.get(m.id);
+				slots.push({
+					id: m.id,
+					bfSide: (ls != null) ? ls.bfSide : m.bfSide,
+					slotIndex: (ls != null) ? ls.slotIndex : 0,
+					name: (ls != null && ls.name != null && ls.name.trim().length > 0) ? ls.name.trim() : (m.name != null ? m.name.trim() : '')
+				});
+			}
+		}
+		for (ls in online.OnlineManager.liveScores) {
+			if (ls == null || ls.id == null || ls.id.length == 0 || ls.id == myId || seenIds.exists(ls.id)) continue;
+			seenIds.set(ls.id, true);
+			slots.push({id: ls.id, bfSide: ls.bfSide, slotIndex: ls.slotIndex, name: ls.name != null ? ls.name.trim() : ''});
+		}
+		slots.sort(function(a, b):Int {
+			if (a.bfSide != b.bfSide) return a.bfSide ? 1 : -1;
+			if (a.slotIndex != b.slotIndex) return a.slotIndex - b.slotIndex;
+			return Reflect.compare(a.id, b.id);
+		});
+
+		var totalRemotes:Int = Std.int(Math.max(1, slots.length));
+		var showMulti:Bool = (totalRemotes >= 2);
+		var maxCap:Int = Std.int(Math.min(72, 20 * totalRemotes));
+
+		if (ClientPrefs.data != null && !ClientPrefs.data.comboStacking && _onlineRemoteComboGroup.members.length > 0) {
+			for (spr in _onlineRemoteComboGroup.members) {
+				if (spr == null || !spr.alive) continue;
+				if (!showMulti || _onlineRemotePopupOwners.get(spr) == ownerKey) {
+					FlxTween.cancelTweensOf(spr);
+					_onlineRemotePopupOwners.remove(spr);
+					spr.kill();
+				}
+			}
+			for (lbl in _onlineRemoteNameGroup.members) {
+				if (lbl == null || !lbl.alive) continue;
+				if (!showMulti || _onlineRemotePopupOwners.get(lbl) == ownerKey) {
+					FlxTween.cancelTweensOf(lbl);
+					_onlineRemotePopupOwners.remove(lbl);
+					lbl.kill();
+				}
+			}
+		} else {
+			var aliveCount = 0;
+			for (spr in _onlineRemoteComboGroup.members) if (spr != null && spr.alive) aliveCount++;
+			if (aliveCount > maxCap) {
+				var toKill = aliveCount - (maxCap - 4);
+				for (spr in _onlineRemoteComboGroup.members) {
+					if (toKill <= 0) break;
+					if (spr != null && spr.alive) {
+						FlxTween.cancelTweensOf(spr);
+						_onlineRemotePopupOwners.remove(spr);
+						spr.kill();
+						toKill--;
+					}
+				}
+			}
+		}
+
+		var rLow:String = (ratingName != null) ? ratingName.trim().toLowerCase() : '';
+		var imgName:String = switch (rLow) {
+			case 'good': 'good';
+			case 'bad': 'bad';
+			case 'shit': 'shit';
+			default: 'sick';
+		};
+		var rGfx = getCachedUiGraphic(imgName, '', '');
+		if (rGfx == null) return;
+
+		var hudW:Float = (camHUD != null && camHUD.width > 0) ? camHUD.width : FlxG.width;
+		var isSameSide:Bool = (effBf == online.OnlineManager.playsAsBF());
+		var targetSl:CneStrumLine = getPrimaryOnlineStrumLine(effBf ? PLAYER : OPPONENT);
+		var anchorX:Float = effBf ? (hudW * 0.76) : (hudW * 0.24);
+		if (targetSl != null && targetSl.members != null && targetSl.members.length > 0) {
+			var minX = 99999.0;
+			var maxX = -99999.0;
+			for (st in targetSl.members) {
+				if (st != null && st.exists) {
+					if (st.x < minX) minX = st.x;
+					if (st.x + st.width > maxX) maxX = st.x + st.width;
+				}
+			}
+			if (maxX > minX) anchorX = (minX + maxX) * 0.5;
+		}
+		var isFlippedHud:Bool = Std.isOfType(camHUD, CneHudCamera) && cast(camHUD, CneHudCamera).downscroll;
+		var baseY:Float = isSameSide ? (FlxG.height * 0.60) : (FlxG.height * 0.42);
+
+		var dispName:String = '';
+		if (showMulti) {
+			var sidePeers:Array<String> = [];
+			for (s in slots) {
+				if (s.bfSide == effBf) sidePeers.push(s.id);
+				if (s.id == playerId) dispName = s.name;
+			}
+			var slotIdx:Int = (playerId != null && playerId.length > 0) ? sidePeers.indexOf(playerId) : 0;
+			if (slotIdx < 0) slotIdx = 0;
+			var slotCount:Int = sidePeers.length;
+			if (slotCount >= 2) {
+				var cols:Int = Std.int(Math.min(slotCount, 3));
+				var colIdx:Int = slotIdx % cols;
+				var rowIdx:Int = Math.floor(slotIdx / cols);
+				var colGap:Float = Math.min(180.0, (hudW * 0.44) / cols);
+				anchorX += (colIdx - (cols - 1) * 0.5) * colGap;
+				baseY += (rowIdx - 0.5) * 96.0;
+			}
+		}
+
+		var scaleMult:Float = showMulti ? 0.52 : 0.62;
+		var spr:CneSprite = _onlineRemoteComboGroup.recycle(CneSprite);
+		if (spr == null) return;
+		FlxTween.cancelTweensOf(spr);
+		spr.revive();
+		spr.loadGraphic(rGfx);
+		spr.cameras = [camHUD];
+		spr.scrollFactor.set();
+		spr.alpha = 0.88;
+		spr.visible = true;
+		spr.scale.set(scaleMult, scaleMult);
+		spr.updateHitbox();
+		var posX:Float = Math.max(12.0, Math.min(hudW - spr.width - 12.0, anchorX - spr.width * 0.5));
+		var posY:Float = isFlippedHud ? (FlxG.height - baseY - spr.height) : baseY;
+		spr.setPosition(posX, posY);
+		if (isFlippedHud) {
+			spr.acceleration.set(0, -480);
+			spr.velocity.set(-FlxG.random.int(0, 8), FlxG.random.int(110, 145));
+		} else {
+			spr.acceleration.set(0, 480);
+			spr.velocity.set(-FlxG.random.int(0, 8), -FlxG.random.int(110, 145));
+		}
+		_onlineRemotePopupOwners.set(spr, ownerKey);
+		FlxTween.tween(spr, {alpha: 0}, 0.2, {
+			startDelay: CneConductor.crochet * 0.001,
+			onComplete: function(_) { _onlineRemotePopupOwners.remove(spr); spr.kill(); }
+		});
+
+		if (oppCombo >= 10) {
+			var cStr = Std.string(oppCombo);
+			while (cStr.length < 3) cStr = '0' + cStr;
+			var numScale:Float = showMulti ? 0.36 : 0.44;
+			var digitStep:Float = showMulti ? 28.0 : 34.0;
+			var startNumX:Float = anchorX - (cStr.length * digitStep * 0.5);
+			var numBaseY:Float = isFlippedHud ? (posY - 38.0) : (posY + spr.height + 4.0);
+			for (i in 0...cStr.length) {
+				var ng = getCachedUiGraphic('num' + cStr.charAt(i), '', '');
+				if (ng == null) continue;
+				var numSpr:CneSprite = _onlineRemoteComboGroup.recycle(CneSprite);
+				if (numSpr == null) continue;
+				FlxTween.cancelTweensOf(numSpr);
+				numSpr.revive();
+				numSpr.loadGraphic(ng);
+				numSpr.cameras = [camHUD];
+				numSpr.scrollFactor.set();
+				numSpr.alpha = 0.86;
+				numSpr.visible = true;
+				numSpr.scale.set(numScale, numScale);
+				numSpr.updateHitbox();
+				numSpr.setPosition(startNumX + i * digitStep, numBaseY);
+				if (isFlippedHud) {
+					numSpr.acceleration.set(0, -220);
+					numSpr.velocity.set(FlxG.random.float(-4, 4), FlxG.random.int(100, 130));
+				} else {
+					numSpr.acceleration.set(0, 220);
+					numSpr.velocity.set(FlxG.random.float(-4, 4), -FlxG.random.int(100, 130));
+				}
+				_onlineRemotePopupOwners.set(numSpr, ownerKey);
+				FlxTween.tween(numSpr, {alpha: 0}, 0.2, {
+					startDelay: CneConductor.crochet * 0.0018,
+					onComplete: function(_) { _onlineRemotePopupOwners.remove(numSpr); numSpr.kill(); }
+				});
+			}
+		}
+
+		if (showMulti && dispName.length > 0) {
+			var lbl:CneText = _onlineRemoteNameGroup.recycle(CneText, function() {
+				var t = new CneText(0, 0, 140, '', 12);
+				t.setFormat(Paths.font('vcr.ttf'), 12, FlxColor.WHITE, CENTER, OUTLINE, FlxColor.BLACK);
+				t.borderSize = 1.25;
+				t.scrollFactor.set();
+				t.cameras = [camHUD];
+				return t;
+			});
+			if (lbl != null) {
+				FlxTween.cancelTweensOf(lbl);
+				lbl.revive();
+				lbl.text = (dispName.length > 14) ? (dispName.substr(0, 13) + '.') : dispName;
+				lbl.alpha = 0.90;
+				lbl.visible = true;
+				lbl.cameras = [camHUD];
+				lbl.setPosition(Math.max(8.0, Math.min(hudW - 148.0, anchorX - 70.0)), isFlippedHud ? (posY + spr.height + 4.0) : Math.max(8.0, posY - 18.0));
+				_onlineRemotePopupOwners.set(lbl, ownerKey);
+				FlxTween.tween(lbl, {alpha: 0}, 0.25, {
+					startDelay: CneConductor.crochet * 0.0012,
+					onComplete: function(_) { _onlineRemotePopupOwners.remove(lbl); lbl.kill(); }
+				});
+			}
 		}
 	}
 
@@ -16587,6 +16926,7 @@ class CneSession {
 	}
 
 	public function triggerGameOver() {
+		if (practiceMode || isBotplay() || online.OnlineManager.isInMatch()) return;
 		var ev = scripts.event('onGameOver', new CneScriptEvent());
 		backend.DebugTrace.code('CNE:GO', 'health=' + health + ' min=' + minHealth + ' cancel=' + ev.cancelled + ' paused=' + paused);
 		if (ev.cancelled) return;
@@ -16613,7 +16953,10 @@ class CneSession {
 	public function finishSong() {
 		if (endingSong) return;
 		var ev = scripts.event('onSongEnd', new CneScriptEvent());
-		if (ev.cancelled && !online.OnlineManager.isInMatch()) return;
+		if (ev.cancelled && !online.OnlineManager.isInMatch()) {
+			backend.DebugTrace.code('CNE:SONG_END_CANCEL');
+			return;
+		}
 		endingSong = true;
 		if (inst != null) inst.stop();
 		if (vocals != null) vocals.stop();
@@ -16857,6 +17200,12 @@ class CneSession {
 		_drawEv = null;
 		_onlineCanonicalStrums.clear();
 		_onlineLockStarts.clear();
+		_onlinePlayerChars.clear();
+		_onlineExtraChars.clear();
+		_onlineRemoteCombos.clear();
+		_onlineRemotePopupOwners.clear();
+		_onlineRemoteComboGroup = null;
+		_onlineRemoteNameGroup = null;
 		_onlineFairPlayToastBg = null;
 		_onlineFairPlayToastOrb = null;
 		_onlineFairPlayToastTxt = null;

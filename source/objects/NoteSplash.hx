@@ -218,6 +218,7 @@ class NoteSplash extends FlxSprite
 		var matchedDirs = 0;
 		var refX:Float = 0;
 		var refY:Float = 0;
+		var refFrame:flixel.graphics.frames.FlxFrame = null;
 		for (pref in prefixes)
 		{
 			var foundFrame:flixel.graphics.frames.FlxFrame = null;
@@ -235,6 +236,7 @@ class NoteSplash extends FlxSprite
 				{
 					refX = foundFrame.frame.x;
 					refY = foundFrame.frame.y;
+					refFrame = foundFrame;
 				}
 				else if (Math.abs(foundFrame.frame.x - refX) > 1.0 || Math.abs(foundFrame.frame.y - refY) > 1.0)
 				{
@@ -243,7 +245,58 @@ class NoteSplash extends FlxSprite
 				matchedDirs++;
 			}
 		}
-		return matchedDirs >= 2;
+		if (matchedDirs < 2 || refFrame == null || refFrame.frame == null || frames.parent == null)
+			return false;
+		// Verify pixels actually contain >=2 dominant RGB mask channels so monochrome shared-rect
+		// splashes (e.g. black+red ink) are not mistaken for RGB-palette masks.
+		var ownedBmp = false;
+		var bmp = frames.parent.bitmap;
+		if (bmp == null || bmp.image == null || bmp.image.data == null)
+		{
+			var resolved = objects.VSliceSustainTrail.resolveReadableBitmap(frames.parent);
+			bmp = resolved.bmp;
+			ownedBmp = resolved.owned;
+		}
+		if (bmp == null || bmp.image == null || bmp.image.data == null || bmp.width <= 0 || bmp.height <= 0)
+		{
+			if (ownedBmp && bmp != null) try { bmp.dispose(); } catch (_:Dynamic) {}
+			return false;
+		}
+		var rx = Std.int(Math.max(0, refFrame.frame.x));
+		var ry = Std.int(Math.max(0, refFrame.frame.y));
+		var rw = Std.int(Math.min(bmp.width - rx, refFrame.frame.width));
+		var rh = Std.int(Math.min(bmp.height - ry, refFrame.frame.height));
+		var hasR = false;
+		var hasG = false;
+		var hasB = false;
+		if (rw > 0 && rh > 0)
+		{
+			var stepX = Std.int(Math.max(1, Math.floor(rw / 24)));
+			var stepY = Std.int(Math.max(1, Math.floor(rh / 24)));
+			var y = ry;
+			while (y < ry + rh && !(hasR && hasG && hasB))
+			{
+				var x = rx;
+				while (x < rx + rw && !(hasR && hasG && hasB))
+				{
+					var px:Int = bmp.getPixel32(x, y);
+					var a:Int = (px >>> 24) & 0xFF;
+					if (a > 128)
+					{
+						var r:Int = (px >> 16) & 0xFF;
+						var g:Int = (px >> 8) & 0xFF;
+						var b:Int = px & 0xFF;
+						if (r > 180 && r > g + 80 && r > b + 80) hasR = true;
+						else if (g > 180 && g > r + 80 && g > b + 80) hasG = true;
+						else if (b > 180 && b > r + 80 && b > g + 80) hasB = true;
+					}
+					x += stepX;
+				}
+				y += stepY;
+			}
+		}
+		if (ownedBmp && bmp != null) try { bmp.dispose(); } catch (_:Dynamic) {}
+		return ((hasR ? 1 : 0) + (hasG ? 1 : 0) + (hasB ? 1 : 0)) >= 2;
 	}
 
 	public function loadSplash(?splash:String)
@@ -834,8 +887,11 @@ class NoteSplash extends FlxSprite
 			_precacheTicks++;
 			if (_precacheTicks >= 2)
 			{
+				// Keep exists=true like Psych Engine 1.0.4 so recycle() never reuses index 0,
+				// matching scripts that iterate grpNoteSplashes starting at index 1.
 				isPrecacheDummy = false;
-				kill();
+				visible = false;
+				active = false;
 			}
 		}
 

@@ -3590,9 +3590,11 @@ class OnlineManager
 		if (onSongPreviewReady != null) onSongPreviewReady();
 
 		#if sys
+		var _selT0:Float = haxe.Timer.stamp();
 		OnlineModSync.buildManifestAsync(modFolder, songPath, diff, weekName, mode, function(manifest:Array<ModManifestEntry>, totalBytes:Int)
 		{
 			if (mySelEpoch != _selectSongEpoch || !connected || room == null) return;
+			var _manMs:Int = Math.round((haxe.Timer.stamp() - _selT0) * 1000);
 			manifest = clampManifestToServerLimits(manifest);
 			statusText = 'Connected';
 			if (manifest == null || manifest.length == 0)
@@ -3605,58 +3607,70 @@ class OnlineManager
 			}
 			currentManifest = manifest;
 			matchStrictCache = false;
-			var mc = OnlineModSync.detectSongModchart(modFolder, manifest);
-			var mirrorUrl = online.mods.GameBananaClient.getLocalModUrl(modFolder);
-			var mirrorDlUrl = online.mods.GameBananaClient.getLocalModDlUrl(modFolder);
-			currentMatchMirrorUrl = mirrorUrl;
-			var chartHash = '';
-			try
+			var manSnap = manifest.copy();
+			var modsDirSnap = mobile.StorageUtil.getModsDirectory();
+			var songSlugSnap = backend.Paths.formatToSongPath(songPath.length > 0 ? songPath : song);
+			sys.thread.Thread.create(function()
 			{
-				var songSlug = backend.Paths.formatToSongPath(songPath.length > 0 ? songPath : song);
-				var chartCandidates = [
-					mobile.StorageUtil.getModsDirectory() + modFolder + '/data/' + songSlug + '/' + songSlug + '-' + diff.toLowerCase() + '.json',
-					mobile.StorageUtil.getModsDirectory() + modFolder + '/data/' + songSlug + '/' + songSlug + '.json'
-				];
-				for (cand in chartCandidates)
+				var _prepT0:Float = haxe.Timer.stamp();
+				var mc = OnlineModSync.detectSongModchart(modFolder, manSnap);
+				var mirrorUrl = online.mods.GameBananaClient.getLocalModUrl(modFolder);
+				var mirrorDlUrl = online.mods.GameBananaClient.getLocalModDlUrl(modFolder);
+				var chartHash = '';
+				try
 				{
-					if (sys.FileSystem.exists(cand))
+					var chartCandidates = [
+						modsDirSnap + modFolder + '/data/' + songSlugSnap + '/' + songSlugSnap + '-' + diff.toLowerCase() + '.json',
+						modsDirSnap + modFolder + '/data/' + songSlugSnap + '/' + songSlugSnap + '.json'
+					];
+					for (cand in chartCandidates)
 					{
-						chartHash = online.competitive.ChartHasher.computeChartFileHash(cand, portKeysVal);
-						if (chartHash.length > 0) break;
+						if (sys.FileSystem.exists(cand))
+						{
+							chartHash = online.competitive.ChartHasher.computeChartFileHash(cand, portKeysVal);
+							if (chartHash.length > 0) break;
+						}
 					}
 				}
-			}
-			catch (_:Dynamic) {}
-			sendJson({
-				t: 'selectSong',
-				song: song,
-				songPath: songPath,
-				diff: diff,
-				diffList: diffList,
-				modFolder: modFolder,
-				modTitle: modTitle,
-				weekName: weekName,
-				isBaseSong: false,
-				voiceTrack: vt,
-				isCodename: isCne,
-				isVSlice: isVs,
-				portKeys: portKeysVal,
-					overchart: overchartVal,
-				syncMode: mode,
-				streamOptimized: streamOpt,
-				streamOptExtreme: streamExt,
-				hasModchart: mc.hasModchart,
-				modchartInfo: mc.info,
-				mirrorUrl: mirrorUrl,
-				mirrorDlUrl: mirrorDlUrl,
-				chartHash: chartHash,
-				manifest: manifest
+				catch (_:Dynamic) {}
+				var _prepMs:Int = Math.round((haxe.Timer.stamp() - _prepT0) * 1000);
+				runOnMain(function()
+				{
+					if (mySelEpoch != _selectSongEpoch || !connected || room == null) return;
+					currentMatchMirrorUrl = mirrorUrl;
+					backend.DebugTrace.code('ONL:SELECT_SONG', 'mod=' + modFolder + ' song=' + song + ' files=' + manSnap.length + ' bytes=' + totalBytes + ' manMs=' + _manMs + ' prepMs=' + _prepMs);
+					sendJson({
+						t: 'selectSong',
+						song: song,
+						songPath: songPath,
+						diff: diff,
+						diffList: diffList,
+						modFolder: modFolder,
+						modTitle: modTitle,
+						weekName: weekName,
+						isBaseSong: false,
+						voiceTrack: vt,
+						isCodename: isCne,
+						isVSlice: isVs,
+						portKeys: portKeysVal,
+						overchart: overchartVal,
+						syncMode: mode,
+						streamOptimized: streamOpt,
+						streamOptExtreme: streamExt,
+						hasModchart: mc.hasModchart,
+						modchartInfo: mc.info,
+						mirrorUrl: mirrorUrl,
+						mirrorDlUrl: mirrorDlUrl,
+						chartHash: chartHash,
+						manifest: manSnap
+					});
+					// pre-warm host's optimized mirror in the background immediately so start match is instant
+					// and host plays the exact same optimized version as guests
+					if (streamOpt)
+						OnlineModSync.prewarmHostOptimizedMirrorAsync(modFolder, manSnap, streamExt);
+					if (onSongPreviewReady != null) onSongPreviewReady();
+				});
 			});
-			// pre-warm host's optimized mirror in the background immediately so start match is instant
-			// and host plays the exact same optimized version as guests
-			if (streamOpt)
-				OnlineModSync.prewarmHostOptimizedMirrorAsync(modFolder, manifest, streamExt);
-			if (onSongPreviewReady != null) onSongPreviewReady();
 		});
 		#end
 	}
@@ -5605,74 +5619,74 @@ class OnlineManager
 					sendClientPresenceFlags(false);
 					if (isSongProvider() && !inMatch && !isSelectingSong && room.allowSkins && curSongId.length > 0 && !hasActiveRoomTransfer() && room.members != null)
 					{
-						var skinIds:Array<String> = [];
+						var rawSkinIds:Array<String> = [];
 						for (m in room.members)
 						{
 							if (m == null || m.isSpectator || m.skin == null) continue;
 							var sk = m.skin.trim();
-							if (sk.length == 0) continue;
-							var skSrc = OnlineCharPreviewUtil.findSkinSourceAnywhere(sk, room.isBaseSong ? '' : room.modFolder);
-							if (skSrc == null || skSrc.kind == 'vanilla') continue;
-							if (skinIds.indexOf(sk) < 0) skinIds.push(sk);
+							if (sk.length == 0 || OnlineCharPreviewUtil.isBaseVanillaCharacter(sk)) continue;
+							if (rawSkinIds.indexOf(sk) < 0) rawSkinIds.push(sk);
 						}
-						skinIds.sort(Reflect.compare);
-						var skinsSig = curSongId + '||' + skinIds.join(',');
-						if (skinsSig != _lastSyncedSkinsKey && skinIds.length > 0)
+						rawSkinIds.sort(Reflect.compare);
+						var skinsSig = curSongId + '||' + rawSkinIds.join(',');
+						if (skinsSig != _lastSyncedSkinsKey && rawSkinIds.length > 0)
 						{
-							var needPublish = false;
-							for (sk in skinIds)
+							_lastSyncedSkinsKey = skinsSig;
+							var myReqEpoch:Int = ++_skinResyncScheduledEpoch;
+							var activeModSnap:String = room.isBaseSong ? '' : room.modFolder;
+							var manSnapPaths:Array<String> = [];
+							if (currentManifest != null)
 							{
-								var sKey:String = OnlineCharPreviewUtil.sanitizeSkinKey(sk);
-								if (sKey.length == 0) continue;
-								var pref = '_online_skins/' + sKey + '/';
-								var inMan = false;
-								if (currentManifest != null)
+								for (me in currentManifest)
+									if (me != null && me.p != null) manSnapPaths.push(me.p.toLowerCase());
+							}
+							sys.thread.Thread.create(function()
+							{
+								var needPublish = false;
+								for (sk in rawSkinIds)
 								{
-									for (me in currentManifest)
-										if (me != null && me.p != null && me.p.toLowerCase().startsWith(pref)) { inMan = true; break; }
-								}
-								if (!inMan)
-								{
-									var src = OnlineCharPreviewUtil.findSkinSourceAnywhere(sk, room.isBaseSong ? '' : room.modFolder);
-									if (src != null && src.kind != 'vanilla')
+									var sKey:String = OnlineCharPreviewUtil.sanitizeSkinKey(sk);
+									if (sKey.length == 0) continue;
+									var pref = '_online_skins/' + sKey + '/';
+									var inMan = false;
+									for (mp in manSnapPaths)
+										if (mp.startsWith(pref)) { inMan = true; break; }
+									if (!inMan)
 									{
-										needPublish = true;
-										break;
+										var src = OnlineCharPreviewUtil.findSkinSourceAnywhere(sk, activeModSnap);
+										if (src != null && src.kind != 'vanilla')
+										{
+											needPublish = true;
+											break;
+										}
 									}
 								}
-							}
-							_lastSyncedSkinsKey = skinsSig;
-							if (needPublish)
-							{
-								var myReqEpoch:Int = ++_skinResyncScheduledEpoch;
-								sys.thread.Thread.create(function()
+								if (!needPublish) return;
+								Sys.sleep(1.1);
+								runOnMain(function()
 								{
-									Sys.sleep(1.1);
-									runOnMain(function()
+									if (myReqEpoch != _skinResyncScheduledEpoch || !connected || room == null || inMatch || isSelectingSong || !isSongProvider())
+										return;
+									if (hasActiveRoomTransfer())
 									{
-										if (myReqEpoch != _skinResyncScheduledEpoch || !connected || room == null || inMatch || isSelectingSong || !isSongProvider())
-											return;
-										if (hasActiveRoomTransfer())
-										{
-											_lastSyncedSkinsKey = '';
-											return;
-										}
-										if (room.song == null || room.song.trim().length == 0) return;
-										selectSong(
-											room.song,
-											(room.songPath != null && room.songPath.length > 0) ? room.songPath : room.song,
-											room.diff,
-											room.diffList,
-											room.isBaseSong ? '' : room.modFolder,
-											room.modTitle,
-											room.weekName,
-											room.syncMode,
-											room.streamOptimized,
-											room.isCodename
-										);
-									});
+										_lastSyncedSkinsKey = '';
+										return;
+									}
+									if (room.song == null || room.song.trim().length == 0) return;
+									selectSong(
+										room.song,
+										(room.songPath != null && room.songPath.length > 0) ? room.songPath : room.song,
+										room.diff,
+										room.diffList,
+										room.isBaseSong ? '' : room.modFolder,
+										room.modTitle,
+										room.weekName,
+										room.syncMode,
+										room.streamOptimized,
+										room.isCodename
+									);
 								});
-							}
+							});
 						}
 					}
 					#end
@@ -5765,13 +5779,14 @@ class OnlineManager
 						var localIps:Array<String> = [];
 						try
 						{
-							for (iface in LanDiscovery.getLocalInterfaces(true))
+							for (iface in LanDiscovery.getLocalInterfaces(false))
 							{
 								if (iface != null && iface.ip != null && iface.ip.length > 0)
 									localIps.push(iface.ip);
 							}
 						}
 						catch (_:Dynamic) {}
+						backend.DebugTrace.code('ONL:TX_START', 'tid=' + tid + ' mod=' + modF + ' files=' + files.length + ' bytes=' + upBytesEst + ' opt=' + streamOpt + ' seed=' + isGuestSeed + ' ips=' + localIps.length);
 
 						OnlineP2PTransfer.startSession(tid, true, localIps,
 							function(eps)
@@ -6039,7 +6054,7 @@ class OnlineManager
 					var localIps:Array<String> = [];
 					try
 					{
-						for (iface in LanDiscovery.getLocalInterfaces(true))
+						for (iface in LanDiscovery.getLocalInterfaces(false))
 						{
 							if (iface != null && iface.ip != null && iface.ip.length > 0)
 								localIps.push(iface.ip);
@@ -6048,6 +6063,7 @@ class OnlineManager
 					catch (_:Dynamic) {}
 
 					var dlStartT = Sys.time();
+					backend.DebugTrace.code('ONL:RX_START', 'tid=' + tid + ' mod=' + modF + ' files=' + _lastRequestedIndices.length + ' bytes=' + _lastRequestedBytes + ' seed=' + dlIsGuestSeed + ' ips=' + localIps.length);
 					OnlineModSync.addTransferLog('Guest esperando transporte ($tid${dlIsGuestSeed ? ", P2P-assist" : ""}): ${_lastRequestedIndices.length} archivos (${OnlineModSync.formatBytes(_lastRequestedBytes)})');
 					OnlineP2PTransfer.startSession(tid, false, localIps,
 						function(eps)
@@ -6285,6 +6301,50 @@ class OnlineManager
 				#if sys
 				var tid = msg.transferId != null ? Std.string(msg.transferId) : '';
 				var cancelReason = msg.reason != null ? Std.string(msg.reason) : '';
+				if (tid.length > 0 && _activePeerSkinRecvs.exists(tid))
+				{
+					var skinRec = _activePeerSkinRecvs.get(tid);
+					_activePeerSkinRecvs.remove(tid);
+					OnlineP2PTransfer.cancelSession(tid);
+					if (skinRec != null && skinRec.ownerId != null && skinRec.ownerId.length > 0 && skinRec.skinKey != null && skinRec.skinKey.length > 0)
+					{
+						_requestedPeerSkinKeys.remove(skinRec.ownerId + ':' + skinRec.skinKey);
+						if (cancelReason == 'song_changed' && connected && room != null && room.allowSkins && !inMatch)
+						{
+							var retryOwner = skinRec.ownerId;
+							var retryKey = skinRec.skinKey;
+							var retryRoomId = room.id;
+							sys.thread.Thread.create(function()
+							{
+								Sys.sleep(1.2);
+								runOnMain(function()
+								{
+									if (!connected || room == null || room.id != retryRoomId || !room.allowSkins || inMatch) return;
+									if (!shouldDisplayPlayerSkin(retryOwner)) return;
+									var stillHas = false;
+									if (room.members != null)
+									{
+										for (rm in room.members)
+										{
+											if (rm != null && rm.id == retryOwner && rm.skin != null && OnlineCharPreviewUtil.sanitizeSkinKey(rm.skin) == retryKey)
+											{
+												stillHas = true;
+												break;
+											}
+										}
+									}
+									if (stillHas)
+									{
+										backend.DebugTrace.code('ONL:SKIN_RETRY', 'owner=' + retryOwner + ' key=' + retryKey + ' reason=song_changed');
+										sendJson({t: 'requestPeerSkin', ownerId: retryOwner, skinKey: retryKey});
+									}
+								});
+							});
+						}
+					}
+					sendClientPresenceFlags(true);
+					return;
+				}
 				var isSeedFb = (msg.seedFallback == true);
 				var isSilentHostCancel = (tid.length > 0 && _silentHostTids.exists(tid));
 				var isGuestSeedCancel = (tid.length > 0 && _guestSeedTids.exists(tid));
@@ -6776,10 +6836,12 @@ class OnlineManager
 
 		#if sys
 		_diffInFlight = true;
+		var _diffT0:Float = haxe.Timer.stamp();
 		OnlineModSync.diffManifestAsync(modFolder, songPath, manifest, isTempCache, streamOpt, function(diffRes)
 		{
 			if (myEpoch != _manifestEpoch) return;
 			_diffInFlight = false;
+			backend.DebugTrace.code('ONL:MANIFEST_DIFF', 'mod=' + modFolder + ' song=' + song + ' total=' + manifest.length + ' miss=' + diffRes.missing.length + ' missB=' + diffRes.missingBytes + ' dt=' + Math.round((haxe.Timer.stamp() - _diffT0) * 1000) + 'ms');
 			if (!connected || room == null || isSongProvider()) return;
 			try
 			{
@@ -7785,6 +7847,7 @@ class OnlineManager
 	static var _localPeerSkinKey:String = '';
 	static var _localPeerSkinFiles:Array<{rel:String, abs:String, s:Int, c:String}> = [];
 	static var _activePeerSkinRecvs:Map<String, {
+		ownerId:String,
 		skinKey:String,
 		skin:String,
 		filesBuf:Map<String, haxe.io.BytesBuffer>,
@@ -7794,6 +7857,29 @@ class OnlineManager
 	static var _requestedPeerSkinKeys:Map<String, Float> = new Map();
 	static var _peerSkinUrls:Map<String, String> = new Map();
 	static var _failedSkinUrls:Map<String, Bool> = new Map();
+	static var _peerSkinRenderMissing:Map<String, String> = new Map();
+	static var _warnedUnpublishedSkin:String = '';
+
+	public static function setPeerSkinRenderMissing(playerId:String, skinId:String, isMissing:Bool)
+	{
+		if (playerId == null || playerId.length == 0 || playerId == myId) return;
+		var skLow = (skinId != null) ? skinId.trim().toLowerCase() : '';
+		var changed = false;
+		if (isMissing && skLow.length > 0)
+		{
+			if (_peerSkinRenderMissing.get(playerId) != skLow)
+			{
+				_peerSkinRenderMissing.set(playerId, skLow);
+				changed = true;
+			}
+		}
+		else if (_peerSkinRenderMissing.exists(playerId))
+		{
+			_peerSkinRenderMissing.remove(playerId);
+			changed = true;
+		}
+		if (changed) sendClientPresenceFlags(false);
+	}
 
 	static function clearPeerSkinState()
 	{
@@ -7809,6 +7895,8 @@ class OnlineManager
 		_requestedPeerSkinKeys.clear();
 		_peerSkinUrls.clear();
 		_failedSkinUrls.clear();
+		_peerSkinRenderMissing.clear();
+		_warnedUnpublishedSkin = '';
 		_attemptedMirrorKeys.clear();
 		_p2pMirrorFallbackKey = '';
 		currentMatchMirrorUrl = '';
@@ -7839,14 +7927,18 @@ class OnlineManager
 				var mSk:String = (m.skin != null) ? m.skin.trim().toLowerCase() : '';
 				if (mSk.length > 0)
 				{
+					var addedPend = false;
 					for (rec in _activePeerSkinRecvs)
 					{
 						if (rec != null && !rec.done && rec.skin != null && rec.skin.trim().toLowerCase() == mSk)
 						{
 							pendSkins.push(m.id);
+							addedPend = true;
 							break;
 						}
 					}
+					if (!addedPend && _peerSkinRenderMissing.get(m.id) == mSk)
+						pendSkins.push(m.id);
 				}
 			}
 		}
@@ -7968,20 +8060,36 @@ class OnlineManager
 
 		sys.thread.Thread.create(function()
 		{
+			var _pubT0:Float = haxe.Timer.stamp();
 			try
 			{
 				var rawList = OnlineCharPreviewUtil.collectSkinTransferFiles(sk, activeMod);
-				if (rawList == null || rawList.length == 0) return;
+				if (rawList == null || rawList.length == 0)
+				{
+					backend.DebugTrace.code('ONL:SKIN_PUB_SKIP', 'skin=' + sk + ' reason=no_files');
+					runOnMain(function()
+					{
+						if (myEpoch != _publishedPeerSkinEpoch || !connected || room == null) return;
+						if (_warnedUnpublishedSkin != sk.toLowerCase())
+						{
+							_warnedUnpublishedSkin = sk.toLowerCase();
+							pushLocalSystemChat('Skin "$sk" could not be shared with other players (missing sprite/data files).');
+						}
+					});
+					return;
+				}
 				var entries:Array<{rel:String, abs:String, s:Int, c:String}> = [];
 				var wireFiles:Array<Dynamic> = [];
 				var totalBytes = 0;
+				var skippedTooBig = 0;
 				for (sf in rawList)
 				{
 					if (sf == null || sf.abs == null || !sys.FileSystem.exists(sf.abs) || sys.FileSystem.isDirectory(sf.abs)) continue;
 					try
 					{
 						var st = sys.FileSystem.stat(sf.abs);
-						if (st.size <= 0 || totalBytes + st.size > 25 * 1024 * 1024) continue;
+						if (st.size <= 0) continue;
+						if (totalBytes + st.size > 25 * 1024 * 1024) { skippedTooBig++; continue; }
 						var b = sys.io.File.getBytes(sf.abs);
 						var crc = StringTools.hex(haxe.crypto.Crc32.make(b), 8).toLowerCase();
 						entries.push({rel: sf.rel, abs: sf.abs, s: st.size, c: crc});
@@ -7990,12 +8098,43 @@ class OnlineManager
 					}
 					catch (_:Dynamic) {}
 				}
-				if (entries.length == 0) return;
+				if (entries.length == 0 || skippedTooBig > 0)
+				{
+					backend.DebugTrace.code('ONL:SKIN_PUB_SKIP', 'skin=' + sk + ' entries=' + entries.length + ' skippedTooBig=' + skippedTooBig);
+					if (entries.length == 0)
+					{
+						runOnMain(function()
+						{
+							if (myEpoch != _publishedPeerSkinEpoch || !connected || room == null) return;
+							if (_warnedUnpublishedSkin != sk.toLowerCase())
+							{
+								_warnedUnpublishedSkin = sk.toLowerCase();
+								pushLocalSystemChat('Skin "$sk" exceeds the 25 MB share limit — other players cannot download it.');
+							}
+						});
+						return;
+					}
+					else
+					{
+						var skippedN:Int = skippedTooBig;
+						runOnMain(function()
+						{
+							if (myEpoch != _publishedPeerSkinEpoch || !connected || room == null) return;
+							if (_warnedUnpublishedSkin != sk.toLowerCase())
+							{
+								_warnedUnpublishedSkin = sk.toLowerCase();
+								pushLocalSystemChat('Skin "$sk": skipped $skippedN file(s) over the 25 MB share limit — other players may see a fallback character.');
+							}
+						});
+					}
+				}
+				var _pubMs:Int = Math.round((haxe.Timer.stamp() - _pubT0) * 1000);
 				runOnMain(function()
 				{
 					if (myEpoch != _publishedPeerSkinEpoch || !connected || room == null || !room.allowSkins) return;
 					_localPeerSkinKey = sKey;
 					_localPeerSkinFiles = entries;
+					backend.DebugTrace.code('ONL:SKIN_PUB', 'skin=' + sk + ' kind=' + skSrc.kind + ' files=' + entries.length + ' bytes=' + totalBytes + ' dt=' + _pubMs + 'ms');
 					sendJson({
 						t: 'peerSkinManifest',
 						skin: sk,
@@ -8083,70 +8222,31 @@ class OnlineManager
 				var localHit = OnlineCharPreviewUtil.findSkinSourceAnywhere(skin, activeMod);
 				if (localHit != null) return;
 
-				// Missing locally: try GameBanana / Drive auto-download first, fall back to P2P if unavailable
+				// Missing locally: transfer the tiny skin bundle directly via P2P (with automatic Cloud Drop fallback)
+				// instead of downloading an entire multi-hundred-MB GameBanana/Drive full-mod archive.
+				// Prioritize active song mod transfers over background skin sync so both don't contend for bandwidth.
 				runOnMain(function()
 				{
-					if (!connected || room == null || !shouldDisplayPlayerSkin(ownerId)) return;
-					var fallbackP2P = function() {
-						if (modUrl.length > 0) _failedSkinUrls.set(modUrl, true);
-						if (!connected || room == null || !shouldDisplayPlayerSkin(ownerId)) return;
+					function dispatchSkinReq(retriesLeft:Int)
+					{
+						if (!connected || room == null || inMatch || !shouldDisplayPlayerSkin(ownerId)) return;
+						var me = getLocalPlayer();
+						var songSyncBusy:Bool = isSelectingSong || _diffInFlight
+							|| (me != null && (me.modState == 'downloading' || me.modState == 'checking'));
+						if (songSyncBusy && retriesLeft > 0)
+						{
+							backend.DebugTrace.code('ONL:SKIN_DEFER', 'owner=' + ownerId + ' skin=' + skin + ' left=' + retriesLeft);
+							new flixel.util.FlxTimer().start(2.0, function(_) dispatchSkinReq(retriesLeft - 1));
+							return;
+						}
+						backend.DebugTrace.code('ONL:SKIN_REQ', 'owner=' + ownerId + ' skin=' + skin + ' key=' + skinKey + ' files=' + filesSnap.length);
 						sendJson({
 							t: 'requestPeerSkin',
 							ownerId: ownerId,
 							skinKey: skinKey
 						});
-					};
-					var onSkinInstalled = function(_folder:String) {
-						OnlineCharPreviewUtil.invalidateSkinSourceCache();
-						peerSkinVersion++;
-						if (onRoomUpdated != null) onRoomUpdated();
-					};
-					if (modUrl.length > 0 && !_failedSkinUrls.exists(modUrl))
-					{
-						var existingTask = online.mods.GameBananaClient.findTaskByModUrl(modUrl);
-						if (existingTask != null && !existingTask.done)
-						{
-							existingTask.onInstalled = onSkinInstalled;
-							existingTask.onFailed = function(_err:String) fallbackP2P();
-							return;
-						}
-						if (online.mods.GameBananaClient.isGoogleDriveUrl(modUrl))
-						{
-							online.mods.GameBananaClient.startGoogleDriveDownload(modUrl, skin, onSkinInstalled, function(_err:String) fallbackP2P());
-							return;
-						}
-						var gbId = online.mods.GameBananaClient.extractModIdFromUrl(modUrl);
-						if (gbId > 0)
-						{
-							online.mods.GameBananaClient.getModDownloads(gbId, function(page, err) {
-								if (err != null || page == null || page.files == null || page.files.length == 0)
-								{
-									fallbackP2P();
-									return;
-								}
-								var chosen:online.mods.GameBananaClient.GBDownloadFile = null;
-								for (f in page.files)
-								{
-									if (f != null && f.url != null && f.url.length > 0 && f.supported && online.mods.GameBananaClient.isArchiveSupported(f.name))
-									{
-										chosen = f;
-										break;
-									}
-								}
-								if (chosen == null) { fallbackP2P(); return; }
-								online.mods.GameBananaClient.startBackgroundDownload(
-									chosen.url,
-									chosen.name,
-									skin,
-									modUrl,
-									onSkinInstalled,
-									function(_err:String) fallbackP2P()
-								);
-							});
-							return;
-						}
 					}
-					fallbackP2P();
+					dispatchSkinReq(4);
 				});
 			}
 			catch (_:Dynamic) {}
@@ -8367,6 +8467,9 @@ class OnlineManager
 				_activePeerSkinRecvs.remove(tid);
 				OnlineP2PTransfer.cancelSession(tid);
 				OnlineCharPreviewUtil.invalidateSkinSourceCache();
+				if (rec.ownerId != null && rec.ownerId.length > 0)
+					_peerSkinRenderMissing.remove(rec.ownerId);
+				backend.DebugTrace.code('ONL:SKIN_RX_DONE', 'tid=' + tid + ' owner=' + rec.ownerId + ' skin=' + rec.skin + ' files=' + Lambda.count(rec.filesBuf));
 				if (connected) sendJson({t: 'modComplete', transferId: tid});
 				sendClientPresenceFlags(true);
 				peerSkinVersion++;
@@ -8378,11 +8481,13 @@ class OnlineManager
 	static function handlePeerSkinRecv(msg:Dynamic)
 	{
 		var tid:String = msg.transferId != null ? Std.string(msg.transferId).trim() : '';
+		var hostId:String = msg.hostId != null ? Std.string(msg.hostId).trim() : '';
 		var skinKey:String = msg.skinKey != null ? Std.string(msg.skinKey).trim() : '';
 		var skin:String = msg.skin != null ? Std.string(msg.skin).trim() : '';
 		if (tid.length == 0 || skinKey.length == 0) return;
 
 		_activePeerSkinRecvs.set(tid, {
+			ownerId: hostId,
 			skinKey: skinKey,
 			skin: skin,
 			filesBuf: new Map(),
@@ -8390,6 +8495,7 @@ class OnlineManager
 			done: false
 		});
 		sendClientPresenceFlags(true);
+		backend.DebugTrace.code('ONL:SKIN_RX_START', 'tid=' + tid + ' owner=' + hostId + ' skin=' + skin);
 
 		var localIps:Array<String> = [];
 		try

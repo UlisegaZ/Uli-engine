@@ -532,22 +532,40 @@ class OnlineRoomState extends MusicBeatState
 			actor.char.setPosition(baseX + ox, baseY + oy);
 			if (actor.plateBg != null)
 			{
-				try FlxTween.cancelTweensOf(actor.plateBg) catch (_:Dynamic) {}
-				if (actor.plateTxt != null) try FlxTween.cancelTweensOf(actor.plateTxt) catch (_:Dynamic) {}
-				if (actor.plateAvatar != null) try FlxTween.cancelTweensOf(actor.plateAvatar) catch (_:Dynamic) {}
-				if (actor.plateAvatarIcon != null) try FlxTween.cancelTweensOf(actor.plateAvatarIcon) catch (_:Dynamic) {}
-				if (actor.plateStatusTxt != null) try FlxTween.cancelTweensOf(actor.plateStatusTxt) catch (_:Dynamic) {}
+				inline function cancelPlateTween(sp:FlxSprite):Void
+				{
+					if (sp == null) return;
+					try FlxTween.cancelTweensOf(sp) catch (_:Dynamic) {}
+					sp.alpha = 1.0;
+				}
+				cancelPlateTween(actor.plateBg);
+				cancelPlateTween(actor.plateTxt);
+				cancelPlateTween(actor.plateAvatar);
+				cancelPlateTween(actor.plateAvatarIcon);
+				cancelPlateTween(actor.plateStatusTxt);
+				cancelPlateTween(actor.pingBg);
+				cancelPlateTween(actor.pingIcon);
+				cancelPlateTween(actor.pingTxt);
+				cancelPlateTween(actor.dlBarBg);
+				cancelPlateTween(actor.dlBarFill);
+				cancelPlateTween(actor.dlBarTxt);
 				var screenCenterX:Float = worldToScreenX(anc.x + ox, 1.0);
 				var screenHeadY:Float = worldToScreenY(baseY + oy + visTopY, 1.0);
-				var pillW:Float = actor.plateBg.width;
-				var pillH:Float = actor.plateBg.height;
-				var newPillX = Math.max(8, Math.min(FlxG.width - pillW - 8, Math.round(screenCenterX - pillW * 0.5)));
-				var newPillY = Math.max(24, Math.min(_dockY - pillH - 18, Math.round(screenHeadY - pillH - 22)));
-				var dPx:Float = newPillX - actor.plateBg.x;
-				var dPy:Float = newPillY - actor.plateBg.y;
-				actor.basePlateX = newPillX - ox * ((camStage != null && camStage.zoom > 0.1) ? camStage.zoom : STAGE_ZOOM);
-				actor.basePlateY = newPillY - oy * ((camStage != null && camStage.zoom > 0.1) ? camStage.zoom : STAGE_ZOOM);
-				actor.plateBg.setPosition(newPillX, newPillY);
+				var cs:Float = _cardZoomScales.exists(pid) ? _cardZoomScales.get(pid) : actor.plateBg.scale.x;
+				if (cs <= 0.01) cs = 1.0;
+				var baseW:Float = (actor.plateBg.frameWidth > 0) ? actor.plateBg.frameWidth : actor.plateBg.width;
+				var baseH:Float = (actor.plateBg.frameHeight > 0) ? actor.plateBg.frameHeight : actor.plateBg.height;
+				var visW:Float = baseW * cs;
+				var visH:Float = baseH * cs;
+				var visLeft:Float = actor.plateBg.x + actor.plateBg.origin.x * (1.0 - cs);
+				var visTop:Float = actor.plateBg.y + actor.plateBg.origin.y * (1.0 - cs);
+				var newPillX = Math.max(8, Math.min(FlxG.width - visW - 8, Math.round(screenCenterX - visW * 0.5)));
+				var newPillY = Math.max(24, Math.min(_dockY - visH - 18, Math.round(screenHeadY - visH - 22)));
+				var dPx:Float = newPillX - visLeft;
+				var dPy:Float = newPillY - visTop;
+				actor.plateBg.setPosition(actor.plateBg.x + dPx, actor.plateBg.y + dPy);
+				actor.basePlateX = actor.plateBg.x - ox * ((camStage != null && camStage.zoom > 0.1) ? camStage.zoom : STAGE_ZOOM);
+				actor.basePlateY = actor.plateBg.y - oy * ((camStage != null && camStage.zoom > 0.1) ? camStage.zoom : STAGE_ZOOM);
 				if (actor.plateTxt != null) { actor.plateTxt.x += dPx; actor.plateTxt.y += dPy; }
 				if (actor.plateAvatar != null) { actor.plateAvatar.x += dPx; actor.plateAvatar.y += dPy; }
 				if (actor.plateAvatarIcon != null) { actor.plateAvatarIcon.x += dPx; actor.plateAvatarIcon.y += dPy; }
@@ -563,8 +581,6 @@ class OnlineRoomState extends MusicBeatState
 		if (needCameraReframe)
 		{
 			frameCameraForCurrentStageAnchors(false);
-			ensureLobbyBlurBackdrop(true);
-			refreshAllNameplateFrostedGlass();
 			for (pid => actor in stageActors)
 			{
 				if (actor == null || actor.char == null || actor.plateBg == null) continue;
@@ -572,15 +588,21 @@ class OnlineRoomState extends MusicBeatState
 				var visTopY:Float = (actor.bounds != null) ? actor.bounds.top : 0.0;
 				var screenCenterX:Float = worldToScreenX(anc.x + actor.dragOx, 1.0);
 				var screenHeadY:Float = worldToScreenY(actor.baseWorldY + actor.dragOy + visTopY, 1.0);
-				var pillW:Float = actor.plateBg.width;
-				var pillH:Float = actor.plateBg.height;
-				var newPillX = Math.max(8, Math.min(FlxG.width - pillW - 8, Math.round(screenCenterX - pillW * 0.5)));
-				var newPillY = Math.max(24, Math.min(_dockY - pillH - 18, Math.round(screenHeadY - pillH - 22)));
-				var dPx:Float = newPillX - actor.plateBg.x;
-				var dPy:Float = newPillY - actor.plateBg.y;
-				actor.basePlateX = newPillX - actor.dragOx * ((camStage != null && camStage.zoom > 0.1) ? camStage.zoom : STAGE_ZOOM);
-				actor.basePlateY = newPillY - actor.dragOy * ((camStage != null && camStage.zoom > 0.1) ? camStage.zoom : STAGE_ZOOM);
-				actor.plateBg.setPosition(newPillX, newPillY);
+				var cs:Float = _cardZoomScales.exists(pid) ? _cardZoomScales.get(pid) : actor.plateBg.scale.x;
+				if (cs <= 0.01) cs = 1.0;
+				var baseW:Float = (actor.plateBg.frameWidth > 0) ? actor.plateBg.frameWidth : actor.plateBg.width;
+				var baseH:Float = (actor.plateBg.frameHeight > 0) ? actor.plateBg.frameHeight : actor.plateBg.height;
+				var visW:Float = baseW * cs;
+				var visH:Float = baseH * cs;
+				var visLeft:Float = actor.plateBg.x + actor.plateBg.origin.x * (1.0 - cs);
+				var visTop:Float = actor.plateBg.y + actor.plateBg.origin.y * (1.0 - cs);
+				var newPillX = Math.max(8, Math.min(FlxG.width - visW - 8, Math.round(screenCenterX - visW * 0.5)));
+				var newPillY = Math.max(24, Math.min(_dockY - visH - 18, Math.round(screenHeadY - visH - 22)));
+				var dPx:Float = newPillX - visLeft;
+				var dPy:Float = newPillY - visTop;
+				actor.plateBg.setPosition(actor.plateBg.x + dPx, actor.plateBg.y + dPy);
+				actor.basePlateX = actor.plateBg.x - actor.dragOx * ((camStage != null && camStage.zoom > 0.1) ? camStage.zoom : STAGE_ZOOM);
+				actor.basePlateY = actor.plateBg.y - actor.dragOy * ((camStage != null && camStage.zoom > 0.1) ? camStage.zoom : STAGE_ZOOM);
 				if (actor.plateTxt != null) { actor.plateTxt.x += dPx; actor.plateTxt.y += dPy; }
 				if (actor.plateAvatar != null) { actor.plateAvatar.x += dPx; actor.plateAvatar.y += dPy; }
 				if (actor.plateAvatarIcon != null) { actor.plateAvatarIcon.x += dPx; actor.plateAvatarIcon.y += dPy; }
@@ -592,6 +614,14 @@ class OnlineRoomState extends MusicBeatState
 				if (actor.dlBarFill != null) { actor.dlBarFill.x += dPx; actor.dlBarFill.y += dPy; }
 				if (actor.dlBarTxt != null) { actor.dlBarTxt.x += dPx; actor.dlBarTxt.y += dPy; }
 			}
+			// Re-bake backdrop & frosted cards AFTER cards are at their new screen positions/scales
+			refreshAllNameplateFrostedGlass(true);
+		}
+		else
+		{
+			_blurDirty = true;
+			_blurForceCapture = true;
+			if (_blurSettleTimer < 0.05) _blurSettleTimer = 0.05;
 		}
 		if (OnlineManager.room != null && OnlineManager.room.members != null)
 		{
@@ -645,6 +675,7 @@ class OnlineRoomState extends MusicBeatState
 	var _lobbyBlurBackdrop:BitmapData = null;
 	var _lobbyBlurSig:String = '';
 	var _blurDirty:Bool = false;
+	var _blurForceCapture:Bool = false;
 	var _blurCooldown:Float = 0.0;
 	var _blurSettleTimer:Float = 0.0;
 	var _cardZoomScales:Map<String, Float> = new Map();
@@ -685,6 +716,7 @@ class OnlineRoomState extends MusicBeatState
 	var _lastHeaderModeIsLan:Null<Bool> = null;
 	var _wasTransferActive:Bool = false;
 	var _stagePrepGen:Int = 0;
+	var _badgeProbeEpoch:Int = 0;
 	var _pendingSpawnQueue:Array<LobbySpawnPlanEntry> = [];
 	var _previewLoadGen:Int = 0;
 	var _previewLoadingKey:String = '';
@@ -1650,6 +1682,9 @@ class OnlineRoomState extends MusicBeatState
 			}
 			repositionStageActorsToStageAnchors();
 			applyLobbyStageActorShaders(true);
+			if (_lobbyBlurBackdrop != null) { try { _lobbyBlurBackdrop.dispose(); } catch (_:Dynamic) {} _lobbyBlurBackdrop = null; }
+			_lobbyBlurSig = '';
+			refreshAllNameplateFrostedGlass(false);
 			return;
 		}
 		if (camStage != null) camStage.bgColor = lobbyStageBgColor(pick);
@@ -1685,8 +1720,7 @@ class OnlineRoomState extends MusicBeatState
 		if (missingDisk.length == 0 && missingAssets.length == 0)
 		{
 			buildRandomLobbyStage(pick);
-			ensureLobbyBlurBackdrop(true);
-			refreshAllNameplateFrostedGlass();
+			refreshAllNameplateFrostedGlass(true);
 			if (!ClientPrefs.data.reduceMotion && stageBgGroup != null)
 			{
 				for (m in stageBgGroup.members)
@@ -1700,6 +1734,9 @@ class OnlineRoomState extends MusicBeatState
 					}
 				}
 			}
+			_blurDirty = true;
+			_blurForceCapture = true;
+			_blurSettleTimer = ClientPrefs.data.reduceMotion ? 0.04 : 0.56;
 			return;
 		}
 
@@ -1712,8 +1749,7 @@ class OnlineRoomState extends MusicBeatState
 			if (pendingBatches <= 0)
 			{
 				buildRandomLobbyStage(pick);
-				ensureLobbyBlurBackdrop(true);
-				refreshAllNameplateFrostedGlass();
+				refreshAllNameplateFrostedGlass(true);
 				if (!ClientPrefs.data.reduceMotion && stageBgGroup != null)
 				{
 					for (m in stageBgGroup.members)
@@ -1727,6 +1763,9 @@ class OnlineRoomState extends MusicBeatState
 						}
 					}
 				}
+				_blurDirty = true;
+				_blurForceCapture = true;
+				_blurSettleTimer = ClientPrefs.data.reduceMotion ? 0.04 : 0.56;
 			}
 		};
 
@@ -5162,6 +5201,9 @@ class OnlineRoomState extends MusicBeatState
 			_usingSongStageBg = true;
 			repositionStageActorsToStageAnchors();
 			applyLobbyStageActorShaders(true);
+			_blurDirty = true;
+			_blurForceCapture = true;
+			_blurSettleTimer = ClientPrefs.data.reduceMotion ? 0.04 : 0.56;
 		};
 
 		_usingSongStageBg = true;
@@ -5284,6 +5326,7 @@ class OnlineRoomState extends MusicBeatState
 		var roots = resolveSelectedSongStageRoots(r, mixInfo.mixTag);
 		Thread.create(function()
 		{
+			var _stT0 = haxe.Timer.stamp();
 			var resolvedId:String = '';
 			try
 			{
@@ -5293,6 +5336,8 @@ class OnlineRoomState extends MusicBeatState
 			{
 				resolvedId = '';
 			}
+			var _stMs = Math.round((haxe.Timer.stamp() - _stT0) * 1000);
+			backend.DebugTrace.code('ONL:STAGE_RESOLVE', 'mod=' + Std.string(modFolderStr) + ' song=' + Std.string(songStr) + ' stage=' + resolvedId + ' dt=' + _stMs + 'ms');
 			_stageResolveMutex.acquire();
 			if (gen == _stageResolveGen)
 			{
@@ -8431,9 +8476,7 @@ function spawnIsolatedLobbyChar(
 		}
 		if (old.plateBg != null)
 		{
-			FlxTween.cancelTweensOf(old.plateBg);
-			nameplatesGroup.remove(old.plateBg, true);
-			try { old.plateBg.destroy(); } catch (_:Dynamic) {}
+			disposeActorPlateSprite(old.plateBg);
 		}
 		if (old.plateTxt != null)
 		{
@@ -8666,8 +8709,23 @@ function spawnIsolatedLobbyChar(
 		return {name: '', hash: '', skin: '', isHost: false};
 	}
 
+	function disposeActorPlateSprite(sp:FlxSprite)
+	{
+		if (sp == null) return;
+		try FlxTween.cancelTweensOf(sp) catch (_:Dynamic) {}
+		var oldGfx:flixel.graphics.FlxGraphic = sp.graphic;
+		if (nameplatesGroup != null) nameplatesGroup.remove(sp, true);
+		try { sp.destroy(); } catch (_:Dynamic) {}
+		if (oldGfx != null && oldGfx.key != null && oldGfx.key.startsWith('__uli_np_'))
+		{
+			try { Paths.destroyGraphic(oldGfx); } catch (_:Dynamic) {}
+		}
+	}
+
 	function ensureLobbyBlurBackdrop(force:Bool = false):BitmapData
 	{
+		if (ClientPrefs.data.onlineHideLobbyStage)
+			return null;
 		if (stageBgGroup == null || camStage == null) return null;
 		// Coarse quantization so tiny camera/lerp drift never triggers costly CPU backdrop redraws
 		var scx:Int = Std.int(Math.round(camStage.scroll.x / 12.0));
@@ -8685,41 +8743,47 @@ function spawnIsolatedLobbyChar(
 		return _lobbyBlurBackdrop;
 	}
 
-	function refreshAllNameplateFrostedGlass()
+	function refreshAllNameplateFrostedGlass(forceBackdrop:Bool = false)
 	{
-		var bd = ensureLobbyBlurBackdrop(false);
-		if (bd == null) return;
+		var bd = ensureLobbyBlurBackdrop(forceBackdrop);
+		if (bd == null && !ClientPrefs.data.onlineHideLobbyStage) return;
 		var tintCol:Int = OnlineUiKit.isDarkMode ? 0x3C121620 : 0xA8FFFFFF;
 		var rimCol:Int = OnlineUiKit.isDarkMode ? 0x56FFFFFF : OnlineUiKit.BORDER_SUBTLE;
-		for (actor in stageActors)
+		for (pid => actor in stageActors)
 		{
 			if (actor == null || actor.plateBg == null) continue;
-			var existingBmp:BitmapData = (actor.plateBg.graphic != null) ? actor.plateBg.graphic.bitmap : null;
+			var existingGfx:flixel.graphics.FlxGraphic = actor.plateBg.graphic;
+			var existingBmp:BitmapData = (existingGfx != null) ? existingGfx.bitmap : null;
 			var fw:Int = Std.int(Math.max(4, actor.plateBg.frameWidth > 0 ? actor.plateBg.frameWidth : Math.round(actor.plateBg.width)));
 			var fh:Int = Std.int(Math.max(4, actor.plateBg.frameHeight > 0 ? actor.plateBg.frameHeight : Math.round(actor.plateBg.height)));
-			var cs:Float = actor.plateBg.scale.x;
+			var cs:Float = _cardZoomScales.exists(pid) ? _cardZoomScales.get(pid) : ((actor.plateBg.scale.x > 0.01) ? actor.plateBg.scale.x : 1.0);
+			if (cs <= 0.01) cs = 1.0;
+			if (Math.abs(actor.plateBg.scale.x - cs) > 0.002 || Math.abs(actor.plateBg.scale.y - cs) > 0.002)
+				actor.plateBg.scale.set(cs, cs);
 			var sx:Float = actor.plateBg.x + actor.plateBg.origin.x * (1.0 - cs);
-			var sy:Float = actor.plateBg.y + actor.plateBg.origin.y * (1.0 - actor.plateBg.scale.y);
-			var reusable:BitmapData = (existingBmp != null && existingBmp.width == fw && existingBmp.height == fh) ? existingBmp : null;
+			var sy:Float = actor.plateBg.y + actor.plateBg.origin.y * (1.0 - cs);
+			var isOwnedUnique:Bool = (existingGfx != null && existingGfx.key != null && existingGfx.key.startsWith('__uli_np_'));
+			var reusable:BitmapData = (isOwnedUnique && existingBmp != null && existingBmp.readable && existingBmp.image != null && existingBmp.width == fw && existingBmp.height == fh) ? existingBmp : null;
 			var bmp = OnlineUiKit.buildFrostedCardBitmap(bd, sx, sy, fw, fh, 22, tintCol, rimCol, 1.1, 0.10, cs, reusable);
 			if (bmp != null)
 			{
 				if (reusable != null)
 				{
-					if (bmp.image != null)
-					{
-						bmp.image.dirty = true;
-						bmp.image.version++;
-					}
 					actor.plateBg.dirty = true;
 				}
 				else
 				{
-					var prevScX = actor.plateBg.scale.x;
-					var prevScY = actor.plateBg.scale.y;
-					actor.plateBg.loadGraphic(bmp);
-					actor.plateBg.scale.set(prevScX, prevScY);
+					var oldOwned:flixel.graphics.FlxGraphic = isOwnedUnique ? existingGfx : null;
+					var newGfx = flixel.graphics.FlxGraphic.fromBitmapData(bmp, false, '__uli_np_${pid}_${fw}x${fh}_${Std.random(999999)}', false);
+					if (Paths.isGraphicValid(newGfx))
+						actor.plateBg.loadGraphic(newGfx);
+					else
+						actor.plateBg.loadGraphic(bmp, false, 0, 0, true);
+					actor.plateBg.origin.set(fw * 0.5, fh * 0.5);
+					actor.plateBg.scale.set(cs, cs);
 					actor.plateBg.antialiasing = true;
+					if (oldOwned != null && oldOwned != actor.plateBg.graphic)
+						try { Paths.destroyGraphic(oldOwned); } catch (_:Dynamic) {}
 				}
 			}
 		}
@@ -8800,21 +8864,17 @@ function spawnIsolatedLobbyChar(
 
 		var plateFill:Int = OnlineUiKit.isDarkMode ? 0x3C121620 : 0xA8FFFFFF;
 		var blurBd:BitmapData = ensureLobbyBlurBackdrop(false);
-		var plateBg:FlxSprite;
-		if (blurBd != null)
-		{
-			var fbBmp = OnlineUiKit.buildFrostedCardBitmap(blurBd, cardX, cardY, cardW, cardH, 22, plateFill, rimCol, 1.1, 0.10);
-			plateBg = new FlxSprite(cardX, cardY);
-			plateBg.loadGraphic(fbBmp);
-			plateBg.antialiasing = true;
-			plateBg.active = false;
-			plateBg.scrollFactor.set();
-			if (camUI != null) plateBg.cameras = [camUI];
-		}
+		var fbBmp = OnlineUiKit.buildFrostedCardBitmap(blurBd, cardX, cardY, cardW, cardH, 22, plateFill, rimCol, 1.1, 0.10);
+		var plateGfx = flixel.graphics.FlxGraphic.fromBitmapData(fbBmp, false, '__uli_np_${playerId}_${cardW}x${cardH}_${Std.random(999999)}', false);
+		var plateBg:FlxSprite = new FlxSprite(cardX, cardY);
+		if (Paths.isGraphicValid(plateGfx))
+			plateBg.loadGraphic(plateGfx);
 		else
-		{
-			plateBg = OnlineUiKit.makeGlassPanel(cardX, cardY, cardW, cardH, plateFill, 22, rimCol, 1.1, false, camUI);
-		}
+			plateBg.loadGraphic(fbBmp, false, 0, 0, true);
+		plateBg.antialiasing = true;
+		plateBg.active = false;
+		plateBg.scrollFactor.set();
+		if (camUI != null) plateBg.cameras = [camUI];
 		nameplatesGroup.add(plateBg);
 		_cardZoomScales.set(playerId, 1.0);
 
@@ -8984,6 +9044,48 @@ function spawnIsolatedLobbyChar(
 		dlBarTxt.visible = false;
 		nameplatesGroup.add(dlBarTxt);
 
+		// Immediately apply current camera zoom card scale so newly created/rebuilt cards
+		// never spawn oversized with stale blur until a camera move occurs
+		var initCardScale:Float = Math.max(0.58, Math.min(1.0, _stageCamZoomMult));
+		if (initCardScale < 0.995 && plateBg != null)
+		{
+			var baseH:Float = (plateBg.frameHeight > 0) ? plateBg.frameHeight : plateBg.height;
+			var ax:Float = plateBg.x + plateBg.origin.x;
+			var ay:Float = plateBg.y + plateBg.origin.y + (baseH * 0.5);
+			inline function scaleInitPart(sp:FlxSprite):Void
+			{
+				if (sp == null) return;
+				var px = sp.x + sp.origin.x;
+				var py = sp.y + sp.origin.y;
+				sp.x = (ax + (px - ax) * initCardScale) - sp.origin.x;
+				sp.y = (ay + (py - ay) * initCardScale) - sp.origin.y;
+				sp.scale.set(sp.scale.x * initCardScale, sp.scale.y * initCardScale);
+			}
+			scaleInitPart(plateBg);
+			scaleInitPart(plateTxt);
+			scaleInitPart(plateAvatar);
+			scaleInitPart(plateAvatarIcon);
+			scaleInitPart(plateStatusTxt);
+			scaleInitPart(pingIcon);
+			scaleInitPart(pingTxt);
+			scaleInitPart(dlBarBg);
+			scaleInitPart(dlBarFill);
+			scaleInitPart(dlBarTxt);
+			_cardZoomScales.set(playerId, initCardScale);
+			if (blurBd != null)
+			{
+				var sxScaled:Float = plateBg.x + plateBg.origin.x * (1.0 - initCardScale);
+				var syScaled:Float = plateBg.y + plateBg.origin.y * (1.0 - initCardScale);
+				var existingB:BitmapData = (plateBg.graphic != null) ? plateBg.graphic.bitmap : null;
+				var reBmp:BitmapData = (existingB != null && existingB.readable && existingB.image != null && existingB.width == cardW && existingB.height == cardH) ? existingB : null;
+				var nb = OnlineUiKit.buildFrostedCardBitmap(blurBd, sxScaled, syScaled, cardW, cardH, 22, plateFill, rimCol, 1.1, 0.10, initCardScale, reBmp);
+				if (nb != null && reBmp != null)
+				{
+					plateBg.dirty = true;
+				}
+			}
+		}
+
 		return {
 			bg: plateBg, txt: plateTxt, avatar: plateAvatar, avatarIcon: plateAvatarIcon,
 			avatarHash: hasAvPhoto ? meta.hash : '',
@@ -9072,6 +9174,8 @@ function spawnIsolatedLobbyChar(
 
 		var isPlaceholder = !entry.canLoadModChar || spawned.usedFallback;
 		var isCustomSkin = (entry.sourceMode == 'playerSkin');
+		if (entry.playerId != OnlineManager.myId)
+			OnlineManager.setPeerSkinRenderMissing(entry.playerId, isCustomSkin ? entry.wantChar : '', isCustomSkin && isPlaceholder);
 		var nativeSX:Float = ch.scale.x;
 		var nativeSY:Float = ch.scale.y;
 
@@ -9158,6 +9262,8 @@ function spawnIsolatedLobbyChar(
 			tweenSwapEl(plate.statusTxt);
 			tweenSwapEl(plate.pingIcon);
 			tweenSwapEl(plate.pingTxt);
+			_blurDirty = true;
+			_blurSettleTimer = 0.32;
 		}
 
 		stageActors.set(entry.playerId, {
@@ -9292,7 +9398,7 @@ function spawnIsolatedLobbyChar(
 				var avatarChanged = (existing.plateAvatarHash != wantAvHash);
 				if (movedSlot || existing.tagTxt != tagTxt || avatarChanged)
 				{
-					if (existing.plateBg != null) { FlxTween.cancelTweensOf(existing.plateBg); nameplatesGroup.remove(existing.plateBg, true); try { existing.plateBg.destroy(); } catch (_:Dynamic) {} }
+					if (existing.plateBg != null) disposeActorPlateSprite(existing.plateBg);
 					if (existing.plateTxt != null) { FlxTween.cancelTweensOf(existing.plateTxt); nameplatesGroup.remove(existing.plateTxt, true); try { existing.plateTxt.destroy(); } catch (_:Dynamic) {} }
 					if (existing.plateAvatar != null) { FlxTween.cancelTweensOf(existing.plateAvatar); nameplatesGroup.remove(existing.plateAvatar, true); try { existing.plateAvatar.destroy(); } catch (_:Dynamic) {} }
 					if (existing.plateAvatarIcon != null) { FlxTween.cancelTweensOf(existing.plateAvatarIcon); nameplatesGroup.remove(existing.plateAvatarIcon, true); try { existing.plateAvatarIcon.destroy(); } catch (_:Dynamic) {} }
@@ -9326,6 +9432,8 @@ function spawnIsolatedLobbyChar(
 						tweenChild(plate.statusTxt);
 						tweenChild(plate.pingIcon);
 						tweenChild(plate.pingTxt);
+						_blurDirty = true;
+						_blurSettleTimer = 0.32;
 					}
 					existing.plateBg = plate.bg;
 					existing.plateTxt = plate.txt;
@@ -9890,6 +9998,35 @@ function spawnIsolatedLobbyChar(
 											if (co != null && co.image != null)
 											{
 												var res = resolveImgDiskIn(skDir, Std.string(co.image).split(',')[0], false);
+												if (res.ok && res.png.length > 0)
+												{
+													var ck = '__cache__$skDir::$skinModFolder::${res.imgKey}';
+													if (!trackedKeysSnap.exists(ck))
+													{
+														preImg = preDecodePng(res.png);
+														preImgKey = res.imgKey;
+														preCacheKey = ck;
+													}
+												}
+												else if (downloadActive)
+													canLoadModChar = false;
+											}
+										}
+										catch (_:Dynamic) {}
+									}
+									else if (skinKind == 'vslice' && skinSrc.defPath.length > 0 && FileSystem.exists(skinSrc.defPath))
+									{
+										try
+										{
+											var co:Dynamic = Json.parse(backend.CoolUtil.stripBom(File.getContent(skinSrc.defPath)));
+											var imgField:String = (co != null && co.assetPath != null)
+												? backend.VSliceModCompat.stripLibraryPrefix(Std.string(co.assetPath))
+												: ((co != null && co.image != null) ? Std.string(co.image).split(',')[0] : '');
+											if (imgField.length > 0)
+											{
+												var res = resolveImgDiskIn(skDir, imgField, true);
+												if (!res.ok && imgField.toLowerCase().startsWith('characters/'))
+													res = resolveImgDiskIn(skDir, imgField.substr('characters/'.length), true);
 												if (res.ok && res.png.length > 0)
 												{
 													var ck = '__cache__$skDir::$skinModFolder::${res.imgKey}';
@@ -10620,10 +10757,11 @@ function spawnIsolatedLobbyChar(
 		return 0;
 	}
 
-	function findLocalSongInstPathWithGlobals(modFolder:String, songPath:String, diff:String, isBase:Bool, globalMods:Array<String>, ?voiceTrack:String = ''):String
+	function findLocalSongInstPathWithGlobals(modFolder:String, songPath:String, diff:String, isBase:Bool, globalMods:Array<String>, ?voiceTrack:String = '', ?rawSongTitle:String = ''):String
 	{
 		#if sys
 		var slug = Paths.formatToSongPath(songPath);
+		if (slug.length == 0 && rawSongTitle != null) slug = Paths.formatToSongPath(rawSongTitle);
 		if (slug.length == 0) return null;
 		var dLow = diff != null ? diff.toLowerCase() : '';
 		var wantErect = (dLow == 'erect' || dLow == 'nightmare');
@@ -10647,6 +10785,13 @@ function spawnIsolatedLobbyChar(
 		}
 		if (songPath != null && songPath.trim().length > 0 && !slugsToCheck.contains(songPath.trim()))
 			slugsToCheck.push(songPath.trim());
+		if (rawSongTitle != null && rawSongTitle.trim().length > 0)
+		{
+			var rawTrim = rawSongTitle.trim();
+			if (!slugsToCheck.contains(rawTrim)) slugsToCheck.push(rawTrim);
+			var rawFmt = Paths.formatToSongPath(rawTrim);
+			if (rawFmt.length > 0 && !slugsToCheck.contains(rawFmt)) slugsToCheck.push(rawFmt);
+		}
 		// also check chart's internal SONG.song slug (e.g. bopeebo-flip.json -> songs/bopeebo-b/Inst.ogg)
 		{
 			var dSlug = (diff != null && diff.trim().length > 0) ? Paths.formatToSongPath(diff) : '';
@@ -10660,8 +10805,9 @@ function spawnIsolatedLobbyChar(
 			for (cd in chartDirs)
 			{
 				if (cd.length == 0) continue;
-				var cp = cd + '/data/' + slug + '/' + slug + diffSuff + '.json';
-				if (FileSystem.exists(cp))
+				var cp = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(cd, 'data/' + slug + '/' + slug + diffSuff + '.json');
+				if (cp == null) cp = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(cd, 'data/' + slug + '/' + slug + '.json');
+				if (cp != null)
 				{
 					try
 					{
@@ -10669,9 +10815,12 @@ function spawnIsolatedLobbyChar(
 						var s:Dynamic = (p != null && p.song != null && !Std.isOfType(p.song, String)) ? p.song : p;
 						if (s != null && s.song != null && Std.isOfType(s.song, String))
 						{
-							var altSlug = Paths.formatToSongPath(Std.string(s.song));
+							var rawChartSong = Std.string(s.song).trim();
+							var altSlug = Paths.formatToSongPath(rawChartSong);
 							if (altSlug.length > 0 && !slugsToCheck.contains(altSlug))
 								slugsToCheck.insert(0, altSlug);
+							if (rawChartSong.length > 0 && !slugsToCheck.contains(rawChartSong))
+								slugsToCheck.push(rawChartSong);
 						}
 					}
 					catch (_:Dynamic) {}
@@ -10705,25 +10854,31 @@ function spawnIsolatedLobbyChar(
 		{
 			for (root in roots)
 			{
-				if (root == null || root.length == 0) continue;
-				var dirsToTry:Array<String> = [
-					root + '/songs/' + candSlug,
-					root + '/songs/' + candSlug + '/song',
-					root + '/shared/songs/' + candSlug,
-					root + '/preload/songs/' + candSlug
-				];
-				var contentRoot = root + '/content';
-				if (FileSystem.exists(contentRoot) && FileSystem.isDirectory(contentRoot))
+				if (root == null || root.length == 0 || !FileSystem.exists(root)) continue;
+				var dirsToTry:Array<String> = [];
+				inline function pushDirCI(relDir:String)
+				{
+					var hit = OnlineCharPreviewUtil.resolveDiskDirCaseInsensitive(root, relDir);
+					if (hit != null && !dirsToTry.contains(hit))
+						dirsToTry.push(hit);
+				}
+				pushDirCI('songs/' + candSlug);
+				pushDirCI('songs/' + candSlug + '/song');
+				pushDirCI('shared/songs/' + candSlug);
+				pushDirCI('preload/songs/' + candSlug);
+				var contentRoot = OnlineCharPreviewUtil.resolveDiskDirCaseInsensitive(root, 'content');
+				if (contentRoot != null)
 				{
 					try
 					{
 						for (pack in FileSystem.readDirectory(contentRoot))
 						{
-							var pSong = contentRoot + '/' + pack + '/songs/' + candSlug;
-							if (FileSystem.exists(pSong))
+							var pSong = OnlineCharPreviewUtil.resolveDiskDirCaseInsensitive(contentRoot + '/' + pack, 'songs/' + candSlug);
+							if (pSong != null)
 							{
-								dirsToTry.push(pSong + '/song');
-								dirsToTry.push(pSong);
+								var pSub = OnlineCharPreviewUtil.resolveDiskDirCaseInsensitive(pSong, 'song');
+								if (pSub != null && !dirsToTry.contains(pSub)) dirsToTry.push(pSub);
+								if (!dirsToTry.contains(pSong)) dirsToTry.push(pSong);
 							}
 						}
 					}
@@ -10789,19 +10944,20 @@ function spawnIsolatedLobbyChar(
 
 		for (root in roots)
 		{
+			if (root == null || root.length == 0 || !FileSystem.exists(root)) continue;
 			for (c in candidates)
 			{
-				var p = root + '/data/' + slug + '/' + c;
-				if (FileSystem.exists(p))
+				var p = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(root, 'data/' + slug + '/' + c);
+				if (p != null)
 				{
 					var b = readPreviewBpmFromDisk(p);
 					if (b > 30) return b;
 				}
 			}
-			for (sp in ['', '/shared', '/preload'])
+			for (sp in ['', 'shared/', 'preload/'])
 			{
-				var vp = root + sp + '/data/songs/' + slug + '/' + slug + '-metadata.json';
-				if (FileSystem.exists(vp))
+				var vp = OnlineCharPreviewUtil.resolveDiskFileCaseInsensitive(root, sp + 'data/songs/' + slug + '/' + slug + '-metadata.json');
+				if (vp != null)
 				{
 					var b = readPreviewBpmFromDisk(vp);
 					if (b > 30) return b;
@@ -10844,6 +11000,7 @@ function spawnIsolatedLobbyChar(
 		_previewLoadingKey = targetKey;
 
 		var modF = r.modFolder;
+		var rawSongTitle = r.song;
 		var diffStr = r.diff;
 		var isBase = r.isBaseSong;
 		var globalModsSnap = #if (sys && MODS_ALLOWED) Mods.getGlobalMods().copy() #else [] #end;
@@ -10852,7 +11009,8 @@ function spawnIsolatedLobbyChar(
 		Thread.create(function()
 		{
 			if (!_stateAlive || myGen != _previewLoadGen) return;
-			var diskInst = findLocalSongInstPathWithGlobals(modF, slug, diffStr, isBase, globalModsSnap, roomVt);
+			var _pvT0 = haxe.Timer.stamp();
+			var diskInst = findLocalSongInstPathWithGlobals(modF, slug, diffStr, isBase, globalModsSnap, roomVt, rawSongTitle);
 			var buf:AudioBuffer = null;
 			var bpm:Float = 0;
 			if (diskInst != null)
@@ -10864,6 +11022,7 @@ function spawnIsolatedLobbyChar(
 				if (buf != null)
 					bpm = findLocalChartBpmWithGlobals(modF, slug, diffStr, isBase, globalModsSnap);
 			}
+			backend.DebugTrace.code('ONL:PREVIEW', 'song=' + Std.string(rawSongTitle) + ' found=' + (diskInst != null) + ' ok=' + (buf != null) + ' dt=' + Math.round((haxe.Timer.stamp() - _pvT0) * 1000) + 'ms');
 			if (!_stateAlive || myGen != _previewLoadGen)
 			{
 				if (buf != null) try buf.dispose() catch (_:Dynamic) {}
@@ -11402,6 +11561,7 @@ function spawnIsolatedLobbyChar(
 	{
 		var r = OnlineManager.room;
 		if (r == null) return;
+		var _uiT0:Float = haxe.Timer.stamp();
 
 		var isHost = OnlineManager.isHost();
 		var canPick = OnlineManager.canSelectSong();
@@ -11497,17 +11657,55 @@ function spawnIsolatedLobbyChar(
 				songAccentStrip.color = (hasMc && !mcDisabled) ? OnlineUiKit.ACCENT_AMBER : (r.isBaseSong ? OnlineUiKit.ACCENT_BLUE : OnlineUiKit.ACCENT_VIOLET);
 
 			var shKey = '${r.modFolder}::${r.song}::${r.isBaseSong ? 1 : 0}';
-			if (shKey != _shadersBadgeCacheKey)
+			var kKey = '${r.modFolder}::${r.song}::${r.diff}::${r.isBaseSong ? 1 : 0}';
+			if (shKey != _shadersBadgeCacheKey || kKey != _keysBadgeCacheKey)
 			{
 				_shadersBadgeCacheKey = shKey;
-				_shadersBadgeCached = detectSongHasShaders(r);
-			}
-			var kKey = '${r.modFolder}::${r.song}::${r.diff}::${r.isBaseSong ? 1 : 0}';
-			if (kKey != _keysBadgeCacheKey)
-			{
 				_keysBadgeCacheKey = kKey;
+				_shadersBadgeCached = false;
+				_keysBadgeCached = 4;
+				#if sys
+				var myBadgeEpoch:Int = ++_badgeProbeEpoch;
+				var probeSnap:Dynamic = {
+					modFolder: r.modFolder,
+					song: r.song,
+					diff: r.diff,
+					isBaseSong: r.isBaseSong
+				};
+				var expectShKey = shKey;
+				var expectKKey = kKey;
+				Thread.create(function()
+				{
+					var t0 = haxe.Timer.stamp();
+					var hasSh = false;
+					var kc = 4;
+					try { hasSh = detectSongHasShaders(probeSnap); } catch (_:Dynamic) {}
+					try { kc = detectSongKeyCount(probeSnap); } catch (_:Dynamic) {}
+					var dtMs = Math.round((haxe.Timer.stamp() - t0) * 1000);
+					if (dtMs >= 15)
+						backend.DebugTrace.code('ONL:BADGE_PROBE', 'song=' + Std.string(probeSnap.song) + ' sh=' + hasSh + ' keys=' + kc + ' dt=' + dtMs + 'ms');
+					OnlineManager.runOnMain(function()
+					{
+						if (!_stateAlive || myBadgeEpoch != _badgeProbeEpoch) return;
+						if (_shadersBadgeCacheKey == expectShKey && _keysBadgeCacheKey == expectKKey)
+						{
+							if (_shadersBadgeCached != hasSh || _keysBadgeCached != kc)
+							{
+								_shadersBadgeCached = hasSh;
+								_keysBadgeCached = kc;
+								_roomUiDirty = true;
+							}
+						}
+					});
+				});
+				#else
+				_shadersBadgeCached = detectSongHasShaders(r);
 				_keysBadgeCached = detectSongKeyCount(r);
+				#end
 			}
+			var _uiDtMs:Int = Math.round((haxe.Timer.stamp() - _uiT0) * 1000);
+			if (_uiDtMs >= 16)
+				backend.DebugTrace.code('ONL:ROOM_UI', 'slow refreshUI dt=' + _uiDtMs + 'ms song=' + Std.string(r.song));
 
 			// Concept A translucent rounded metadata pill chips
 			if (songMetaChipsGroup != null)
@@ -12029,7 +12227,15 @@ function spawnIsolatedLobbyChar(
 					actor.plateStatusTxt.text = stInfo.label;
 					actor.plateStatusTxt.color = OnlineUiKit.isDarkMode ? 0xFFF4F6FA : 0xFF1E293B;
 					if (actor.plateAvatarIcon != null)
+					{
+						var scs:Float = _cardZoomScales.exists(actor.playerId) ? _cardZoomScales.get(actor.playerId) : 1.0;
+						var sOrigX = actor.plateAvatarIcon.x;
+						var sOrigY = actor.plateAvatarIcon.y;
 						actor.plateAvatarIcon.loadGraphic(makeStatusChipBitmap(74, 24, stInfo.col));
+						actor.plateAvatarIcon.scale.set(scs, scs);
+						actor.plateAvatarIcon.setPosition(sOrigX, sOrigY);
+						actor.plateAvatarIcon.antialiasing = true;
+					}
 					actor.plateStatusStr = stInfo.label;
 					actor.plateStatusCol = stInfo.col;
 				}
@@ -13506,7 +13712,7 @@ function spawnIsolatedLobbyChar(
 			var ready:Bool = (avInfo.hash.length > 0 && online.OnlineAvatarManager.getBitmap(avInfo.name, avInfo.hash, false) != null);
 			var wantHash:String = ready ? avInfo.hash : '';
 			if (actor.plateAvatarHash == wantHash) continue;
-			if (actor.plateBg != null) { FlxTween.cancelTweensOf(actor.plateBg); nameplatesGroup.remove(actor.plateBg, true); try { actor.plateBg.destroy(); } catch (_:Dynamic) {} }
+			if (actor.plateBg != null) disposeActorPlateSprite(actor.plateBg);
 			if (actor.plateTxt != null) { FlxTween.cancelTweensOf(actor.plateTxt); nameplatesGroup.remove(actor.plateTxt, true); try { actor.plateTxt.destroy(); } catch (_:Dynamic) {} }
 			if (actor.plateAvatar != null) { FlxTween.cancelTweensOf(actor.plateAvatar); nameplatesGroup.remove(actor.plateAvatar, true); try { actor.plateAvatar.destroy(); } catch (_:Dynamic) {} }
 			if (actor.plateAvatarIcon != null) { FlxTween.cancelTweensOf(actor.plateAvatarIcon); nameplatesGroup.remove(actor.plateAvatarIcon, true); try { actor.plateAvatarIcon.destroy(); } catch (_:Dynamic) {} }
@@ -13518,9 +13724,11 @@ function spawnIsolatedLobbyChar(
 			if (actor.dlBarFill != null) { nameplatesGroup.remove(actor.dlBarFill, true); try { actor.dlBarFill.destroy(); } catch (_:Dynamic) {} }
 			if (actor.dlBarTxt != null) { nameplatesGroup.remove(actor.dlBarTxt, true); try { actor.dlBarTxt.destroy(); } catch (_:Dynamic) {} }
 			var anc = getStageSlotAnchor(actor.bfSide, actor.slotIndex);
-			var headY:Float = actor.char.y + (actor.bounds != null ? actor.bounds.top : 0.0);
+			var headY:Float = (actor.baseWorldY + actor.dragOy) + (actor.bounds != null ? actor.bounds.top : 0.0);
 			var plate = buildActorNameplate(anc.x + actor.dragOx, headY, actor.bfSide, actor.tagTxt, pid);
 			actor.plateBg = plate.bg;
+			actor.basePlateX = plate.bg != null ? (plate.bg.x - actor.dragOx * ((camStage != null && camStage.zoom > 0.1) ? camStage.zoom : STAGE_ZOOM)) : 0.0;
+			actor.basePlateY = plate.bg != null ? (plate.bg.y - actor.dragOy * ((camStage != null && camStage.zoom > 0.1) ? camStage.zoom : STAGE_ZOOM)) : 0.0;
 			actor.plateTxt = plate.txt;
 			actor.plateAvatar = plate.avatar;
 			actor.plateAvatarIcon = plate.avatarIcon;
@@ -14715,6 +14923,9 @@ function spawnIsolatedLobbyChar(
 				onComplete: function(_)
 				{
 					_stageCamTween = null;
+					_blurDirty = true;
+					_blurForceCapture = true;
+					_blurSettleTimer = 0.05;
 				}
 			});
 			return;
@@ -14724,6 +14935,9 @@ function spawnIsolatedLobbyChar(
 		camStage.zoom = targetZoom;
 		camStage.scroll.set(targetX, targetY);
 		shiftActorOverlaysAfterCameraChange(prevHeads);
+		_blurDirty = true;
+		_blurForceCapture = true;
+		if (_blurSettleTimer < 0.05) _blurSettleTimer = 0.05;
 	}
 
 	function captureActorOverlayScreenPositions():Map<String, {x:Float, y:Float}>
@@ -14765,10 +14979,10 @@ function spawnIsolatedLobbyChar(
 				if (actor.dlBarBg != null) { actor.dlBarBg.x += dSx; actor.dlBarBg.y += dSy; }
 				if (actor.dlBarFill != null) { actor.dlBarFill.x += dSx; actor.dlBarFill.y += dSy; }
 				if (actor.dlBarTxt != null) { actor.dlBarTxt.x += dSx; actor.dlBarTxt.y += dSy; }
-				if (Math.abs(dSx) >= 4.0 || Math.abs(dSy) >= 4.0)
+				if (Math.abs(dSx) >= 0.1 || Math.abs(dSy) >= 0.1)
 				{
 					_blurDirty = true;
-					_blurSettleTimer = 0.22;
+					_blurSettleTimer = 0.20;
 				}
 			}
 			// Scale floating card proportionally when zooming out so it never swallows the character
@@ -14778,8 +14992,9 @@ function spawnIsolatedLobbyChar(
 				if (Math.abs(targetCardScale - prevS) > 0.005)
 				{
 					var ratio:Float = targetCardScale / prevS;
+					var baseH:Float = (actor.plateBg.frameHeight > 0) ? actor.plateBg.frameHeight : actor.plateBg.height;
 					var ax:Float = actor.plateBg.x + actor.plateBg.origin.x;
-					var ay:Float = actor.plateBg.y + actor.plateBg.origin.y + (actor.plateBg.height * 0.5 * prevS);
+					var ay:Float = actor.plateBg.y + actor.plateBg.origin.y + (baseH * 0.5 * prevS);
 					inline function scaleCardPart(sp:FlxSprite):Void
 					{
 						if (sp == null) return;
@@ -14950,26 +15165,29 @@ function spawnIsolatedLobbyChar(
 		{
 			cancelStageCamTween();
 			var prevHeads = captureActorOverlayScreenPositions();
-			var bigCamMove:Bool = (Math.abs(nextPanX - _stageCamPanX) >= 4.0 || Math.abs(nextPanY - _stageCamPanY) >= 4.0 || Math.abs(nextZoomMult - _stageCamZoomMult) >= 0.015);
+			var movedCam:Bool = (Math.abs(nextPanX - _stageCamPanX) >= 0.1 || Math.abs(nextPanY - _stageCamPanY) >= 0.1 || Math.abs(nextZoomMult - _stageCamZoomMult) >= 0.002);
 			_stageCamPanX = nextPanX;
 			_stageCamPanY = nextPanY;
 			_stageCamZoomMult = nextZoomMult;
 			camStage.zoom = _stageCamBaseZoom * _stageCamZoomMult;
 			camStage.scroll.set(_stageCamBaseX + _stageCamPanX, _stageCamBaseY + _stageCamPanY);
 			shiftActorOverlaysAfterCameraChange(prevHeads);
-			if (bigCamMove)
+			if (movedCam)
 			{
 				_blurDirty = true;
-				_blurSettleTimer = 0.22; // wait until pan/zoom settles before one clean blur refresh (flat 144 FPS while moving!)
+				_blurForceCapture = true;
+				_blurSettleTimer = 0.20; // wait until pan/zoom settles before one clean blur refresh (flat 144 FPS while moving!)
 			}
 		}
 		if (_blurSettleTimer > 0.0) _blurSettleTimer -= elapsed;
 		if (_blurCooldown > 0.0) _blurCooldown -= elapsed;
 		if (_blurDirty && _blurSettleTimer <= 0.0 && _blurCooldown <= 0.0)
 		{
+			var forceCap = _blurForceCapture;
 			_blurDirty = false;
-			_blurCooldown = 0.35;
-			refreshAllNameplateFrostedGlass();
+			_blurForceCapture = false;
+			_blurCooldown = 0.28;
+			refreshAllNameplateFrostedGlass(forceCap);
 		}
 	}
 
@@ -15098,10 +15316,10 @@ function spawnIsolatedLobbyChar(
 				if (actor.dlBarBg != null) { actor.dlBarBg.x += dSx; actor.dlBarBg.y += dSy; }
 				if (actor.dlBarFill != null) { actor.dlBarFill.x += dSx; actor.dlBarFill.y += dSy; }
 				if (actor.dlBarTxt != null) { actor.dlBarTxt.x += dSx; actor.dlBarTxt.y += dSy; }
-				if (Math.abs(dSx) >= 4.0 || Math.abs(dSy) >= 4.0)
+				if (Math.abs(dSx) >= 0.1 || Math.abs(dSy) >= 0.1)
 				{
 					_blurDirty = true;
-					_blurSettleTimer = 0.22;
+					_blurSettleTimer = 0.20;
 				}
 			}
 		}
@@ -15886,6 +16104,8 @@ function spawnIsolatedLobbyChar(
 		_pendingSpawnQueue = [];
 		clearPendingStageUploadQueue();
 		_chatBubbles.clear();
+		for (actor in stageActors)
+			if (actor != null && actor.plateBg != null) disposeActorPlateSprite(actor.plateBg);
 		if (_lobbyBlurBackdrop != null) { try { _lobbyBlurBackdrop.dispose(); } catch (_:Dynamic) {} _lobbyBlurBackdrop = null; }
 		_cardZoomScales.clear();
 		#if sys

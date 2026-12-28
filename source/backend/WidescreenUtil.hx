@@ -271,7 +271,9 @@ class WidescreenUtil
 
 		if (blurGraphic == null)
 		{
-			var blurredBmp = buildPyramidBlurBitmap(sourceGraphic.bitmap);
+			var srcRes = objects.VSliceSustainTrail.resolveReadableBitmap(sourceGraphic);
+			var blurredBmp = (srcRes.bmp != null) ? buildPyramidBlurBitmap(srcRes.bmp) : null;
+			if (srcRes.owned && srcRes.bmp != null) try { srcRes.bmp.dispose(); } catch (_:Dynamic) {}
 			if (blurredBmp == null)
 				return null;
 			blurGraphic = FlxG.bitmap.add(blurredBmp, false, key);
@@ -303,7 +305,7 @@ class WidescreenUtil
 			if (ClientPrefs.data == null || ClientPrefs.data.shaders)
 			{
 				var glassShader = new AmbientGlassShader();
-				applyCoverShaderParams(glassShader, FlxG.width, FlxG.height, 0.0, 1.0, 0.044, 1.44, 0.62);
+				applyCoverShaderParams(glassShader, FlxG.width, FlxG.height, 0.0, 1.0, 0.0, 1.44, 0.62);
 				spr.shader = glassShader;
 			}
 			return spr;
@@ -623,6 +625,7 @@ class FullscreenEdgeMirrors
 	var promotedVignettes:Map<FlxSprite, Bool> = new Map();
 	var vignetteGraphicCache:Map<String, Bool> = new Map();
 	var artworkBitmapCache:Map<String, Bool> = new Map();
+	var solidGraphicCache:Map<String, Bool> = new Map();
 	var sideEdgeCache:Map<String, Int> = new Map();
 	var cachedAmbientBlurs:Map<String, BitmapData> = new Map();
 	var cachedStrips:Map<String, {left:FlxGraphic, right:FlxGraphic}> = new Map();
@@ -630,6 +633,10 @@ class FullscreenEdgeMirrors
 	var _activeSprites:Map<FlxSprite, Bool> = new Map();
 	var _activeVideos:Map<FlxSprite, Bool> = new Map();
 	var _centeredGameVideos:Map<FlxSprite, Bool> = new Map();
+	var _expandedGameOverlays:Map<FlxSprite, Bool> = new Map();
+	var gameArtPairs:Map<FlxSprite, EdgePair> = new Map();
+	var ownedGameWings:Map<FlxBasic, Bool> = new Map();
+	var _activeGameArt:Map<FlxSprite, Bool> = new Map();
 	var camGameVideoSceneLatched:Bool = false;
 	var gameCenteredByVideo:Bool = false;
 	var centeredGameCamRef:FlxCamera = null;
@@ -686,7 +693,7 @@ class FullscreenEdgeMirrors
 			if (list == null) return;
 			for (member in list)
 			{
-				if (member == null || !member.exists || ignoredObjects.exists(member))
+				if (member == null || !member.exists || ignoredObjects.exists(member) || ownedGameWings.exists(member))
 					continue;
 
 				#if (hxvlc || VIDEOS_ALLOWED)
@@ -929,10 +936,11 @@ class FullscreenEdgeMirrors
 		var hasCamGameVideo = false;
 		var hasCamGameBackdrop = false;
 		var soloCamGameVideos:Array<FlxSprite> = [];
+		var gameOverlayCandidates:Array<FlxSprite> = [];
 
 		for (m in members)
 		{
-			if (m == null || !m.exists || ignoredObjects.exists(m) || !Std.isOfType(m, FlxSprite))
+			if (m == null || !m.exists || ignoredObjects.exists(m) || ownedGameWings.exists(m) || !Std.isOfType(m, FlxSprite))
 				continue;
 			var s:FlxSprite = cast m;
 			var scams = (s._cameras != null && s._cameras.length > 0)
@@ -961,6 +969,8 @@ class FullscreenEdgeMirrors
 			{
 				if (s.visible && sw >= 1200 && sw <= WidescreenUtil.BASE_WIDTH + 16 && sh >= 680 && s.x >= -16 && s.x <= 16)
 					hasCamGameBackdrop = true;
+				if (!Std.isOfType(s, flixel.addons.display.FlxBackdrop) && !Std.isOfType(s, backend.VSliceModCompat.VSliceSprite))
+					gameOverlayCandidates.push(s);
 			}
 		}
 
@@ -982,6 +992,8 @@ class FullscreenEdgeMirrors
 					_centeredGameVideos.remove(v);
 				}
 			}
+			_activeGameArt.clear();
+			cleanupInactiveGameArt(_activeGameArt);
 			return;
 		}
 
@@ -1005,6 +1017,113 @@ class FullscreenEdgeMirrors
 				}
 			}
 		}
+
+		// general 16:9 fixed camGame overlays/backdrops on ultrawide viewports (Psych, V-Slice, and CNE):
+		// - uniform solid covers and transparent-center vignettes stretch cleanly across full width
+		// - non-solid 16:9 artwork centers horizontally and receives z-ordered blurred ambient side wings
+		_activeGameArt.clear();
+		var ps:flixel.FlxState = states.PlayState.instance;
+		var cz:Float = (targetGameCam.zoom > 0.25 && targetGameCam.zoom < 1.0) ? targetGameCam.zoom : 1.0;
+		var halfSpanX:Float = (FlxG.width * 0.5 + 2.0) / cz;
+		var wantFullLeft:Float = FlxG.width * 0.5 - halfSpanX;
+		var wantFullW:Float = halfSpanX * 2.0;
+		var halfSpanY:Float = (FlxG.height * 0.5 + 2.0) / cz;
+		var wantFullTop:Float = FlxG.height * 0.5 - halfSpanY;
+		var wantFullH:Float = halfSpanY * 2.0;
+
+		for (s in gameOverlayCandidates)
+		{
+			if (!s.visible || s.alpha <= 0.005 || s.graphic == null || s.graphic.bitmap == null || s.frameWidth <= 0 || s.frameHeight <= 0)
+				continue;
+			if (s.frames != null && s.frames.frames.length > 1)
+				continue;
+
+			var visW:Float = s.frameWidth * Math.abs(s.scale.x);
+			var visH:Float = s.frameHeight * Math.abs(s.scale.y);
+			var visLeft:Float = s.x - s.offset.x + s.origin.x * (1.0 - s.scale.x);
+			var visTop:Float = s.y - s.offset.y + s.origin.y * (1.0 - s.scale.y);
+			var isTrackedArt:Bool = gameArtPairs.exists(s);
+			var isExpanded:Bool = _expandedGameOverlays.exists(s);
+
+			if (!isExpanded)
+			{
+				if (visW < 1200 || visW > WidescreenUtil.BASE_WIDTH + 16 || visH < 680 || visTop < -24 || visTop > 24)
+					continue;
+				var nearLeft:Bool = (visLeft >= -16 && visLeft <= 16);
+				var nearCenter:Bool = (Math.abs(visLeft - offsetX) <= 24);
+				if (!nearLeft && !nearCenter && !isTrackedArt)
+					continue;
+			}
+			else if (visH < 680 || visTop < -halfSpanY - 24 || visTop > 24)
+			{
+				continue;
+			}
+
+			if (isUniformSolidGraphic(s))
+			{
+				if (visLeft > wantFullLeft + 1.0 || (visLeft + visW) < (wantFullLeft + wantFullW - 1.0))
+				{
+					var nsx:Float = wantFullW / s.frameWidth;
+					if (s.scale.x < 0) nsx = -nsx;
+					s.scale.x = nsx;
+					s.x = wantFullLeft + s.offset.x - s.origin.x * (1.0 - s.scale.x);
+					s.width = Math.abs(s.scale.x) * s.frameWidth;
+				}
+				if (cz < 1.0 && (visTop > wantFullTop + 1.0 || (visTop + visH) < (wantFullTop + wantFullH - 1.0)))
+				{
+					var nsy:Float = wantFullH / s.frameHeight;
+					if (s.scale.y < 0) nsy = -nsy;
+					s.scale.y = nsy;
+					s.y = wantFullTop + s.offset.y - s.origin.y * (1.0 - s.scale.y);
+					s.height = Math.abs(s.scale.y) * s.frameHeight;
+				}
+				_expandedGameOverlays.set(s, true);
+				continue;
+			}
+
+			if (isVignetteOverlaySprite(s))
+			{
+				if (visLeft > wantFullLeft + 1.0 || (visLeft + visW) < (wantFullLeft + wantFullW - 1.0))
+				{
+					var vsx:Float = wantFullW / s.frameWidth;
+					if (s.scale.x < 0) vsx = -vsx;
+					s.scale.x = vsx;
+					s.x = wantFullLeft + s.offset.x - s.origin.x * (1.0 - s.scale.x);
+					s.width = Math.abs(s.scale.x) * s.frameWidth;
+				}
+				_expandedGameOverlays.set(s, true);
+				continue;
+			}
+
+			var edgeKey:String = getGraphicCacheKey(s);
+			var edgeClass:Int = classifySideEdges(edgeKey, s.graphic.bitmap, s.graphic);
+			if (edgeClass == EDGE_NONE)
+				continue;
+
+			if (visLeft >= -16 && visLeft <= 16 && Math.abs(visLeft - offsetX) > 1.0)
+			{
+				s.x += (offsetX - visLeft);
+				visLeft = offsetX;
+			}
+
+			var pair:EdgePair = gameArtPairs.get(s);
+			if (pair == null && ps != null)
+			{
+				var insertIdx:Int = ps.members.indexOf(s);
+				if (insertIdx < 0)
+					continue;
+				pair = createGameArtPair(ps, insertIdx, s, targetGameCam);
+				if (pair != null)
+					gameArtPairs.set(s, pair);
+			}
+			if (pair != null)
+			{
+				_activeGameArt.set(s, true);
+				updateGameArtPair(pair, targetGameCam, visLeft, visTop, visW, visH, edgeKey, edgeClass);
+			}
+		}
+
+		cleanupInactiveGameArt(_activeGameArt);
 	}
 
 	var _activeShadersScratch:Map<ErrorHandledRuntimeShader, Bool> = new Map();
@@ -1781,6 +1900,298 @@ class FullscreenEdgeMirrors
 		};
 	}
 
+	function isUniformSolidGraphic(spr:FlxSprite):Bool
+	{
+		if (spr == null || spr.graphic == null)
+			return false;
+		var key:String = getGraphicCacheKey(spr);
+		if (solidGraphicCache.exists(key))
+			return solidGraphicCache.get(key);
+
+		var bmp = spr.graphic.bitmap;
+		var ownedBmp = false;
+		if (bmp == null || bmp.image == null || bmp.image.data == null)
+		{
+			var resolved = objects.VSliceSustainTrail.resolveReadableBitmap(spr.graphic);
+			bmp = resolved.bmp;
+			ownedBmp = resolved.owned;
+		}
+		if (bmp == null || bmp.width <= 0 || bmp.height <= 0 || bmp.image == null || bmp.image.data == null)
+		{
+			if (ownedBmp && bmp != null) try { bmp.dispose(); } catch (_:Dynamic) {}
+			return false;
+		}
+
+		var solid = true;
+		try
+		{
+			var w:Int = bmp.width;
+			var h:Int = bmp.height;
+			var p0:Int = bmp.getPixel32(0, 0);
+			var a0:Int = (p0 >>> 24) & 0xFF;
+			var r0:Int = (p0 >> 16) & 0xFF;
+			var g0:Int = (p0 >> 8) & 0xFF;
+			var b0:Int = p0 & 0xFF;
+			if (a0 < 24)
+			{
+				solid = false;
+			}
+			else if (w <= 4 && h <= 4)
+			{
+				for (py in 0...h)
+				{
+					for (px in 0...w)
+					{
+						var p:Int = bmp.getPixel32(px, py);
+						if (Math.abs(((p >>> 24) & 0xFF) - a0) > 4
+							|| Math.abs(((p >> 16) & 0xFF) - r0) + Math.abs(((p >> 8) & 0xFF) - g0) + Math.abs((p & 0xFF) - b0) > 4)
+						{
+							solid = false;
+							break;
+						}
+					}
+					if (!solid) break;
+				}
+			}
+			else
+			{
+				var xs:Array<Float> = [0.04, 0.25, 0.50, 0.75, 0.96];
+				var ys:Array<Float> = [0.08, 0.50, 0.92];
+				for (yf in ys)
+				{
+					for (xf in xs)
+					{
+						var p:Int = bmp.getPixel32(Std.int(w * xf), Std.int(h * yf));
+						if (Math.abs(((p >>> 24) & 0xFF) - a0) > 4
+							|| Math.abs(((p >> 16) & 0xFF) - r0) + Math.abs(((p >> 8) & 0xFF) - g0) + Math.abs((p & 0xFF) - b0) > 4)
+						{
+							solid = false;
+							break;
+						}
+					}
+					if (!solid) break;
+				}
+			}
+		}
+		catch (_:Dynamic)
+		{
+			solid = false;
+		}
+		if (ownedBmp && bmp != null) try { bmp.dispose(); } catch (_:Dynamic) {}
+
+		solidGraphicCache.set(key, solid);
+		return solid;
+	}
+
+	function createGameArtPair(state:flixel.FlxState, insertIdx:Int, spr:FlxSprite, cam:FlxCamera):EdgePair
+	{
+		var lf = new FlxSprite().makeGraphic(1, 1, FlxColor.BLACK);
+		var rf = new FlxSprite().makeGraphic(1, 1, FlxColor.BLACK);
+		var lw = new FlxSprite();
+		var rw = new FlxSprite();
+		var useShaders:Bool = (ClientPrefs.data == null || ClientPrefs.data.shaders);
+		var ls = useShaders ? new AmbientGlassShader() : null;
+		var rs = useShaders ? new AmbientGlassShader() : null;
+
+		var idx:Int = insertIdx;
+		for (s in [lf, rf, lw, rw])
+		{
+			s.scrollFactor.set(0, 0);
+			s.cameras = [cam];
+			s.visible = false;
+			ownedGameWings.set(s, true);
+			state.insert(idx, s);
+			idx++;
+		}
+		return {
+			src: spr,
+			targetEdgeCam: cam,
+			leftFloor: lf,
+			rightFloor: rf,
+			leftWing: lw,
+			rightWing: rw,
+			leftShader: ls,
+			rightShader: rs,
+			lastGraphicKey: null,
+			isAmbientArt: false
+		};
+	}
+
+	function updateGameArtPair(pair:EdgePair, cam:FlxCamera, visLeft:Float, visTop:Float, visW:Float, visH:Float, key:String, edgeClass:Int)
+	{
+		var src = pair.src;
+		var lf = pair.leftFloor;
+		var rf = pair.rightFloor;
+		var lw = pair.leftWing;
+		var rw = pair.rightWing;
+
+		if (pair.targetEdgeCam != cam)
+		{
+			pair.targetEdgeCam = cam;
+			for (s in [lf, rf, lw, rw])
+				s.cameras = [cam];
+		}
+
+		var cz:Float = (cam.zoom > 0.25 && cam.zoom < 1.0) ? cam.zoom : 1.0;
+		var pad:Float = (cz < 1.0) ? ((FlxG.width * 0.5 + 64.0) / cz - FlxG.width * 0.5) : 64.0;
+		var effLeftW:Float = Math.max(0.0, visLeft);
+		var effRightX:Float = visLeft + visW;
+		var effRightW:Float = Math.max(0.0, FlxG.width - effRightX);
+
+		var wantAmbientArt = (edgeClass == EDGE_SOLID && visH >= 420 && isRichArtworkBitmap(key, src.graphic.bitmap, src.graphic));
+		var modeKey:String = key + (wantAmbientArt ? '#ambient' : '#strip');
+
+		if (pair.lastGraphicKey != modeKey)
+		{
+			pair.isAmbientArt = wantAmbientArt;
+			if (wantAmbientArt)
+			{
+				var blurBmp = getOrCreateAmbientBlur(key, src.graphic.bitmap, src.graphic);
+				if (blurBmp != null)
+				{
+					lw.loadGraphic(blurBmp);
+					rw.loadGraphic(blurBmp);
+					lw.shader = pair.leftShader;
+					rw.shader = pair.rightShader;
+					pair.lastGraphicKey = modeKey;
+				}
+				else
+				{
+					pair.isAmbientArt = false;
+				}
+			}
+			if (!pair.isAmbientArt)
+			{
+				var strips = getOrCreateStrips(key, src.graphic.bitmap, src.graphic);
+				if (strips == null)
+				{
+					lf.visible = false;
+					rf.visible = false;
+					lw.visible = false;
+					rw.visible = false;
+					return;
+				}
+				lw.loadGraphic(strips.left);
+				rw.loadGraphic(strips.right);
+				lw.shader = null;
+				rw.shader = null;
+				pair.lastGraphicKey = modeKey;
+			}
+		}
+
+		if (visH <= 0 || lw.frameHeight <= 0 || rw.frameHeight <= 0 || (effLeftW <= 0.5 && effRightW <= 0.5))
+		{
+			lf.visible = false;
+			rf.visible = false;
+			lw.visible = false;
+			rw.visible = false;
+			return;
+		}
+
+		if (pair.isAmbientArt)
+		{
+			var leftMarginFrac = Math.max(0.03, Math.min(0.45, effLeftW / FlxG.width));
+			var rightMarginFrac = Math.max(0.03, Math.min(0.45, effRightW / FlxG.width));
+			var bw:Float = src.graphic.width;
+			var bh:Float = src.graphic.height;
+			var seam:Float = 2.0;
+
+			lf.visible = effLeftW > 0.5;
+			lw.visible = effLeftW > 0.5;
+			if (lw.visible)
+			{
+				placeStretchedSprite(lf, -pad, visTop - pad, effLeftW + pad + seam, visH + pad * 2);
+				lf.alpha = src.alpha;
+
+				placeStretchedSprite(lw, -pad, visTop, effLeftW + pad + seam, visH);
+				lw.alpha = src.alpha;
+				lw.color = src.color;
+				lw.blend = src.blend;
+				lw.antialiasing = true;
+				if (pair.leftShader != null)
+					WidescreenUtil.applyCoverShaderParams(pair.leftShader, bw, bh, 0.0, leftMarginFrac, 0.0, 1.45, 0.62);
+			}
+
+			rf.visible = effRightW > 0.5;
+			rw.visible = effRightW > 0.5;
+			if (rw.visible)
+			{
+				placeStretchedSprite(rf, effRightX - seam, visTop - pad, effRightW + pad + seam, visH + pad * 2);
+				rf.alpha = src.alpha;
+
+				placeStretchedSprite(rw, effRightX - seam, visTop, effRightW + pad + seam, visH);
+				rw.alpha = src.alpha;
+				rw.color = src.color;
+				rw.blend = src.blend;
+				rw.antialiasing = true;
+				if (pair.rightShader != null)
+					WidescreenUtil.applyCoverShaderParams(pair.rightShader, bw, bh, 1.0 - rightMarginFrac, 1.0, 0.0, 1.45, 0.62);
+			}
+		}
+		else
+		{
+			lf.visible = false;
+			rf.visible = false;
+			var seam:Float = (edgeClass == EDGE_SOLID && src.alpha >= 0.99) ? 2.0 : 0.0;
+			lw.visible = effLeftW > 0.5;
+			if (lw.visible)
+			{
+				placeStretchedSprite(lw, -pad, visTop, effLeftW + pad + seam, visH);
+				lw.alpha = src.alpha;
+				lw.color = src.color;
+				lw.blend = src.blend;
+				lw.antialiasing = src.antialiasing;
+			}
+			rw.visible = effRightW > 0.5;
+			if (rw.visible)
+			{
+				placeStretchedSprite(rw, effRightX - seam, visTop, effRightW + pad + seam, visH);
+				rw.alpha = src.alpha;
+				rw.color = src.color;
+				rw.blend = src.blend;
+				rw.antialiasing = src.antialiasing;
+			}
+		}
+	}
+
+	function cleanupInactiveGameArt(activeMap:Map<FlxSprite, Bool>)
+	{
+		var toRemove:Array<FlxSprite> = null;
+		for (spr => pair in gameArtPairs)
+		{
+			if (!activeMap.exists(spr))
+			{
+				pair.leftFloor.visible = false;
+				pair.rightFloor.visible = false;
+				pair.leftWing.visible = false;
+				pair.rightWing.visible = false;
+				if (spr == null || !spr.exists)
+				{
+					if (toRemove == null) toRemove = [];
+					toRemove.push(spr);
+				}
+			}
+		}
+		if (toRemove != null)
+		{
+			var ps:flixel.FlxState = states.PlayState.instance;
+			for (spr in toRemove)
+			{
+				var pair = gameArtPairs.get(spr);
+				if (pair != null)
+				{
+					for (w in [pair.leftFloor, pair.rightFloor, pair.leftWing, pair.rightWing])
+					{
+						ownedGameWings.remove(w);
+						if (ps != null) ps.remove(w, true);
+						w.destroy();
+					}
+					gameArtPairs.remove(spr);
+				}
+			}
+		}
+	}
+
 	function isRichArtworkBitmap(key:String, bmp:BitmapData, ?gfx:FlxGraphic):Bool
 	{
 		if (artworkBitmapCache.exists(key))
@@ -2266,9 +2677,24 @@ class FullscreenEdgeMirrors
 			fpair.rightWing.destroy();
 		}
 		filterPairs.clear();
+		var ps:flixel.FlxState = states.PlayState.instance;
+		for (gpair in gameArtPairs)
+		{
+			for (w in [gpair.leftFloor, gpair.rightFloor, gpair.leftWing, gpair.rightWing])
+			{
+				ownedGameWings.remove(w);
+				if (ps != null) ps.remove(w, true);
+				w.destroy();
+			}
+		}
+		gameArtPairs.clear();
+		ownedGameWings.clear();
+		_activeGameArt.clear();
+		_expandedGameOverlays.clear();
 		promotedVignettes.clear();
 		vignetteGraphicCache.clear();
 		artworkBitmapCache.clear();
+		solidGraphicCache.clear();
 		sideEdgeCache.clear();
 		for (bmp in cachedAmbientBlurs)
 		{

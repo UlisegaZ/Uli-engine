@@ -409,7 +409,7 @@ class OnlineUiKit
 			if (spr == null || spr.alpha <= 0.02) continue;
 			if (spr.cameras != null && spr.cameras.length > 0 && spr.cameras.indexOf(cam) == -1) continue;
 			var bmp:BitmapData = (spr.graphic != null && spr.graphic.bitmap != null) ? spr.graphic.bitmap : null;
-			if (bmp == null || bmp.width <= 0 || bmp.height <= 0) continue;
+			if (bmp == null || !bmp.readable || bmp.image == null || bmp.width <= 0 || bmp.height <= 0) continue;
 
 			var sfX:Float = spr.scrollFactor != null ? spr.scrollFactor.x : 1.0;
 			var sfY:Float = spr.scrollFactor != null ? spr.scrollFactor.y : 1.0;
@@ -673,7 +673,7 @@ class OnlineUiKit
 			}
 		}
 
-		var out:BitmapData = (dstBmp != null && dstBmp.width == w && dstBmp.height == h)
+		var out:BitmapData = (dstBmp != null && dstBmp.readable && dstBmp.image != null && dstBmp.width == w && dstBmp.height == h)
 			? dstBmp
 			: new BitmapData(w, h, false, 0xFF000000);
 		out.lock();
@@ -699,10 +699,14 @@ class OnlineUiKit
 		}
 		out.unlock();
 		#if (lime && openfl)
-		if (out == dstBmp && out.image != null)
+		if (out == dstBmp)
 		{
-			out.image.dirty = true;
-			out.image.version++;
+			@:privateAccess out.__surface = null;
+			if (out.image != null)
+			{
+				out.image.dirty = true;
+				out.image.version++;
+			}
 		}
 		#end
 		return out;
@@ -728,11 +732,15 @@ class OnlineUiKit
 	):BitmapData
 	{
 		if (w <= 2 || h <= 2) return (dstBmp != null) ? dstBmp : new BitmapData(2, 2, true, 0x00000000);
-		var bmp:BitmapData = (dstBmp != null && dstBmp.width == w && dstBmp.height == h)
+		var reuseDst:Bool = (dstBmp != null && dstBmp.readable && dstBmp.image != null && dstBmp.width == w && dstBmp.height == h);
+		var bmp:BitmapData = reuseDst
 			? dstBmp
 			: new BitmapData(w, h, true, 0x00000000);
-		if (bmp == dstBmp)
+		if (reuseDst)
+		{
 			bmp.fillRect(bmp.rect, 0x00000000);
+			@:privateAccess bmp.__surface = null;
+		}
 		var rr = Math.min(radius, Math.min(w, h) * 0.5);
 		var halfB = borderWidth * 0.5;
 		var rw = Math.max(1.0, w - borderWidth);
@@ -767,25 +775,79 @@ class OnlineUiKit
 		MiuixUI.drawSquircleRect(g, halfB, halfB, rw, rh, rr);
 		g.endFill();
 
-		// 3. Soft vertical HyperOS glass sheen gradient (top-lit depth)
+		// 3. Multi-stop Liquid Crystal dome sheen gradient (top highlight -> mid fade -> subtle bottom bounce)
 		if (sheenAlpha > 0.005)
 		{
 			var gm = new Matrix();
 			gm.createGradientBox(w, h, Math.PI * 0.5, 0, 0);
-			g.beginGradientFill(GradientType.LINEAR, [0xFFFFFF, 0xFFFFFF, 0x000000], [sheenAlpha, sheenAlpha * 0.16, 0.08], [0, 120, 255], gm);
+			var topA = Math.min(0.42, sheenAlpha * (isDarkMode ? 1.18 : 1.55));
+			var midA = topA * 0.24;
+			var botA = topA * 0.26;
+			g.beginGradientFill(GradientType.LINEAR, [0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF], [topA, midA, 0.0, botA], [0, 86, 174, 255], gm);
 			MiuixUI.drawSquircleRect(g, halfB, halfB, rw, rh, rr);
 			g.endFill();
 		}
 
-		// 4. Crisp specular hairline border
+		// 4. Liquid Crystal 3-layer rim (inner meniscus glare + 5-stop diagonal Fresnel specular + crisp outer lip)
 		if (borderWidth > 0 && borderCol != 0)
 		{
 			var ba = ((borderCol >>> 24) & 0xFF) / 255.0;
-			g.lineStyle(borderWidth, borderCol & 0xFFFFFF, ba);
-			MiuixUI.drawSquircleRect(g, halfB, halfB, rw, rh, rr);
+			var diagMat = new Matrix();
+			diagMat.createGradientBox(w, h, Math.PI * 0.25, 0, 0);
+
+			// 4a. Soft inner meniscus glare ring (inset 2.2px)
+			if (w > 18 && h > 18)
+			{
+				var menInset = 2.2;
+				var menW = Math.max(1.0, w - menInset * 2.0);
+				var menH = Math.max(1.0, h - menInset * 2.0);
+				var menR = Math.max(1.0, rr - menInset);
+				g.lineStyle(2.0);
+				g.lineGradientStyle(
+					GradientType.LINEAR,
+					[0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF],
+					isDarkMode
+						? [0.18 * ba, 0.035 * ba, 0.0, 0.035 * ba, 0.13 * ba]
+						: [0.28 * ba, 0.055 * ba, 0.0, 0.045 * ba, 0.17 * ba],
+					[0, 61, 128, 189, 255],
+					diagMat
+				);
+				MiuixUI.drawSquircleRect(g, menInset, menInset, menW, menH, menR);
+			}
+
+			// 4b. Crisp diagonal 5-stop Fresnel specular rim (WaEnhancer CrystalSurfaceDrawable)
+			var rimInset = Math.max(0.95, halfB);
+			var rimW = Math.max(1.0, w - rimInset * 2.0);
+			var rimH = Math.max(1.0, h - rimInset * 2.0);
+			var rimR = Math.max(1.0, rr - rimInset);
+			var rgbRim = borderCol & 0xFFFFFF;
+			var rimColor = (rgbRim == 0xFFFFFF) ? 0xFFFFFF : rgbRim;
+			var rimBoost = Math.max(0.45, Math.min(1.0, ba * 1.45));
+			g.lineStyle(Math.max(1.15, borderWidth));
+			g.lineGradientStyle(
+				GradientType.LINEAR,
+				[rimColor, rimColor, rimColor, rimColor, rimColor],
+				isDarkMode
+					? [0.84 * rimBoost, 0.28 * rimBoost, 0.07 * rimBoost, 0.23 * rimBoost, 0.62 * rimBoost]
+					: [0.95 * rimBoost, 0.42 * rimBoost, 0.12 * rimBoost, 0.31 * rimBoost, 0.74 * rimBoost],
+				[0, 59, 128, 189, 255],
+				diagMat
+			);
+			MiuixUI.drawSquircleRect(g, rimInset, rimInset, rimW, rimH, rimR);
+
+			// 4c. Subtle dark outer lip for optical depth separation
+			g.lineStyle(0.9, 0x000000, isDarkMode ? 0.30 : 0.10);
+			MiuixUI.drawSquircleRect(g, 0.45, 0.45, Math.max(1.0, w - 0.9), Math.max(1.0, h - 0.9), rr);
 		}
 
 		bmp.draw(sh, null, null, null, null, true);
+		#if (lime && openfl)
+		if (reuseDst && bmp.image != null)
+		{
+			bmp.image.dirty = true;
+			bmp.image.version++;
+		}
+		#end
 		return bmp;
 	}
 

@@ -314,6 +314,24 @@ class Main extends Sprite
 		} catch (_:Dynamic) {
 			Sys.setCwd(lime.system.System.applicationStorageDirectory);
 		}
+		var _lastMemTrimCheck:Float = 0.0;
+		addEventListener(Event.ENTER_FRAME, function(_) {
+			var nowT:Float = haxe.Timer.stamp();
+			if ((nowT - _lastMemTrimCheck) < 1.0) return;
+			_lastMemTrimCheck = nowT;
+			if (!mobile.StorageUtil.consumeLowMemoryTrim()) return;
+			online.OnlineUiKit.clearCache();
+			if (flixel.FlxG.state != null && !Std.isOfType(flixel.FlxG.state, states.FreeplayState))
+				states.FreeplayState.clearStaticGfxCache();
+			#if cpp
+			if (states.PlayState.instance == null)
+			{
+				cpp.vm.Gc.run(true);
+				cpp.vm.Gc.compact();
+				backend.Native.trimProcessMemory();
+			}
+			#end
+		});
 		#elseif ios
 		Sys.setCwd(lime.system.System.applicationStorageDirectory);
 		#end
@@ -871,6 +889,7 @@ class Main extends Sprite
 class UliFlxGame extends FlxGame
 {
 	static var _handlingFatal:Bool = false;
+	static var _lastAutoSqStamp:Float = -1.0;
 
 	override function create(_)
 	{
@@ -902,9 +921,13 @@ class UliFlxGame extends FlxGame
 		}
 	}
 
-	#if CRASH_HANDLER
 	override function onEnterFrame(_)
 	{
+		var nowSq:Float = haxe.Timer.stamp();
+		if (_lastAutoSqStamp > 0.0)
+			backend.ClientPrefs.updateAutoShaderQuality(nowSq - _lastAutoSqStamp);
+		_lastAutoSqStamp = nowSq;
+		#if CRASH_HANDLER
 		try
 		{
 			backend.Paths.updateTextureStreaming(FlxG.elapsed);
@@ -921,6 +944,9 @@ class UliFlxGame extends FlxGame
 				Main.reportFatalError(err, 'Game Loop');
 			}
 		}
+		#else
+		backend.Paths.updateTextureStreaming(FlxG.elapsed);
+		super.onEnterFrame(_);
+		#end
 	}
-	#end
 }

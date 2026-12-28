@@ -6926,7 +6926,7 @@ class VSliceModCompat
 		var vsliceEvtTypeReg = ~/:\s*(?:UpdateScriptEvent|HitNoteScriptEvent|SongTimeScriptEvent|CountdownScriptEvent|PauseScriptEvent|SongLoadScriptEvent|SongRetryEvent|SubStateScriptEvent|StateChangeScriptEvent|DialogueScriptEvent|NoteScriptEvent|HoldNoteScriptEvent|GhostMissNoteScriptEvent|SongEventScriptEvent|ScriptEvent|NoteKindParam|Array<NoteKindParam>)/g;
 		var defaultParamReg = ~/([(,]\s*)([A-Za-z_][A-Za-z0-9_]*\s*(?::\s*[^=,)]+)?\s*=)/g;
 		var inCountdownStepFunc = false;
-		var eventFuncs:Array<String> = ['onCreate', 'onBeatHit', 'onStepHit', 'onSongLoaded', 'onCountdownStart', 'onCountdownStep', 'onCountdownEnd', 'onSongStart', 'onResume', 'onSongRetry', 'onPause', 'onDestroy', 'onGameOver', 'onSongEnd', 'onNoteHit', 'onSongEvent', 'onUpdate'];
+		var eventFuncs:Array<String> = ['onCreate', 'onCreatePost', 'onBeatHit', 'onStepHit', 'onSongLoaded', 'onCountdownStart', 'onCountdownStarted', 'onCountdownStep', 'onCountdownEnd', 'onSongStart', 'onResume', 'onSongRetry', 'onPause', 'onDestroy', 'onGameOver', 'onSongEnd', 'onNoteHit', 'onSongEvent', 'onSubStateOpen', 'onSubStateClose', 'onUpdate'];
 
 		for (lineIdx in 0...lines.length)
 		{
@@ -11627,6 +11627,8 @@ class VSliceDropShadowShader extends flixel.system.FlxAssets.FlxShader
 		vec4 createDropShadowEx(vec2 uv, vec2 ratio, vec2 size)
 		{
 			vec4 color4 = texture2D(bitmap, uv);
+			if (color4.a <= 0.001)
+				return vec4(0.0);
 
 			#ifdef HAS_DERIVATIVES
 				vec2 px = max(ratio, fwidth(uv));
@@ -11648,7 +11650,8 @@ class VSliceDropShadowShader extends flixel.system.FlxAssets.FlxShader
 				uv.y - (dist * angSin * ratio.y)
 			);
 
-			if (checked.x > uFrameBounds.x &&
+			if (str > 0.0 &&
+				checked.x > uFrameBounds.x &&
 				checked.y > uFrameBounds.y &&
 				checked.x < uFrameBounds.z &&
 				checked.y < uFrameBounds.w)
@@ -15328,5 +15331,97 @@ class VSliceStickerSubState extends flixel.FlxSubState
 			backend.MusicBeatState.switchState(new states.StoryMenuState());
 		else
 			backend.MusicBeatState.switchState(new states.FreeplayState());
+	}
+}
+
+@:keep
+class VSliceLevelRegistry
+{
+	static var _cacheModKey:String = null;
+	static var _entries:Map<String, Dynamic> = new Map();
+
+	static function ensureLoaded():Void
+	{
+		var key:String = (Mods.currentModDirectory != null ? Mods.currentModDirectory.trim() : '')
+			+ '|' + (VSliceModCompat.activeVoiceTrackOverlayMod != null ? VSliceModCompat.activeVoiceTrackOverlayMod.trim() : '');
+		if (_cacheModKey == key) return;
+		_cacheModKey = key;
+		_entries.clear();
+		#if (MODS_ALLOWED && sys)
+		for (root in VSliceModCompat.getVSliceScriptRoots())
+		{
+			for (sp in ['', 'shared/', 'preload/'])
+			{
+				var dir = root + sp + 'data/levels';
+				if (!FileSystem.exists(dir) || !FileSystem.isDirectory(dir)) continue;
+				try
+				{
+					for (entry in Mods.readSortedDirectory(dir))
+					{
+						var low = entry.toLowerCase();
+						if (!low.endsWith('.json')) continue;
+						var id = entry.substr(0, entry.length - 5);
+						if (id.length == 0 || _entries.exists(id)) continue;
+						var full = dir + '/' + entry;
+						if (FileSystem.isDirectory(full)) continue;
+						try
+						{
+							var raw:Dynamic = haxe.Json.parse(File.getContent(full));
+							if (raw == null) continue;
+							var songsRaw:Dynamic = Reflect.field(raw, 'songs');
+							var songs:Array<String> = [];
+							if (Std.isOfType(songsRaw, Array))
+							{
+								for (s in (cast songsRaw : Array<Dynamic>))
+									if (s != null) songs.push(Std.string(s));
+							}
+							var lvlName:String = (Reflect.field(raw, 'name') != null) ? Std.string(Reflect.field(raw, 'name')) : id;
+							var visVal:Dynamic = Reflect.field(raw, 'visible');
+							var isVis:Bool = (visVal == null) ? true : (visVal != false);
+							_entries.set(id, {
+								id: id,
+								_data: raw,
+								raw: raw,
+								getSongs: function():Array<String> return songs.copy(),
+								getName: function():String return lvlName,
+								isVisible: function():Bool return isVis,
+								getAssetPath: function():String {
+									var ta:Dynamic = Reflect.field(raw, 'titleAsset');
+									return ta != null ? Std.string(ta) : '';
+								}
+							});
+						}
+						catch (_:Dynamic) {}
+					}
+				}
+				catch (_:Dynamic) {}
+			}
+		}
+		#end
+	}
+
+	public static function fetchEntry(?id:String, ?params:Dynamic):Dynamic
+	{
+		if (id == null || id.length == 0 || !VSliceModCompat.isActive()) return null;
+		ensureLoaded();
+		if (_entries.exists(id)) return _entries.get(id);
+		var low = id.toLowerCase();
+		for (k in _entries.keys())
+			if (k.toLowerCase() == low) return _entries.get(k);
+		return null;
+	}
+
+	public static function hasEntry(?id:String):Bool
+	{
+		return fetchEntry(id) != null;
+	}
+
+	public static function listEntryIds():Array<String>
+	{
+		if (!VSliceModCompat.isActive()) return [];
+		ensureLoaded();
+		var out:Array<String> = [];
+		for (k in _entries.keys()) out.push(k);
+		return out;
 	}
 }

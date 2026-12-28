@@ -6,6 +6,7 @@ class GraphicsSettingsSubState extends BaseOptionsMenu
 {
 	var antialiasingOption:Int;
 	var framerateOption:Option = null;
+	var shaderQualityOption:Option = null;
 	var boyfriend:Character = null;
 	public function new()
 	{
@@ -57,7 +58,17 @@ class GraphicsSettingsSubState extends BaseOptionsMenu
 			'shaderQuality',
 			STRING,
 			['High', 'Balanced', 'Low', 'Ultra Low']);
+		option.disabled = ClientPrefs.data.autoShaderQuality;
+		option.displayFormat = ClientPrefs.data.autoShaderQuality ? 'Automatic' : '%v';
 		option.onChange = ClientPrefs.applyShaderQuality;
+		shaderQualityOption = option;
+		addOption(option);
+
+		var option = new Option('Automatic Shader Quality',
+			"Automatically lowers shader resolution during gameplay if FPS drops, and raises it back up when FPS recovers.",
+			'autoShaderQuality',
+			BOOL);
+		option.onChange = onChangeAutoShaderQuality;
 		addOption(option);
 
 		var option = new Option('Render Resolution:',
@@ -121,7 +132,24 @@ class GraphicsSettingsSubState extends BaseOptionsMenu
 		addOption(option);
 
 		super();
+		syncShaderQualityOptionState();
 		insert(1, boyfriend);
+	}
+
+	function syncShaderQualityOptionState()
+	{
+		if (shaderQualityOption == null) return;
+		var autoOn:Bool = ClientPrefs.data.autoShaderQuality;
+		shaderQualityOption.disabled = autoOn;
+		shaderQualityOption.displayFormat = autoOn ? 'Automatic' : '%v';
+		updateTextFrom(shaderQualityOption);
+	}
+
+	function onChangeAutoShaderQuality()
+	{
+		syncShaderQualityOptionState();
+		ClientPrefs.applyShaderQuality();
+		refreshOptionStates();
 	}
 
 	function onChangeAntiAliasing()

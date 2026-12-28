@@ -87,14 +87,17 @@ class LoadingState extends MusicBeatState
 	static var _ldLastCheckTag:String = 'none';
 	static var _cachedMaxTexDim:Int = 0;
 	static var _benchBudgetSec:Float = 0.0;
-	static var _benchChunkBytes:Int = 512 * 1024;
+	static var _benchChunkBytes:Int = 2 * 1024 * 1024;
 	public static var benchAutoExit:Bool = false;
+	public static var benchPxTest:Bool = false;
 	static var _nativeScratchBytes:haxe.io.Bytes = null;
 	static var _nativeScratchView:lime.utils.UInt8Array = null;
 	#if cpp
 	static var requestedNativeBitmaps:Map<String, {ptr:cpp.UInt64, w:Int, h:Int, workerDecodeMs:Float, cneId:String}> = new Map();
 	static var pendingNativeImages:Int = 0;
 	static var activeNativeDecodes:Int = 0;
+	static var _activeUploadBytes:Float = 0.0;
+	static var _androidFreedSinceTrim:Float = 0.0;
 	#end
 
 	static inline function _ldRound1(v:Float):Float
@@ -103,10 +106,7 @@ class LoadingState extends MusicBeatState
 	static inline function getFrameUploadBudgetSec():Float
 	{
 		if (_benchBudgetSec > 0.0) return _benchBudgetSec;
-		var fps:Float = (FlxG.drawFramerate > 0) ? FlxG.drawFramerate : 60.0;
-		if (fps < 30.0) fps = 30.0;
-		if (fps > 240.0) fps = 240.0;
-		return Math.min(0.0035, Math.max(0.0015, (1.0 / fps) * 0.22));
+		return 0.024;
 	}
 
 	static function canUseNativeOffThread(cacheKey:String, cneAssetId:String):Bool
@@ -116,23 +116,23 @@ class LoadingState extends MusicBeatState
 		var cneLow:String = (cneAssetId != null) ? cneAssetId.toLowerCase() : '';
 		if (lowK.contains('icons/') || lowK.contains('spritemap') || cneLow.contains('icons/') || cneLow.contains('game/notes/'))
 			return false;
-		if (cneAssetId == null && ClientPrefs.data != null && ClientPrefs.data.textureStreaming)
-			return false;
 		return true;
 		#else
 		return false;
 		#end
 	}
 
-	static function acquireNativeDecodeSlot(session:Int):Bool
+	static function acquireNativeDecodeSlot(session:Int, isGiant:Bool = false):Bool
 	{
 		#if cpp
 		var maxPending:Int = 1;
-		var maxActive:Int = 2;
+		var maxActive:Int = #if android 1 #else (isGiant ? 1 : 2) #end;
 		while (session == loadSessionId)
 		{
 			mutex.acquire();
-			var ok:Bool = (pendingNativeImages < maxPending && activeNativeDecodes < maxActive);
+			var blockedByGiant:Bool = isGiant && (pendingNativeImages > 0 || activeNativeDecodes > 0 || _activeUploadBytes >= 33554432.0);
+			var blockedByLargeUpload:Bool = #if android (_activeUploadBytes >= 67108864.0 && (pendingNativeImages > 0 || activeNativeDecodes > 0)) #else false #end;
+			var ok:Bool = (!blockedByGiant && !blockedByLargeUpload && pendingNativeImages < maxPending && activeNativeDecodes < maxActive);
 			if (ok) activeNativeDecodes++;
 			mutex.release();
 			if (ok) return true;
@@ -220,9 +220,9 @@ class LoadingState extends MusicBeatState
 		if (cEnv != null && cEnv.trim().length > 0)
 		{
 			var kb:Null<Int> = Std.parseInt(cEnv.trim());
-			_benchChunkBytes = (kb != null && kb >= 128) ? (kb * 1024) : (512 * 1024);
+			_benchChunkBytes = (kb != null && kb >= 128) ? (kb * 1024) : (2 * 1024 * 1024);
 		}
-		else _benchChunkBytes = 512 * 1024;
+		else _benchChunkBytes = 2 * 1024 * 1024;
 		#end
 		if (FlxG.stage != null && FlxG.stage.context3D != null)
 			_cachedMaxTexDim = Paths.getHardwareMaxTextureSize();
@@ -248,6 +248,9 @@ class LoadingState extends MusicBeatState
 		var u = _activeUpload;
 		_activeUpload = null;
 		#if cpp
+		mutex.acquire();
+		_activeUploadBytes = 0.0;
+		mutex.release();
 		if (u.nativePtr != 0)
 		{
 			backend.NativeImageDecode.freePixelsAsync(u.nativePtr);
@@ -335,6 +338,9 @@ class LoadingState extends MusicBeatState
 			ifmt: tex.__internalFormat,
 			errChecked: false
 		};
+		mutex.acquire();
+		_activeUploadBytes = (w : Float) * (h : Float) * 4.0;
+		mutex.release();
 		return true;
 	}
 	#end
@@ -353,9 +359,7 @@ class LoadingState extends MusicBeatState
 		var cneLow:String = (cneAssetId != null) ? cneAssetId.toLowerCase() : '';
 		if (lowK.contains('icons/') || lowK.contains('spritemap') || cneLow.contains('icons/') || cneLow.contains('game/notes/'))
 			return false;
-		if (cneAssetId == null && ClientPrefs.data != null && ClientPrefs.data.textureStreaming)
-			return false;
-		if (cneAssetId == null && ClientPrefs.data != null && !ClientPrefs.data.cacheOnGPU && w * h < 2097152)
+		if (cneAssetId == null && ClientPrefs.data != null && !ClientPrefs.data.cacheOnGPU && !ClientPrefs.data.textureStreaming && w * h < 2097152)
 			return false;
 
 		var maxTex:Int = Paths.getHardwareMaxTextureSize();
@@ -412,6 +416,11 @@ class LoadingState extends MusicBeatState
 			ifmt: tex.__internalFormat,
 			errChecked: false
 		};
+		#if cpp
+		mutex.acquire();
+		_activeUploadBytes = (w : Float) * (h : Float) * 4.0;
+		mutex.release();
+		#end
 		return true;
 	}
 
@@ -603,17 +612,33 @@ class LoadingState extends MusicBeatState
 				decodedCount++;
 				lastLoadedAsset = 'texture $shortName';
 				_activeUpload = null;
+				#if cpp
+				mutex.acquire();
+				_activeUploadBytes = 0.0;
+				mutex.release();
+				#end
 				return true;
 			}
 		}
 
 		// phase 2: finalize GPU-backed BitmapData and register in cache
 		var bmp:BitmapData = null;
+		var uploadedRgbaBytes:Float = (u.w : Float) * (u.h : Float) * 4.0;
+		#if (cpp && android)
+		var shouldTrimNow:Bool = (_androidFreedSinceTrim + uploadedRgbaBytes >= 33554432.0);
+		#end
 		#if cpp
 		var wasNative:Bool = (u.nativePtr != 0);
 		if (wasNative)
 		{
+			#if android
+			if (shouldTrimNow)
+				backend.NativeImageDecode.freePixels(u.nativePtr);
+			else
+				backend.NativeImageDecode.freePixelsAsync(u.nativePtr);
+			#else
 			backend.NativeImageDecode.freePixelsAsync(u.nativePtr);
+			#end
 			u.nativePtr = 0;
 			bmp = createGpuOnlyBitmapData(u.w, u.h, u.tex, u.ctx);
 		}
@@ -637,6 +662,14 @@ class LoadingState extends MusicBeatState
 			}
 			bmp.readable = false;
 		}
+		#if (cpp && android)
+		_androidFreedSinceTrim += uploadedRgbaBytes;
+		if (shouldTrimNow)
+		{
+			_androidFreedSinceTrim = 0.0;
+			backend.Native.trimProcessMemory();
+		}
+		#end
 
 		if (u.cneAssetId != null)
 			backend.CNECompact.CneAssets.cacheExternalBitmap(u.cneAssetId, bmp);
@@ -660,6 +693,11 @@ class LoadingState extends MusicBeatState
 		decodedCount++;
 		lastLoadedAsset = 'texture $shortName';
 		_activeUpload = null;
+		#if cpp
+		mutex.acquire();
+		_activeUploadBytes = 0.0;
+		mutex.release();
+		#end
 		return true;
 	}
 
@@ -691,7 +729,7 @@ class LoadingState extends MusicBeatState
 
 	static function waitImageQueueSlot(session:Int)
 	{
-		var maxPending:Int = #if android 6 #else 16 #end;
+		var maxPending:Int = #if android 2 #else 16 #end;
 		var waited = 0;
 		while (waited < 400)
 		{
@@ -2287,6 +2325,11 @@ class LoadingState extends MusicBeatState
 		hscript = null;
 		#end
 		super.destroy();
+		// Return freed stbi_load staging arenas to OS right after song load
+		// (prevents 300-400 MB of trapped Heap Free on Android bionic malloc)
+		#if (cpp && android)
+		backend.Native.trimProcessMemory();
+		#end
 	}
 	
 	var finishedLoading:Bool = false;
@@ -2643,8 +2686,6 @@ class LoadingState extends MusicBeatState
 					var cneSnd:Sound = #if cpp predecodedSnd #else null #end;
 					try
 					{
-						if (cneSnd == null && sJob.file != null && sJob.file.toLowerCase().endsWith('.ogg'))
-							cneSnd = Paths.tryLoadStreamedOggPath(sJob.file);
 						if (cneSnd == null && sJob.bytes != null && sJob.bytes.length < 131072)
 						{
 							var ab = Paths.safeAudioBufferFromBytes(sJob.bytes);
@@ -2664,8 +2705,6 @@ class LoadingState extends MusicBeatState
 			if (!Paths.currentTrackedSounds.exists(sJob.file) || Paths.currentTrackedSounds.get(sJob.file) == null)
 			{
 				var snd:Sound = #if cpp predecodedSnd #else null #end;
-				if (snd == null && sJob.file != null && sJob.file.toLowerCase().endsWith('.ogg'))
-					snd = Paths.tryLoadStreamedOggPath(sJob.file);
 				if (snd == null && sJob.bytes != null && sJob.bytes.length < 131072)
 				{
 					try
@@ -2679,10 +2718,7 @@ class LoadingState extends MusicBeatState
 					snd = Paths.tryLoadSoundPath(sJob.file);
 				if (snd == null && sJob.baseFile != null && sJob.baseFile != sJob.file)
 				{
-					if (sJob.baseFile.toLowerCase().endsWith('.ogg'))
-						snd = Paths.tryLoadStreamedOggPath(sJob.baseFile);
-					if (snd == null)
-						snd = Paths.tryLoadSoundPath(sJob.baseFile);
+					snd = Paths.tryLoadSoundPath(sJob.baseFile);
 				}
 				if (snd != null)
 					Paths.currentTrackedSounds.set(sJob.file, snd);
@@ -2923,16 +2959,19 @@ class LoadingState extends MusicBeatState
 			}
 
 			var songName:String = chart.meta.name;
-			queueAudio(backend.CNECompact.CnePaths.inst(songName, diff, variation), 'Inst');
-			if (chart.meta.needsVoices != false)
+			if (!Paths.isAudioStreamingEnabled())
 			{
-				queueAudio(backend.CNECompact.CnePaths.voices(songName, diff, null, variation), 'Voices');
-				if (chart.strumLines != null)
+				queueAudio(backend.CNECompact.CnePaths.inst(songName, diff, variation), 'Inst');
+				if (chart.meta.needsVoices != false)
 				{
-					for (sl in chart.strumLines)
+					queueAudio(backend.CNECompact.CnePaths.voices(songName, diff, null, variation), 'Voices');
+					if (chart.strumLines != null)
 					{
-						if (sl != null && sl.vocalsSuffix != null && sl.vocalsSuffix.length > 0)
-							queueAudio(backend.CNECompact.CnePaths.voices(songName, diff, sl.vocalsSuffix, variation), 'Voices' + sl.vocalsSuffix);
+						for (sl in chart.strumLines)
+						{
+							if (sl != null && sl.vocalsSuffix != null && sl.vocalsSuffix.length > 0)
+								queueAudio(backend.CNECompact.CnePaths.voices(songName, diff, sl.vocalsSuffix, variation), 'Voices' + sl.vocalsSuffix);
+						}
 					}
 				}
 			}
@@ -3272,7 +3311,9 @@ class LoadingState extends MusicBeatState
 							#if cpp
 							if (bytes != null && canUseNativeOffThread(cKey, iItem.id))
 							{
-								if (acquireNativeDecodeSlot(session))
+								var probe = backend.NativeImageDecode.probeSize(bytes);
+								var isGiant:Bool = (probe != null && (probe.w : Float) * (probe.h : Float) >= 16777216.0);
+								if (acquireNativeDecodeSlot(session, isGiant))
 								{
 									var nat = null;
 									var wt0:Float = haxe.Timer.stamp();
@@ -3605,13 +3646,7 @@ class LoadingState extends MusicBeatState
 				scriptSnds.push('missnote2');
 				scriptSnds.push('missnote3');
 			}
-			// Preload pauseMusic off-thread via stb_vorbis (or stream when audioStreaming is on)
-			// so PlayState.create() and the first PauseSubState open both hit cache in 0ms.
-			var pauseMusic:String = (substates.PauseSubState.songName != null)
-				? substates.PauseSubState.songName
-				: Paths.formatToSongPath(ClientPrefs.data.pauseMusic);
-			if (pauseMusic != null && pauseMusic.length > 0 && pauseMusic != 'none')
-				scriptMscs.push(pauseMusic);
+			// pauseMusic is now streamed on demand in PauseSubState (saves ~40-80 MB PCM on every song)
 
 			if (stageData != null && stageData.isPixelStage == true)
 			{
@@ -3753,7 +3788,8 @@ class LoadingState extends MusicBeatState
 				}
 			}
 			// Also preload bf-dead for instant GameOver response when entering via loading screen
-			if (intrusive && !queuedChars.contains('bf-dead'))
+			// Skip on low-RAM Android to save ~61 MB+ VRAM/RAM; GameOverSubstate loads it on demand.
+			if (intrusive && !queuedChars.contains('bf-dead') #if android && !mobile.StorageUtil.isLowRamDevice() #end)
 			{
 				queuedChars.push('bf-dead');
 				extraCharQueue.push('bf-dead');
@@ -4454,6 +4490,11 @@ class LoadingState extends MusicBeatState
 		var translatedKey = Language.getFileTranslation(key) + '.${Paths.SOUND_EXT}';
 		var file:String = Paths.getPath(translatedKey, SOUND, path, modsAllowed);
 
+		// When audioStreaming is active, PlayState opens a dedicated VorbisFile stream for song/music OGG tracks;
+		// skipping preload here avoids reading the whole OGG or caching a duplicate stream.
+		if (Paths.isAudioStreamingEnabled() && (path == 'songs' || path == 'music') && file != null && file.toLowerCase().endsWith('.ogg'))
+			return null;
+
 		if (_preExistingSoundKeys.exists(file))
 		{
 			mutex.acquire();
@@ -4597,7 +4638,9 @@ class LoadingState extends MusicBeatState
 				#if cpp
 				if (bytes != null && canUseNativeOffThread(cacheKey, null))
 				{
-					if (acquireNativeDecodeSlot(session))
+					var probe = backend.NativeImageDecode.probeSize(bytes);
+					var isGiant:Bool = (probe != null && (probe.w : Float) * (probe.h : Float) >= 16777216.0);
+					if (acquireNativeDecodeSlot(session, isGiant))
 					{
 						var nat = null;
 						var wt0:Float = haxe.Timer.stamp();

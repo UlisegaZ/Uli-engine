@@ -1389,6 +1389,13 @@ class OnlineP2PSession
 					}
 				}
 
+				// Both peers behind strict symmetric NAT (common on mobile 4G/CGNAT): fail fast into Cloud Drop
+				// after initial predicted-port spray instead of idling 5-9s with zero replies.
+				if (diagLocalNatSym && peerSym && hasLocalPublic && hasPub && firstPubAt > 0 && cands.length > 0 && diagPunchesRecv == 0 && _pubPunchesSent >= 24 && (now - firstPubAt) >= (2.4 + rttBoostSec * 0.5))
+				{
+					if (diagLastErr.length == 0) diagLastErr = 'symmetric_nat_fast_fallback';
+					break;
+				}
 				if (hasLocalPublic && hasPub && firstPubAt > 0 && cands.length > 0 && diagPunchesRecv == 0 && _pubPunchesSent >= 64 && (now - firstPubAt) >= (5.2 + rttBoostSec))
 				{
 					if (diagLastErr.length == 0) diagLastErr = 'no_udp_reply (CGNAT/firewall)';

@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.Dialog;
+import android.content.ComponentCallbacks2;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -327,6 +328,7 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 		super.onCreate(savedInstanceState);
 		applyCutoutFullscreen();
 		handleIncomingArchiveIntent(getIntent());
+		handleBenchIntent(getIntent());
 		checkAndShowPendingCrashReport();
 	}
 
@@ -335,6 +337,7 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 		super.onNewIntent(intent);
 		setIntent(intent);
 		handleIncomingArchiveIntent(intent);
+		handleBenchIntent(intent);
 	}
 
 	@Override
@@ -2662,6 +2665,53 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 		} catch (Throwable ignored) {
 			return "{\"session\":0,\"active\":false,\"seq\":0,\"text\":\"\",\"submitted\":false,\"closed\":false}";
 		}
+	}
+
+	private static volatile boolean pendingLowMemoryTrim = false;
+	private static volatile String pendingBenchSpec = "";
+
+	private void handleBenchIntent(Intent intent) {
+		if (intent == null) return;
+		try {
+			if (intent.hasExtra("bench")) {
+				String spec = intent.getStringExtra("bench");
+				if (spec != null && !spec.trim().isEmpty()) {
+					pendingBenchSpec = spec.trim();
+					Log.i("trace", "[T:BENCH_INTENT] " + pendingBenchSpec);
+				}
+			}
+		} catch (Throwable ignored) {}
+	}
+
+	public static String consumePendingBenchSpec() {
+		String spec = pendingBenchSpec;
+		pendingBenchSpec = "";
+		return spec != null ? spec : "";
+	}
+
+	public static boolean consumeLowMemoryTrim() {
+		if (pendingLowMemoryTrim) {
+			pendingLowMemoryTrim = false;
+			return true;
+		}
+		return false;
+	}
+
+	@Override
+	public void onTrimMemory(int level) {
+		super.onTrimMemory(level);
+		// Skip TRIM_MEMORY_UI_HIDDEN (20); flag only real memory pressure levels.
+		if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+			|| level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+			|| level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+			pendingLowMemoryTrim = true;
+		}
+	}
+
+	@Override
+	public void onLowMemory() {
+		super.onLowMemory();
+		pendingLowMemoryTrim = true;
 	}
 
 	@Override

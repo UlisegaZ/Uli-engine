@@ -21,6 +21,7 @@ class PauseSubState extends MusicBeatSubstate
 	var curSelected:Int = 0;
 
 	var pauseMusic:FlxSound;
+	var _pauseMusicStreamed:openfl.media.Sound = null;
 	var practiceText:FlxText;
 	var skipTimeText:FlxText;
 	var skipTimeTracker:Alphabet;
@@ -111,7 +112,16 @@ class PauseSubState extends MusicBeatSubstate
 				var pauseSong:String = getPauseSong();
 				if(pauseSong != null)
 				{
-					pauseMusic.loadEmbedded(Paths.music(pauseSong), true, true);
+					var streamedPause:openfl.media.Sound = Paths.loadMusicStreamed(pauseSong);
+					if (streamedPause != null)
+					{
+						_pauseMusicStreamed = streamedPause;
+						pauseMusic.loadEmbedded(streamedPause, true, true);
+					}
+					else
+					{
+						pauseMusic.loadEmbedded(Paths.music(pauseSong), true, true);
+					}
 					if (PlayState.instance != null && PlayState.instance.isVSliceSession())
 					{
 						var isCustomVsPause = (musicSuffix != null && musicSuffix.length > 0 && pauseSong.indexOf('breakfast$musicSuffix') >= 0);
@@ -122,7 +132,8 @@ class PauseSubState extends MusicBeatSubstate
 			}
 			catch(e:Dynamic) {}
 			pauseMusic.volume = 0;
-			pauseMusic.play(false, FlxG.random.int(0, Std.int(pauseMusic.length / 2)));
+			var pLen:Int = Std.int(Math.max(0, pauseMusic.length / 2));
+			pauseMusic.play(false, pLen > 0 ? FlxG.random.int(0, pLen) : 0);
 		}
 		_pauseMusicTargetVol = pauseMusicTargetVol;
 		_pauseMusicFadeRate = pauseMusicFadeRate;
@@ -771,7 +782,17 @@ menuItems = menuItemsOG;
 		if (touchPad != null)
 			touchPad.deactivate();
 		#end
-		pauseMusic.destroy();
+		if (pauseMusic != null)
+		{
+			try pauseMusic.stop() catch (_:Dynamic) {}
+			pauseMusic.destroy();
+			pauseMusic = null;
+		}
+		if (_pauseMusicStreamed != null)
+		{
+			Paths.releaseStreamedSound(_pauseMusicStreamed);
+			_pauseMusicStreamed = null;
+		}
 		if (pauseCam != null)
 		{
 			if (FlxG.cameras.list.contains(pauseCam))

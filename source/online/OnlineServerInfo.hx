@@ -451,7 +451,12 @@ class OnlineServerInfo
 					OnlineServerExt.sendUiAct(tgt, '', '', '', '');
 			case 'uiView':
 				if (OnlineManager.connected && !OnlineManager.isLanMode)
-					OnlineServerExt.requestUiView(tgt, '');
+				{
+					if (openConfirm != null)
+						openConfirm(new online.substates.OnlineServerViewSubState(tgt));
+					else
+						OnlineServerExt.requestUiView(tgt, '');
+				}
 			case 'postEndpoint':
 				var safePath = sanitizeRelativeApiPath(tgt);
 				if (safePath.length > 0)

@@ -61,6 +61,26 @@ class NativeImageDecode
 	}
 	#end
 
+	public static function probeSize(bytes:Bytes):Null<{w:Int, h:Int}>
+	{
+		#if cpp
+		if (bytes == null || bytes.length <= 8) return null;
+		var srcData:haxe.io.BytesData = bytes.getData();
+		var srcLen:Int = bytes.length;
+		var w:Int = 0;
+		var h:Int = 0;
+		var comp:Int = 0;
+		var ok:Int = untyped __cpp__(
+			'ulisegas_stb_probe((const unsigned char*){0}->GetBase(), {1}, &{2}, &{3}, &{4})',
+			srcData, srcLen, w, h, comp
+		);
+		if (ok == 0 || w <= 0 || h <= 0) return null;
+		return {w: w, h: h};
+		#else
+		return null;
+		#end
+	}
+
 	/**
 	 * Pure C++ worker-safe PNG/JPEG decode + exact integer premultiply.
 	 * Uses malloc/free via stb_image with ZERO liblime CFFI and ZERO hxcpp GC allocation,

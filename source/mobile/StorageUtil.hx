@@ -134,6 +134,33 @@ class StorageUtil
 		#end
 	}
 
+	public static function consumeLowMemoryTrim():Bool
+	{
+		#if android
+		try
+		{
+			var fn = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'consumeLowMemoryTrim', '()Z');
+			return fn() == true;
+		}
+		catch (_:Dynamic) {}
+		#end
+		return false;
+	}
+
+	public static function consumePendingBenchSpec():String
+	{
+		#if android
+		try
+		{
+			var fn = JNI.createStaticMethod('com/ulisegas/ulisegasengine/MainActivity', 'consumePendingBenchSpec', '()Ljava/lang/String;');
+			var res:Dynamic = fn();
+			return (res != null) ? Std.string(res) : '';
+		}
+		catch (_:Dynamic) {}
+		#end
+		return '';
+	}
+
 	public static function hasStoragePermission():Bool
 	{
 		#if android

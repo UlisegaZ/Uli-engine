@@ -921,6 +921,8 @@ class ShaderCompat
 		// rename local variables that shadow GLSL built-in functions (e.g. float length = length(uv);
 		// in MirrorRepeatWarpEffect.frag, which fails strict GLSL ES 1.00 compilation on Android GPUs)
 		result = fixBuiltinNameShadowing(result);
+		// lower GLSL 1.20+ local array initializers (`float a[3] = float[](...)` / `= { ... }`) to GLSL ES 1.00
+		result = lowerLocalArrayInitializers(result);
 		// type-aware int -> float coercion
 		result = coerceGlslTypes(result, declTypes);
 		// pass 3.5: fix common mod GLSL pixel-output bugs
@@ -936,6 +938,233 @@ class ShaderCompat
 		if (isFragment && allowMicroOpt)
 			result = applyFragmentMicroOptimizations(result);
 		return result;
+	}
+
+	static function lowerLocalArrayInitializers(src:String):String
+	{
+		if (src == null || src.length == 0 || src.indexOf('[') < 0 || src.indexOf('=') < 0)
+			return src;
+
+		var tokens = tokenize(src);
+		var n = tokens.length;
+		var out = new StringBuf();
+		var i = 0;
+		var braceDepth = 0;
+		var parenDepth = 0;
+		var atStmtStart = true;
+		var changed = false;
+
+		inline function isIgnorable(tk:GlslTok):Bool
+			return tk.kind == TWS || tk.kind == TComment;
+
+		inline function nextSig(idx:Int):Int
+		{
+			var k = idx;
+			while (k < n && isIgnorable(tokens[k])) k++;
+			return k;
+		}
+
+		while (i < n)
+		{
+			var tk = tokens[i];
+			if (isIgnorable(tk) || tk.kind == TPP)
+			{
+				out.add(tk.val);
+				i++;
+				continue;
+			}
+
+			if (braceDepth >= 1 && parenDepth == 0 && atStmtStart && tk.kind == TID
+				&& (DECL_TYPES.exists(tk.val) || tk.val == 'const' || tk.val == 'lowp' || tk.val == 'mediump' || tk.val == 'highp'))
+			{
+				var j = i;
+				var prec:String = '';
+				while (j < n)
+				{
+					var jt = tokens[j];
+					if (jt.kind == TID && (jt.val == 'const' || jt.val == 'lowp' || jt.val == 'mediump' || jt.val == 'highp'))
+					{
+						if (jt.val != 'const') prec = jt.val + ' ';
+						j = nextSig(j + 1);
+					}
+					else break;
+				}
+				if (j < n && tokens[j].kind == TID && DECL_TYPES.exists(tokens[j].val))
+				{
+					var ty = tokens[j].val;
+					var afterTy = nextSig(j + 1);
+					var arrName:String = null;
+					var sizeStr:String = '';
+					var afterDecl = -1;
+
+					// Case A: <type> <name>[<size?>] = ...
+					if (afterTy < n && tokens[afterTy].kind == TID)
+					{
+						var nmIdx = afterTy;
+						var lbIdx = nextSig(nmIdx + 1);
+						if (lbIdx < n && tokens[lbIdx].kind == TPunct && tokens[lbIdx].val == '[')
+						{
+							var sbSize = new StringBuf();
+							var k = lbIdx + 1;
+							var db = 1;
+							while (k < n && db > 0)
+							{
+								if (tokens[k].val == '[') db++;
+								else if (tokens[k].val == ']') { db--; if (db == 0) break; }
+								if (tokens[k].kind != TComment) sbSize.add(tokens[k].val);
+								k++;
+							}
+							if (k < n && tokens[k].val == ']')
+							{
+								arrName = tokens[nmIdx].val;
+								sizeStr = sbSize.toString().trim();
+								afterDecl = nextSig(k + 1);
+							}
+						}
+					}
+					// Case B: <type>[<size?>] <name> = ...
+					else if (afterTy < n && tokens[afterTy].kind == TPunct && tokens[afterTy].val == '[')
+					{
+						var sbSize = new StringBuf();
+						var k = afterTy + 1;
+						var db = 1;
+						while (k < n && db > 0)
+						{
+							if (tokens[k].val == '[') db++;
+							else if (tokens[k].val == ']') { db--; if (db == 0) break; }
+							if (tokens[k].kind != TComment) sbSize.add(tokens[k].val);
+							k++;
+						}
+						if (k < n && tokens[k].val == ']')
+						{
+							var nmIdx = nextSig(k + 1);
+							if (nmIdx < n && tokens[nmIdx].kind == TID)
+							{
+								arrName = tokens[nmIdx].val;
+								sizeStr = sbSize.toString().trim();
+								afterDecl = nextSig(nmIdx + 1);
+							}
+						}
+					}
+
+					if (arrName != null && afterDecl >= 0 && afterDecl < n && tokens[afterDecl].kind == TOP && tokens[afterDecl].val == '=')
+					{
+						// Collect RHS tokens until top-level ';'
+						var rhsStart = nextSig(afterDecl + 1);
+						var k = rhsStart;
+						var dp = 0; var db2 = 0; var dk = 0;
+						var semiIdx = -1;
+						while (k < n)
+						{
+							var t = tokens[k];
+							if (t.kind == TPunct)
+							{
+								if (t.val == '(') dp++;
+								else if (t.val == ')') dp--;
+								else if (t.val == '[') db2++;
+								else if (t.val == ']') db2--;
+								else if (t.val == '{') dk++;
+								else if (t.val == '}') dk--;
+								else if (t.val == ';' && dp == 0 && db2 == 0 && dk == 0) { semiIdx = k; break; }
+							}
+							k++;
+						}
+
+						if (semiIdx > rhsStart)
+						{
+							var rhsSig:Array<GlslTok> = [];
+							for (r in rhsStart...semiIdx)
+								if (!isIgnorable(tokens[r])) rhsSig.push(tokens[r]);
+
+							var innerStart = -1;
+							var innerEnd = -1;
+							if (rhsSig.length >= 2 && rhsSig[0].val == '{' && rhsSig[rhsSig.length - 1].val == '}')
+							{
+								innerStart = 1;
+								innerEnd = rhsSig.length - 1;
+							}
+							else if (rhsSig.length >= 5 && rhsSig[0].kind == TID && rhsSig[0].val == ty
+								&& rhsSig[1].val == '[' && rhsSig[rhsSig.length - 1].val == ')')
+							{
+								var rbi = 2;
+								var rbDepth = 1;
+								while (rbi < rhsSig.length && rbDepth > 0)
+								{
+									if (rhsSig[rbi].val == '[') rbDepth++;
+									else if (rhsSig[rbi].val == ']') rbDepth--;
+									rbi++;
+								}
+								if (rbDepth == 0 && rbi < rhsSig.length && rhsSig[rbi].val == '(')
+								{
+									innerStart = rbi + 1;
+									innerEnd = rhsSig.length - 1;
+								}
+							}
+
+							if (innerStart >= 0 && innerEnd > innerStart)
+							{
+								var elems:Array<String> = [];
+								var cur = new StringBuf();
+								var edp = 0; var edb = 0; var edk = 0;
+								for (eIdx in innerStart...innerEnd)
+								{
+									var et = rhsSig[eIdx];
+									if (et.val == '(') edp++;
+									else if (et.val == ')') edp--;
+									else if (et.val == '[') edb++;
+									else if (et.val == ']') edb--;
+									else if (et.val == '{') edk++;
+									else if (et.val == '}') edk--;
+									if (et.kind == TPunct && et.val == ',' && edp == 0 && edb == 0 && edk == 0)
+									{
+										var s = cur.toString().trim();
+										if (s.length > 0) elems.push(s);
+										cur = new StringBuf();
+									}
+									else
+									{
+										if (cur.length > 0) cur.add(' ');
+										cur.add(et.val);
+									}
+								}
+								var tail = cur.toString().trim();
+								if (tail.length > 0) elems.push(tail);
+
+								if (elems.length > 0)
+								{
+									var finalSize = sizeStr.length > 0 ? sizeStr : Std.string(elems.length);
+									out.add('$prec$ty $arrName[$finalSize];');
+									for (ePos in 0...elems.length)
+										out.add('\n    $arrName[$ePos] = ${elems[ePos]};');
+									changed = true;
+									i = semiIdx + 1;
+									atStmtStart = true;
+									continue;
+								}
+							}
+						}
+					}
+				}
+			}
+
+			out.add(tk.val);
+			if (tk.kind == TPunct)
+			{
+				if (tk.val == '{') { braceDepth++; atStmtStart = true; }
+				else if (tk.val == '}') { if (braceDepth > 0) braceDepth--; atStmtStart = true; }
+				else if (tk.val == ';') { atStmtStart = true; }
+				else if (tk.val == '(') { parenDepth++; atStmtStart = false; }
+				else if (tk.val == ')') { if (parenDepth > 0) parenDepth--; atStmtStart = false; }
+				else atStmtStart = false;
+			}
+			else
+			{
+				atStmtStart = false;
+			}
+			i++;
+		}
+
+		return changed ? out.toString() : src;
 	}
 
 	static function applyModFragmentSafetyFixes(src:String):String
@@ -2360,15 +2589,19 @@ class ShaderCompat
 				if (ntk.kind == TPunct && ntk.val == '[')
 				{
 					var lb = consume();
-					var idxNode = parseExpr(0);
+					var idxText:String = '';
+					if (!(peek().kind == TPunct && peek().val == ']'))
+						idxText = parseExpr(0).text;
 					var rb = (peek().kind == TPunct && peek().val == ']') ? consume() : {kind: TPunct, val: ']', trivia: ''};
-					text += '${lb.trivia}[${idxNode.text}${rb.trivia}]';
+					text += '${lb.trivia}[${idxText}${rb.trivia}]';
 					ty = switch (ty) {
 						case 'vec2' | 'vec3' | 'vec4': 'float';
 						case 'mat2': 'vec2';
 						case 'mat3': 'vec3';
 						case 'mat4': 'vec4';
 						case 'ivec2' | 'ivec3' | 'ivec4': 'int';
+						case 'bvec2' | 'bvec3' | 'bvec4': 'bool';
+						case 'float' | 'int' | 'bool': ty;
 						default: 'unk';
 					};
 					isLit = false;

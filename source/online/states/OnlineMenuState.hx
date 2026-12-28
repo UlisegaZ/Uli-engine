@@ -403,6 +403,7 @@ class OnlineMenuState extends MusicBeatState
 	var _hubGlassCards:Array<{spr:FlxSprite, x:Float, y:Float, w:Int, h:Int, r:Float, tint:Int, rim:Int, rimW:Float, sheen:Float}> = [];
 	var _hubGlassBtns:Array<{btn:MiuixButton, r:Float, fill:Int, hov:Int, rim:Int, hRim:Int, txt:Int}> = [];
 	var _ownedHubGlassGfxs:Array<flixel.graphics.FlxGraphic> = [];
+	var _ownedRoomListGlassGfxs:Array<flixel.graphics.FlxGraphic> = [];
 
 	static function destroyOwnedHubGlassGfxs(list:Array<flixel.graphics.FlxGraphic>)
 	{
@@ -948,9 +949,10 @@ class OnlineMenuState extends MusicBeatState
 		return btn;
 	}
 
-	function makeHubGlassCard(x:Float, y:Float, w:Int, h:Int, radius:Float, fillCol:Int, rimCol:Int, rimW:Float = 1.0, sheen:Float = 0.10, trackForRefresh:Bool = true):FlxSprite
+	function makeHubGlassCard(x:Float, y:Float, w:Int, h:Int, radius:Float, fillCol:Int, rimCol:Int, rimW:Float = 1.0, sheen:Float = 0.10, trackForRefresh:Bool = true, ?trackOut:Array<flixel.graphics.FlxGraphic> = null):FlxSprite
 	{
-		var sp = new FlxSprite(x, y).loadGraphic(makeHubGlassGraphic(w, h, radius, fillCol, rimCol, rimW, sheen, _hubBlurBackdrop, x, y, _ownedHubGlassGfxs));
+		var targetTrack = (trackOut != null) ? trackOut : _ownedHubGlassGfxs;
+		var sp = new FlxSprite(x, y).loadGraphic(makeHubGlassGraphic(w, h, radius, fillCol, rimCol, rimW, sheen, _hubBlurBackdrop, x, y, targetTrack));
 		sp.antialiasing = true;
 		sp.active = false;
 		sp.scrollFactor.set();
@@ -1185,7 +1187,7 @@ class OnlineMenuState extends MusicBeatState
 	function refreshLobbySlotButton()
 	{
 		if (_lobbySlotGroup == null) return;
-		_lobbySlotGroup.clear();
+		clearGroupDestroy(_lobbySlotGroup);
 		if (OnlineManager.isLanMode) return;
 		var infoSlot = (online.OnlineServerInfo.current != null) ? online.OnlineServerInfo.current.lobbySlot : null;
 		var extSlot = (OnlineManager.isLoggedIn() && online.OnlineServerExt.srvSlot != null && online.OnlineServerExt.srvSlot.id != null)
@@ -3216,7 +3218,9 @@ class OnlineMenuState extends MusicBeatState
 			return;
 		_lastRoomListSig = nextSig;
 
-		roomsListGroup.clear();
+		clearGroupDestroy(roomsListGroup);
+		destroyOwnedHubGlassGfxs(_ownedRoomListGlassGfxs);
+		_ownedRoomListGlassGfxs = [];
 
 		if (totalCount == 0)
 		{
@@ -3282,7 +3286,7 @@ class OnlineMenuState extends MusicBeatState
 			var isRowHighlight:Bool = (shown == 0 && !inGame);
 			roomsListGroup.add(makeHubGlassCard(rowX, ry, rowW, rowH, 18,
 				isRowHighlight ? 0x622766D2 : 0x22FFFFFF,
-				isRowHighlight ? 0x9270B2FF : 0x30FFFFFF, 1.0, isRowHighlight ? 0.14 : 0.08, false));
+				isRowHighlight ? 0x9270B2FF : 0x30FFFFFF, 1.0, isRowHighlight ? 0.14 : 0.08, false, _ownedRoomListGlassGfxs));
 
 			var roomTitle:String = it.isLan ? it.lan.roomName : it.cloud.name;
 			var hostRaw:String = it.isLan ? it.lan.hostName : it.cloud.hostName;
@@ -3372,7 +3376,7 @@ class OnlineMenuState extends MusicBeatState
 			roomsListGroup.add(makeHubText(infoX, ry + 45, rowInfoMaxW, subLine, 12, 0xFFB0BED6, false, LEFT));
 
 			var pPillX:Float = rowX + rowW - 188 - extraShift;
-			roomsListGroup.add(makeHubGlassCard(pPillX, ry + 25, 64, 32, 12, 0x22FFFFFF, 0x34FFFFFF, 0.9, 0.05, false));
+			roomsListGroup.add(makeHubGlassCard(pPillX, ry + 25, 64, 32, 12, 0x22FFFFFF, 0x34FFFFFF, 0.9, 0.05, false, _ownedRoomListGlassGfxs));
 			roomsListGroup.add(makeHubText(pPillX, ry + 32, 64, '$pCnt/$pMax', 12, 0xFFF2F6FF, true, CENTER));
 
 			var btnX:Float = rowX + rowW - 112 - extraShift;
@@ -3399,8 +3403,8 @@ class OnlineMenuState extends MusicBeatState
 					openSubState(new OnlineErrorSubState(mmTitle, mmMsg));
 				}, 0x3AEF4444, 0x58EF4444, 0xFFFCA5A5, 13, 12, camUI);
 				mmBtn.setGameGraphics(
-					makeHubGlassGraphic(96, 42, 13, 0x3AEF4444, 0x80F87171, 1.05, 0.12, _hubBlurBackdrop, btnX, ry + 20),
-					makeHubGlassGraphic(96, 42, 13, 0x58EF4444, 0xBBFCA5A5, 1.15, 0.18, _hubBlurBackdrop, btnX, ry + 20),
+					makeHubGlassGraphic(96, 42, 13, 0x3AEF4444, 0x80F87171, 1.05, 0.12, _hubBlurBackdrop, btnX, ry + 20, _ownedRoomListGlassGfxs),
+					makeHubGlassGraphic(96, 42, 13, 0x58EF4444, 0xBBFCA5A5, 1.15, 0.18, _hubBlurBackdrop, btnX, ry + 20, _ownedRoomListGlassGfxs),
 					0xFFFECACA, false
 				);
 				roomsListGroup.add(mmBtn);
@@ -3487,8 +3491,8 @@ class OnlineMenuState extends MusicBeatState
 					}
 				}, baseCol, hovCol, txtCol, 13, 13, camUI);
 				jBtn.setGameGraphics(
-					makeHubGlassGraphic(96, 42, 13, baseCol, rimCol, 1.05, 0.14, _hubBlurBackdrop, btnX, ry + 20),
-					makeHubGlassGraphic(96, 42, 13, hovCol, 0xAABFDBFE, 1.15, 0.20, _hubBlurBackdrop, btnX, ry + 20),
+					makeHubGlassGraphic(96, 42, 13, baseCol, rimCol, 1.05, 0.14, _hubBlurBackdrop, btnX, ry + 20, _ownedRoomListGlassGfxs),
+					makeHubGlassGraphic(96, 42, 13, hovCol, 0xAABFDBFE, 1.15, 0.20, _hubBlurBackdrop, btnX, ry + 20, _ownedRoomListGlassGfxs),
 					txtCol, false
 				);
 				jBtn.enabled = !inGame;
@@ -3786,6 +3790,8 @@ class OnlineMenuState extends MusicBeatState
 		super.destroy();
 		destroyOwnedHubGlassGfxs(_ownedHubGlassGfxs);
 		_ownedHubGlassGfxs = [];
+		destroyOwnedHubGlassGfxs(_ownedRoomListGlassGfxs);
+		_ownedRoomListGlassGfxs = [];
 		disposeHubOwnedKeys();
 		OnlineAvatarManager.clearRuntimeCaches();
 		OnlineUiKit.clearCache();

@@ -76,8 +76,10 @@ class RunTests
 	static function testShadersAndModcharts():Void
 	{
 		var sc:String = readText('source/shaders/ShaderCompat.hx');
-		assert(sc.indexOf('transpileFragment') >= 0 && sc.indexOf('guardTextureSizeAxis') >= 0,
-			'Shaders: ShaderCompat GLSL ES 1.00 transpiler intact');
+		var ehs:String = readText('source/shaders/ErrorHandledShader.hx');
+		assert(sc.indexOf('transpileFragment') >= 0 && sc.indexOf('guardTextureSizeAxis') >= 0
+			&& sc.indexOf('lowerLocalArrayInitializers') >= 0 && ehs.indexOf('evictNullProgramCache') >= 0,
+			'Shaders: ShaderCompat GLSL ES 1.00 transpiler + local array lowering + null GLProgram cache eviction intact');
 
 		var cam:String = readText('source/backend/PsychCamera.hx');
 		assert(cam.indexOf('f.__renderDirty = true') >= 0,
@@ -192,6 +194,21 @@ class RunTests
 
 		var dbg = readText('source/backend/DebugTrace.hx');
 		assert(dbg.indexOf('initRuntimeConsole') >= 0 && dbg.indexOf('logs/debug_trace.log') >= 0, 'DebugTrace: console attach + flushed checkpoint log present');
+
+		var pathsPx = readText('source/backend/Paths.hx');
+		var luaPx = readText('source/psychlua/FunkinLua.hx');
+		var hsPx = readText('source/psychlua/HScript.hx');
+		var vsTrail = readText('source/objects/VSliceSustainTrail.hx');
+		assert(pathsPx.indexOf('function readBitmapPixel(') >= 0 && pathsPx.indexOf('clearPixelReadCache()') >= 0
+			&& luaPx.indexOf('Paths.readBitmapPixel(') >= 0 && hsPx.indexOf('Paths.readBitmapPixel(') >= 0
+			&& cne.indexOf('Paths.readBitmapPixel(') >= 0 && vsTrail.indexOf("k.startsWith('cne::')") >= 0,
+			'GPU-only pixel readback: Paths 1-slot CPU fallback wired across Lua, HScript, CNE & VSlice');
+
+		var nas = readText('source/lime/_internal/backend/native/NativeAudioSource.hx');
+		var title = readText('source/states/TitleState.hx');
+		assert(nas.indexOf('STREAM_NUM_BUFFERS = 4') >= 0 && nas.indexOf('bufferTimeBlocks.splice(0, toDrop)') >= 0
+			&& nas.indexOf('refillBuffers(buffers)') >= 0 && title.indexOf('benchStreamOverride') >= 0,
+			'Audio streaming: NativeAudioSource FIFO queue + 4 buffers + bench stream/pxtest flags present');
 	}
 
 	public static function main():Void

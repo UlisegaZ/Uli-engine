@@ -71,6 +71,80 @@ class TitleState extends MusicBeatState
 	var easterEggKeysBuffer:String = '';
 	#end
 
+	#if (sys || android)
+	static function launchBenchSpec(spec:String, autoExit:Bool):Bool
+	{
+		if (spec == null || spec.trim().length == 0) return false;
+		var specParts:Array<String> = spec.split('|');
+		var mainSpec:String = specParts[0].trim();
+		var benchPxTest:Bool = false;
+		var benchStreamOverride:Null<Bool> = null;
+		for (i in 1...specParts.length)
+		{
+			var tok:String = specParts[i].trim().toLowerCase();
+			if (tok == 'stream=1' || tok == 'stream=true') benchStreamOverride = true;
+			else if (tok == 'stream=0' || tok == 'stream=false') benchStreamOverride = false;
+			else if (tok == 'pxtest=1' || tok == 'pxtest=true') benchPxTest = true;
+		}
+		var parts:Array<String> = mainSpec.split(':');
+		if (parts.length < 2) return false;
+		var rawMod:String = parts[0].trim();
+		var modLow:String = rawMod.toLowerCase();
+		var bMod:String = (modLow == 'base' || modLow == 'vanilla' || rawMod == '_') ? '' : rawMod;
+		var bSong:String = parts[1].trim();
+		var bChart:String = (parts.length >= 3 && parts[2].trim().length > 0) ? parts[2].trim() : bSong;
+		if (bSong.length == 0) return false;
+
+		if (benchStreamOverride != null && ClientPrefs.data != null)
+			ClientPrefs.data.audioStreaming = benchStreamOverride;
+		LoadingState.benchPxTest = benchPxTest;
+
+		backend.DebugTrace.code('BENCH', 'mod=${bMod.length > 0 ? bMod : "base"} song=$bSong chart=$bChart autoExit=$autoExit stream=${ClientPrefs.data != null ? ClientPrefs.data.audioStreaming : false} pxtest=$benchPxTest');
+		initialized = true;
+		closedState = true;
+		LoadingState.benchAutoExit = autoExit;
+		Mods.currentModDirectory = bMod;
+		backend.Difficulty.resetList();
+		PlayState.storyDifficulty = 0;
+
+		if (bMod.length > 0 && backend.CNECompact.isActive() && backend.CNECompact.isCodenameSong(bMod, bSong))
+		{
+			var cneChart = backend.CNECompact.loadChartForPlay(bMod, bSong, bChart);
+			if (cneChart != null)
+			{
+				backend.CNECompact.loadLoadedChart(cneChart, bMod, bChart);
+				LoadingState.prepareToCodenameSong(true);
+				FlxTransitionableState.skipNextTransIn = true;
+				FlxTransitionableState.skipNextTransOut = true;
+				LoadingState.loadAndSwitchState(new PlayState(), true, true);
+				return true;
+			}
+			backend.DebugTrace.code('BENCH_ERR', 'cne chart missing: $bMod:$bSong:$bChart');
+			return false;
+		}
+
+		try
+		{
+			backend.Song.loadFromJson(bChart, bSong);
+		}
+		catch (e:Dynamic)
+		{
+			backend.DebugTrace.code('BENCH_ERR', 'loadFromJson failed: $e');
+			return false;
+		}
+		if (PlayState.SONG != null)
+		{
+			LoadingState.prepareToSong(true);
+			FlxTransitionableState.skipNextTransIn = true;
+			FlxTransitionableState.skipNextTransOut = true;
+			LoadingState.loadAndSwitchState(new PlayState(), true, true);
+			return true;
+		}
+		backend.DebugTrace.code('BENCH_ERR', 'PlayState.SONG null for $bMod:$bSong:$bChart');
+		return false;
+	}
+	#end
+
 	override public function create()
 	{
 		Paths.clearStoredMemory();
@@ -142,58 +216,25 @@ class TitleState extends MusicBeatState
 			StoryMenuState.weekCompleted = FlxG.save.data.weekCompleted;
 		}
 
-		#if (sys && !mobile)
 		if (!initialized)
 		{
+			#if (sys && !mobile)
 			for (arg in Sys.args())
 			{
 				if (arg != null && arg.startsWith('--bench='))
 				{
 					var spec:String = arg.substr('--bench='.length).trim();
-					var parts:Array<String> = spec.split(':');
-					if (parts.length >= 2)
-					{
-						var bMod:String = parts[0].trim();
-						var bSong:String = parts[1].trim();
-						var bChart:String = (parts.length >= 3 && parts[2].trim().length > 0) ? parts[2].trim() : bSong;
-						if (bMod.length > 0 && bSong.length > 0)
-						{
-							initialized = true;
-							closedState = true;
-							LoadingState.benchAutoExit = true;
-							Mods.currentModDirectory = bMod;
-							backend.Difficulty.resetList();
-							PlayState.storyDifficulty = 0;
-							if (backend.CNECompact.isActive() && backend.CNECompact.isCodenameSong(bMod, bSong))
-							{
-								var cneChart = backend.CNECompact.loadChartForPlay(bMod, bSong, bChart);
-								if (cneChart != null)
-								{
-									backend.CNECompact.loadLoadedChart(cneChart, bMod, bChart);
-									LoadingState.prepareToCodenameSong(true);
-									FlxTransitionableState.skipNextTransIn = true;
-									FlxTransitionableState.skipNextTransOut = true;
-									LoadingState.loadAndSwitchState(new PlayState(), true, true);
-									return;
-								}
-								Sys.exit(1);
-							}
-							backend.Song.loadFromJson(bChart, bSong);
-							if (PlayState.SONG != null)
-							{
-								LoadingState.prepareToSong(true);
-								FlxTransitionableState.skipNextTransIn = true;
-								FlxTransitionableState.skipNextTransOut = true;
-								LoadingState.loadAndSwitchState(new PlayState(), true, true);
-								return;
-							}
-							Sys.exit(1);
-						}
-					}
+					if (launchBenchSpec(spec, true))
+						return;
+					Sys.exit(1);
 				}
 			}
+			#elseif android
+			var adbBench:String = mobile.StorageUtil.consumePendingBenchSpec().trim();
+			if (adbBench.length > 0 && launchBenchSpec(adbBench, false))
+				return;
+			#end
 		}
-		#end
 
 		FlxG.mouse.visible = false;
 		#if FREEPLAY

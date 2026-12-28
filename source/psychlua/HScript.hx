@@ -708,6 +708,8 @@ class HScript extends Iris
 			set('this', this);
 			set('active', true);
 			set('priority', 0);
+			set('__vsliceShaderSuper', function(?frag:Dynamic, ?vert:Dynamic):Void {});
+			set('__vsliceSpriteSuper', function(?px:Dynamic, ?py:Dynamic, ?extra:Dynamic):Void {});
 			var selfHs:HScript = this;
 			set('__vsliceSongSuper', function(?songId:Dynamic, ?params:Dynamic, ?config:Dynamic):Void {
 				if (songId != null && (selfHs.id == null || selfHs.id.length == 0))
@@ -809,7 +811,19 @@ class HScript extends Iris
 
 		if (this.isVSliceScript && backend.VSliceModCompat.isActive() && interp != null && interp.variables != null)
 		{
-			if (!_isCustomClassInstance)
+			var isInstantiableClassDef:Bool = false;
+			if (!_isCustomClassInstance && vsliceExtendsClass != null)
+			{
+				switch (vsliceExtendsClass)
+				{
+					case 'FlxRuntimeShader' | 'ScriptedFlxRuntimeShader'
+						| 'FunkinSprite' | 'FlxSprite' | 'FlxSpriteGroup' | 'FlxTypedSpriteGroup'
+						| 'Bopper' | 'FlxAtlasSprite' | 'ScriptedFlxSprite' | 'ScriptedFlxSpriteGroup':
+						isInstantiableClassDef = true;
+					default:
+				}
+			}
+			if (!_isCustomClassInstance && !isInstantiableClassDef)
 			{
 				var ctorNames:Array<String> = [];
 				if (interp.variables.exists('__vsliceNew'))
@@ -1236,9 +1250,9 @@ class HScript extends Iris
 				}
 			}});
 			set('LevelRegistry', { instance: {
-				fetchEntry: function(?id:String, ?params:Dynamic) return null,
-				hasEntry: function(?id:String) return false,
-				listEntryIds: function() return []
+				fetchEntry: backend.VSliceModCompat.VSliceLevelRegistry.fetchEntry,
+				hasEntry: backend.VSliceModCompat.VSliceLevelRegistry.hasEntry,
+				listEntryIds: backend.VSliceModCompat.VSliceLevelRegistry.listEntryIds
 			}});
 			set('StageRegistry', { instance: {
 				fetchEntry: function(?id:String, ?params:Dynamic):Dynamic {
@@ -1975,7 +1989,11 @@ class HScript extends Iris
 				args = [{ step: (states.PlayState.instance != null ? @:privateAccess states.PlayState.instance.curStep : 0), cancel: function():Void {}, stopPropagation: function():Void {} }];
 			else if (funcToRun == 'onBeatHit')
 				args = [{ beat: (states.PlayState.instance != null ? @:privateAccess states.PlayState.instance.curBeat : 0), cancel: function():Void {}, stopPropagation: function():Void {} }];
-			else if (funcToRun == 'onDestroy' || funcToRun == 'onCreate' || funcToRun == 'onPause' || funcToRun == 'onResume' || funcToRun == 'onSongStart' || funcToRun == 'onCountdownStart')
+			else if (funcToRun == 'onDestroy' || funcToRun == 'onCreate' || funcToRun == 'onCreatePost'
+				|| funcToRun == 'onSongLoaded' || funcToRun == 'onCountdownStarted' || funcToRun == 'onCountdownEnd'
+				|| funcToRun == 'onPause' || funcToRun == 'onResume' || funcToRun == 'onSongStart'
+				|| funcToRun == 'onCountdownStart' || funcToRun == 'onSongRetry' || funcToRun == 'onGameOver'
+				|| funcToRun == 'onSongEnd' || funcToRun == 'onSubStateOpen' || funcToRun == 'onSubStateClose')
 				args = [{ cancel: function():Void {}, stopPropagation: function():Void {} }];
 		}
 
@@ -4218,6 +4236,8 @@ class CustomInterp extends crowplexus.hscript.Interp
 			if (Std.isOfType(o, flixel.FlxCamera))
 			{
 				var cam:flixel.FlxCamera = cast o;
+				if (f == 'scrollAngle')
+					return cam.angle;
 				if (f == 'stopFlash')
 					return function() { @:privateAccess cam._fxFlashAlpha = 0.0; };
 				if (f == 'stopShake')
@@ -4440,6 +4460,31 @@ class CustomInterp extends crowplexus.hscript.Interp
 		{
 			recordNullAccess('writing', f);
 			return v;
+		}
+
+		// Respect user "Shaders OFF" setting across all HScript mods (V-Slice, Psych, etc.)
+		// without returning null from shader constructors so script callbacks never crash.
+		if (ClientPrefs.data != null && !ClientPrefs.data.shaders)
+		{
+			if (f == 'shader' && v != null && Std.isOfType(o, flixel.FlxSprite))
+			{
+				(cast o : flixel.FlxSprite).shader = null;
+				return v;
+			}
+			if (f == 'filters' && v != null && Std.isOfType(v, Array)
+				&& (Std.isOfType(o, flixel.FlxCamera) || Std.isOfType(o, openfl.display.DisplayObject)))
+			{
+				var kept:Array<openfl.filters.BitmapFilter> = [];
+				for (item in (cast v : Array<Dynamic>))
+					if (Std.isOfType(item, openfl.filters.BitmapFilter) && !Std.isOfType(item, openfl.filters.ShaderFilter))
+						kept.push(cast item);
+				var nextFilters:Array<openfl.filters.BitmapFilter> = kept.length > 0 ? kept : null;
+				if (Std.isOfType(o, flixel.FlxCamera))
+					(cast o : flixel.FlxCamera).setFilters(nextFilters);
+				else
+					(cast o : openfl.display.DisplayObject).filters = nextFilters;
+				return v;
+			}
 		}
 
 		if (!isVSliceInterp && states.PlayState.instance != null && states.PlayState.instance.isPortedMultikey)
@@ -4855,6 +4900,14 @@ class CustomInterp extends crowplexus.hscript.Interp
 				var extCls = (ownerScript != null) ? ownerScript.vsliceExtendsClass : null;
 				if (psCam.startedCountdown || !psCam.startingSong || extCls == 'Module' || extCls == 'ScriptedModule' || extCls == 'Song' || extCls == 'ScriptedSong')
 					psCam._vsliceScriptOwnsCameraFollow = true;
+			}
+
+			if (Std.isOfType(o, flixel.FlxCamera) && f == 'scrollAngle')
+			{
+				var nv:Float = (v != null) ? Std.parseFloat(Std.string(v)) : 0.0;
+				if (!Math.isNaN(nv))
+					(cast o : flixel.FlxCamera).angle = nv;
+				return nv;
 			}
 
 			if (Std.isOfType(o, flixel.FlxCamera) && f == 'targetOffset' && v != null)
@@ -5379,6 +5432,13 @@ class CustomInterp extends crowplexus.hscript.Interp
 	}
 
 	override function fcall(o:Dynamic, funcToRun:String, args:Array<Dynamic>):Dynamic {
+		if ((funcToRun == 'getPixel32' || funcToRun == 'getPixel') && Std.isOfType(o, openfl.display.BitmapData))
+		{
+			var bmpPx:openfl.display.BitmapData = cast o;
+			var pxX:Int = (args != null && args.length > 0 && args[0] != null) ? Std.int(args[0]) : 0;
+			var pxY:Int = (args != null && args.length > 1 && args[1] != null) ? Std.int(args[1]) : 0;
+			return Paths.readBitmapPixel(bmpPx, pxX, pxY, funcToRun == 'getPixel32');
+		}
 		if (o == StringTools)
 		{
 			if (funcToRun == 'contains')
@@ -5493,12 +5553,15 @@ class CustomInterp extends crowplexus.hscript.Interp
 		{
 			if (o == null) return null;
 			var rawF:Array<openfl.filters.BitmapFilter> = null;
+			var shadersEnabled:Bool = (ClientPrefs.data == null || ClientPrefs.data.shaders);
 			if (args != null && args.length > 0 && Std.isOfType(args[0], Array))
 			{
 				rawF = [];
 				for (item in (cast args[0] : Array<Dynamic>))
-					if (Std.isOfType(item, openfl.filters.BitmapFilter))
+					if (Std.isOfType(item, openfl.filters.BitmapFilter)
+						&& (shadersEnabled || !Std.isOfType(item, openfl.filters.ShaderFilter)))
 						rawF.push(cast item);
+				if (rawF.length == 0) rawF = null;
 			}
 			if (Std.isOfType(o, flixel.FlxCamera))
 			{
@@ -5772,18 +5835,31 @@ class CustomInterp extends crowplexus.hscript.Interp
 					backend.VSliceModCompat.VSliceFlxTweenUtil.registerGroupPropTween(grp, groupTw);
 				return groupTw;
 			}
-			if (args[0] != null && !Std.isOfType(args[0], flixel.group.FlxGroup.FlxTypedGroup) && args[1] != null)
+			var tweenProps:Dynamic = args[1];
+			if (Std.isOfType(args[0], flixel.FlxCamera) && tweenProps != null && Reflect.hasField(tweenProps, 'scrollAngle'))
+			{
+				var remappedProps:Dynamic = {};
+				for (k in Reflect.fields(tweenProps))
+				{
+					if (k == 'scrollAngle')
+						Reflect.setField(remappedProps, 'angle', Reflect.field(tweenProps, k));
+					else
+						Reflect.setField(remappedProps, k, Reflect.field(tweenProps, k));
+				}
+				tweenProps = remappedProps;
+			}
+			if (args[0] != null && !Std.isOfType(args[0], flixel.group.FlxGroup.FlxTypedGroup) && tweenProps != null)
 			{
 				var sdObj:Dynamic = (opts != null) ? Reflect.field(opts, 'startDelay') : null;
 				var sdVal:Float = (sdObj != null) ? Std.parseFloat(Std.string(sdObj)) : 0.0;
 				if (Math.isNaN(sdVal) || sdVal <= 0)
 				{
-					var tweenFields:Array<String> = Reflect.fields(args[1]);
+					var tweenFields:Array<String> = Reflect.fields(tweenProps);
 					if (tweenFields != null && tweenFields.length > 0)
 						flixel.tweens.FlxTween.cancelTweensOf(args[0], tweenFields);
 				}
 			}
-			return flixel.tweens.FlxTween.tween(args[0], args[1], args[2], opts);
+			return flixel.tweens.FlxTween.tween(args[0], tweenProps, args[2], opts);
 		}
 		if (isVSliceInterp && backend.VSliceModCompat.isActive() && funcToRun == 'screenCenter' && Std.isOfType(o, backend.VSliceModCompat.VSliceSprite))
 		{
@@ -6098,6 +6174,12 @@ class CustomInterp extends crowplexus.hscript.Interp
 		var f = get(o, funcToRun);
 
 		if (f == null) {
+			if (isVSliceInterp && funcToRun != null && funcToRun.startsWith('set_') && funcToRun.length > 4 && args != null && args.length == 1)
+			{
+				var propName:String = funcToRun.substr(4);
+				if (hasObjectField(o, propName))
+					return set(o, propName, args[0]);
+			}
 			return null;
 		}
 

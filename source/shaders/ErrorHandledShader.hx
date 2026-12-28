@@ -121,6 +121,27 @@ class ErrorHandledShader extends FlxShader implements IErrorHandler
 		return info;
 	}
 
+	// OpenFL Shader.__initGL caches `program` in `__context.__programs` even when `__createGLProgram` returned null
+	// (e.g. during LoadingState.precompileGL), which later bypasses passthrough fallback and blacks out cameras.
+	@:access(openfl.display3D.Context3D)
+	@:access(openfl.display3D.Program3D)
+	public static function evictNullProgramCache(ctx:openfl.display3D.Context3D, prog:openfl.display3D.Program3D):Void
+	{
+		if (ctx == null || prog == null) return;
+		try
+		{
+			if (ctx.__programs != null)
+			{
+				for (k in [for (pk in ctx.__programs.keys()) pk])
+				{
+					if (ctx.__programs.get(k) == prog)
+						ctx.__programs.remove(k);
+				}
+			}
+		}
+		catch (_:Dynamic) {}
+	}
+
 	override function __createGLProgram(vertexSource:String, fragmentSource:String):GLProgram
 	{
 		var safeVert = ShaderCompat.transpileVertex(vertexSource);
@@ -569,6 +590,22 @@ class ErrorHandledRuntimeShader extends FlxRuntimeShader implements IErrorHandle
 	public static var lastPrecompileErr:String = '';
 
 	@:access(openfl.display.Shader)
+	@:access(openfl.display3D.Program3D)
+	override private function __initGL():Void
+	{
+		super.__initGL();
+		if (!silentPrecompile && program != null && program.__glProgram == null && __context != null)
+		{
+			ErrorHandledShader.evictNullProgramCache(__context, program);
+			program = null;
+			glProgram = null;
+			__glSourceDirty = true;
+			super.__initGL();
+		}
+	}
+
+	@:access(openfl.display.Shader)
+	@:access(openfl.display3D.Program3D)
 	public static function precompileGL(name:String, ?fragmentSource:String, ?vertexSource:String):Bool
 	{
 		lastPrecompileErr = '';
@@ -583,7 +620,14 @@ class ErrorHandledRuntimeShader extends FlxRuntimeShader implements IErrorHandle
 			sh.silentPrecompile = true;
 			sh.__context = flixel.FlxG.stage.context3D;
 			sh.__initGL();
-			return !sh.isMissingOrFallback && sh.glProgram != null;
+			var ok:Bool = (!sh.isMissingOrFallback && sh.program != null && sh.program.__glProgram != null && sh.glProgram != null);
+			if (!ok && sh.program != null)
+			{
+				ErrorHandledShader.evictNullProgramCache(sh.__context, sh.program);
+				sh.program = null;
+				sh.glProgram = null;
+			}
+			return ok;
 		}
 		catch (_:Dynamic)
 		{

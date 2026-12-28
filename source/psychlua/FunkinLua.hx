@@ -1748,7 +1748,8 @@ class FunkinLua {
 				spr = LuaUtils.getVarInArray(LuaUtils.getPropertyLoop(split), split[split.length-1]);
 			}
 
-			if(spr != null && spr.pixels != null && spr.pixels.image != null) return spr.pixels.getPixel32(x, y);
+			if(spr != null && spr.pixels != null)
+				return Paths.readBitmapPixel(spr.pixels, x, y, true, spr.graphic);
 			return FlxColor.BLACK;
 		});
 		Lua_helper.add_callback(lua, "startDialogue", function(dialogueFile:String, ?music:String = null) {

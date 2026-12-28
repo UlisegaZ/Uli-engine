@@ -240,6 +240,24 @@ static void installWinNativeCrashHandler() {
 #if (cpp && linux && !android)
 @:cppFileCode('#include <malloc.h>')
 #end
+#if (cpp && android)
+@:cppFileCode('
+#include <dlfcn.h>
+typedef int (*PFN_uli_mallopt)(int, int);
+static void uliAndroidPurgeMalloc() {
+	static PFN_uli_mallopt sMallopt = NULL;
+	static int sTried = 0;
+	if (!sTried) {
+		sTried = 1;
+		sMallopt = (PFN_uli_mallopt)dlsym(RTLD_DEFAULT, "mallopt");
+	}
+	if (sMallopt != NULL) {
+		// Android Bionic M_PURGE (-101, API 26+) returns freed Native Heap pages to the OS
+		sMallopt(-101, 0);
+	}
+}
+')
+#end
 class Native
 {
 	public static function __init__()
@@ -444,6 +462,12 @@ class Native
 		try
 		{
 			untyped __cpp__('malloc_trim(0)');
+		}
+		catch (_:Dynamic) {}
+		#elseif (cpp && android)
+		try
+		{
+			untyped __cpp__('uliAndroidPurgeMalloc()');
 		}
 		catch (_:Dynamic) {}
 		#end

@@ -564,6 +564,11 @@ class ModImporter
 			cleanupPreview(info);
 			cleanupCachedArchive(info.archivePath);
 			queueMainThread(function() {
+				if (ok)
+				{
+					online.substates.OnlineCharacterSelectSubState.invalidateCache();
+					online.OnlineCharPreviewUtil.invalidateSkinSourceCache();
+				}
 				if (onDone != null) onDone(ok, err);
 			});
 		});

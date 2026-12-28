@@ -39,6 +39,7 @@ typedef AuxButtonConfig = {
 	public var reduceMotion:Bool = false;
 	public var shaders:Bool = true;
 	public var shaderQuality:String = 'Balanced';
+	public var autoShaderQuality:Bool = true;
 	public var renderQuality:String = #if android 'HD+ (900p)' #else 'Native' #end;
 	public var cacheOnGPU:Bool = #if !switch false #else true #end; // GPU Caching made by Raltyro
 	public var audioStreaming:Bool = false;
@@ -545,17 +546,164 @@ class ClientPrefs {
 		return healed;
 	}
 
-	public static function applyShaderQuality()
+	static final SHADER_QUALITY_TIERS:Array<String> = ['High', 'Balanced', 'Low', 'Ultra Low'];
+	static var _autoSqActiveTier:Int = -1;
+	static var _autoSqEmaFps:Float = 0.0;
+	static var _autoSqAccumTime:Float = 0.0;
+	static var _autoSqLowTimer:Float = 0.0;
+	static var _autoSqHighTimer:Float = 0.0;
+	static var _autoSqCooldown:Float = 0.0;
+	static var _autoSqWasInPlay:Bool = false;
+
+	static inline function shaderQualityToMaxHeight(q:String):Int
 	{
-		#if lime
-		var q:String = (data != null && data.shaderQuality != null) ? data.shaderQuality : 'Balanced';
-		openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = switch (q)
+		return switch (q)
 		{
 			case 'High': 0;
 			case 'Low': 480;
 			case 'Ultra Low': 360;
 			default: 720;
 		};
+	}
+
+	static function shaderQualityIndex(q:String):Int
+	{
+		if (q == null) return 1;
+		var idx:Int = SHADER_QUALITY_TIERS.indexOf(q);
+		return idx >= 0 ? idx : 1;
+	}
+
+	public static function getEffectiveShaderQuality():String
+	{
+		if (_autoSqActiveTier >= 0 && _autoSqActiveTier < SHADER_QUALITY_TIERS.length)
+			return SHADER_QUALITY_TIERS[_autoSqActiveTier];
+		return (data != null && data.shaderQuality != null) ? data.shaderQuality : 'Balanced';
+	}
+
+	public static function applyShaderQuality()
+	{
+		#if lime
+		_autoSqActiveTier = -1;
+		_autoSqLowTimer = 0.0;
+		_autoSqHighTimer = 0.0;
+		_autoSqCooldown = 1.5;
+		var q:String = (data != null && data.shaderQuality != null) ? data.shaderQuality : 'Balanced';
+		openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = (data != null && data.autoShaderQuality) ? 0 : shaderQualityToMaxHeight(q);
+		#end
+	}
+
+	public static function resetAutoShaderQuality()
+	{
+		if (_autoSqActiveTier != -1 || _autoSqWasInPlay)
+		{
+			_autoSqActiveTier = -1;
+			_autoSqEmaFps = 0.0;
+			_autoSqAccumTime = 0.0;
+			_autoSqLowTimer = 0.0;
+			_autoSqHighTimer = 0.0;
+			_autoSqCooldown = 0.0;
+			_autoSqWasInPlay = false;
+			#if lime
+			var q:String = (data != null && data.shaderQuality != null) ? data.shaderQuality : 'Balanced';
+			openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = (data != null && data.autoShaderQuality) ? 0 : shaderQualityToMaxHeight(q);
+			#end
+		}
+	}
+
+	public static function updateAutoShaderQuality(rawDt:Float)
+	{
+		#if lime
+		if (data == null || !data.autoShaderQuality || !data.shaders)
+		{
+			resetAutoShaderQuality();
+			return;
+		}
+		var ps = states.PlayState.instance;
+		if (ps == null || ps.subState != null || ps.paused || !(@:privateAccess ps.startedCountdown) || ps.endingSong)
+		{
+			if (ps == null)
+				resetAutoShaderQuality();
+			else
+			{
+				_autoSqLowTimer = 0.0;
+				_autoSqHighTimer = 0.0;
+			}
+			return;
+		}
+		if (rawDt <= 0.0005 || rawDt > 0.25) return;
+
+		if (!_autoSqWasInPlay)
+		{
+			_autoSqWasInPlay = true;
+			_autoSqActiveTier = 0;
+			openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = 0;
+			_autoSqEmaFps = 0.0;
+			_autoSqAccumTime = 0.0;
+			_autoSqLowTimer = 0.0;
+			_autoSqHighTimer = 0.0;
+			_autoSqCooldown = 1.5;
+		}
+
+		var instFps:Float = 1.0 / rawDt;
+		if (instFps > 240.0) instFps = 240.0;
+		_autoSqEmaFps = (_autoSqEmaFps <= 0.0) ? instFps : (_autoSqEmaFps * 0.90 + instFps * 0.10);
+		_autoSqAccumTime += rawDt;
+		if (_autoSqAccumTime < 0.25) return;
+		var stepDt:Float = _autoSqAccumTime;
+		_autoSqAccumTime = 0.0;
+
+		if (_autoSqCooldown > 0.0)
+		{
+			_autoSqCooldown -= stepDt;
+			return;
+		}
+
+		var ceilingIdx:Int = 0;
+		if (_autoSqActiveTier < ceilingIdx)
+		{
+			_autoSqActiveTier = ceilingIdx;
+			openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = shaderQualityToMaxHeight(SHADER_QUALITY_TIERS[ceilingIdx]);
+		}
+
+		var targetFps:Float = data.unlockFramerate ? 60.0 : Math.min(60.0, Math.max(30.0, data.framerate));
+		var curIdx:Int = _autoSqActiveTier;
+		if (_autoSqEmaFps < targetFps * 0.72 && curIdx < SHADER_QUALITY_TIERS.length - 1)
+		{
+			_autoSqHighTimer = 0.0;
+			_autoSqLowTimer += stepDt;
+			if (_autoSqLowTimer >= 1.5)
+			{
+				var prevQ = SHADER_QUALITY_TIERS[curIdx];
+				curIdx++;
+				_autoSqActiveTier = curIdx;
+				_autoSqLowTimer = 0.0;
+				_autoSqCooldown = 2.0;
+				var nextQ = SHADER_QUALITY_TIERS[curIdx];
+				openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = shaderQualityToMaxHeight(nextQ);
+				backend.DebugTrace.code('GFX:AUTO_SQ', '$prevQ -> $nextQ (fps=${Math.round(_autoSqEmaFps)} target=${Math.round(targetFps)})');
+			}
+		}
+		else if (_autoSqEmaFps >= targetFps * 0.92 && curIdx > ceilingIdx)
+		{
+			_autoSqLowTimer = 0.0;
+			_autoSqHighTimer += stepDt;
+			if (_autoSqHighTimer >= 4.0)
+			{
+				var prevQ = SHADER_QUALITY_TIERS[curIdx];
+				curIdx--;
+				_autoSqActiveTier = curIdx;
+				_autoSqHighTimer = 0.0;
+				_autoSqCooldown = 4.0;
+				var nextQ = SHADER_QUALITY_TIERS[curIdx];
+				openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = shaderQualityToMaxHeight(nextQ);
+				backend.DebugTrace.code('GFX:AUTO_SQ', '$prevQ -> $nextQ (fps=${Math.round(_autoSqEmaFps)} target=${Math.round(targetFps)})');
+			}
+		}
+		else
+		{
+			_autoSqLowTimer = 0.0;
+			_autoSqHighTimer = 0.0;
+		}
 		#end
 	}
 

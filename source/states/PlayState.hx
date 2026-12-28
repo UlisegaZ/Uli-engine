@@ -1100,15 +1100,24 @@ class PlayState extends MusicBeatState
 
 	function setLocalVocalsVolume(vol:Float)
 	{
-		var singleTrack:Bool = (opponentVocals == null || opponentVocals.length <= 0);
-		if (isOnlineMatch() && singleTrack && vol <= 0)
+		var hasPlrTrack:Bool = (vocals != null && vocals.length > 0);
+		var hasOppTrack:Bool = (opponentVocals != null && opponentVocals.length > 0);
+		var singleTrack:Bool = (hasPlrTrack != hasOppTrack) || (!hasPlrTrack && !hasOppTrack);
+		if (singleTrack)
 		{
-			// on single-track voices songs, never mute while the other player is actively singing
-			var sec = (SONG != null && SONG.notes != null && curSection >= 0 && curSection < SONG.notes.length) ? SONG.notes[curSection] : null;
-			if ((sec != null && sec.mustHitSection != onlinePlaysAsBF()) || (Conductor.songPosition - _onlineLastRemoteHitTime) < 1200)
-				return;
+			if (isOnlineMatch() && vol <= 0)
+			{
+				// on single-track voices songs (whether loaded in vocals or opponentVocals, e.g. V-Slice songs with only Voices-kapi-erect.ogg),
+				// never mute while the other player is actively singing
+				var sec = (SONG != null && SONG.notes != null && curSection >= 0 && curSection < SONG.notes.length) ? SONG.notes[curSection] : null;
+				if ((sec != null && sec.mustHitSection != onlinePlaysAsBF()) || (Conductor.songPosition - _onlineLastRemoteHitTime) < 1200)
+					return;
+			}
+			var sole:FlxSound = hasPlrTrack ? vocals : (hasOppTrack ? opponentVocals : vocals);
+			if (sole != null) sole.volume = vol;
+			return;
 		}
-		if (isOnlineMatch() && !onlinePlaysAsBF() && !singleTrack)
+		if (isOnlineMatch() && !onlinePlaysAsBF())
 			opponentVocals.volume = vol;
 		else if (vocals != null)
 			vocals.volume = vol;
@@ -1116,28 +1125,29 @@ class PlayState extends MusicBeatState
 
 	function setRemoteVocalsVolume(vol:Float)
 	{
-		var singleTrack:Bool = (opponentVocals == null || opponentVocals.length <= 0);
-		if (isOnlineMatch() && singleTrack)
+		var hasPlrTrack:Bool = (vocals != null && vocals.length > 0);
+		var hasOppTrack:Bool = (opponentVocals != null && opponentVocals.length > 0);
+		var singleTrack:Bool = (hasPlrTrack != hasOppTrack) || (!hasPlrTrack && !hasOppTrack);
+		if (singleTrack)
 		{
-			if (vol <= 0)
+			if (isOnlineMatch() && vol <= 0)
 			{
-				// on single-track voices songs (e.g. V-Slice songs with only Voices-kapi.ogg)
+				// on single-track voices songs (e.g. V-Slice songs with only Voices-kapi-erect.ogg),
 				// never mute the shared vocal track while the local player is actively hitting notes
 				var sec = (SONG != null && SONG.notes != null && curSection >= 0 && curSection < SONG.notes.length) ? SONG.notes[curSection] : null;
 				if ((sec != null && sec.mustHitSection == onlinePlaysAsBF()) || (Conductor.songPosition - _onlineLastLocalHitTime) < 1200)
 					return;
 			}
-			if (vocals != null) vocals.volume = vol;
+			var sole:FlxSound = hasPlrTrack ? vocals : (hasOppTrack ? opponentVocals : vocals);
+			if (sole != null) sole.volume = vol;
 			return;
 		}
 		if (isOnlineMatch() && !onlinePlaysAsBF())
 		{
 			if (vocals != null) vocals.volume = vol;
 		}
-		else if (!singleTrack)
+		else if (opponentVocals != null)
 			opponentVocals.volume = vol;
-		else if (vocals != null)
-			vocals.volume = vol;
 	}
 
 	public function allowOnlineScriptCharAnim(char:Character, anim:String, forced:Bool):Bool
@@ -1957,6 +1967,11 @@ class PlayState extends MusicBeatState
 			backend.DebugTrace.code('PS:CNE_POST_IN');
 			cne.postCreate();
 			backend.DebugTrace.code('PS:CNE_POST_OUT');
+			if (backend.WidescreenUtil.isWide())
+			{
+				edgeMirrors = new backend.WidescreenUtil.FullscreenEdgeMirrors(camHUD, null, camOther, null, null, null);
+				edgeMirrors.sync(this.members);
+			}
 			onSharedGameplayReady();
 			return;
 		}
@@ -2965,6 +2980,10 @@ class PlayState extends MusicBeatState
 
 		_psMark('stage_scripts_done');
 		generateSong();
+		#if (cpp && android)
+		cpp.vm.Gc.run(true);
+		backend.Native.trimProcessMemory();
+		#end
 		_psMark('gen_song_done');
 
 		// Initialize competitive replay recorder for solo play (re-simulated server-side against /charts/<hash>.json)
@@ -3240,6 +3259,10 @@ class PlayState extends MusicBeatState
 		#end
 
 		_psMark('song_scripts_done');
+		#if (cpp && android)
+		cpp.vm.Gc.run(true);
+		backend.Native.trimProcessMemory();
+		#end
 		if (nativeModchartProj != null)
 		{
 			// Skip Psych's 2-second arrow fade-in tween when a native modchart is active
@@ -3400,10 +3423,7 @@ class PlayState extends MusicBeatState
 		if(!ClientPrefs.data.ghostTapping) for (i in 1...4) Paths.sound('missnote$i');
 		Paths.image('alphabet');
 
-		if (PauseSubState.songName != null)
-			Paths.music(PauseSubState.songName);
-		else if(Paths.formatToSongPath(ClientPrefs.data.pauseMusic) != 'none')
-			Paths.music(Paths.formatToSongPath(ClientPrefs.data.pauseMusic));
+		// pauseMusic is streamed on demand in PauseSubState instead of decoding full PCM during create().
 		_psMark('pause_music_done');
 
 		resetRPC();
@@ -5064,7 +5084,9 @@ class PlayState extends MusicBeatState
 		{
 			if (songData.needsVoices)
 			{
-				var playerPostfix:String = (boyfriend.vocalsFile == null || boyfriend.vocalsFile.length < 1) ? 'Player' : boyfriend.vocalsFile;
+				// Never let an equipped custom skin's vocals_file clobber the song's own vocal track lookup
+				var bfVocalsFile:String = _onlineBfSkinApplied ? '' : boyfriend.vocalsFile;
+				var playerPostfix:String = (bfVocalsFile == null || bfVocalsFile.length < 1) ? 'Player' : bfVocalsFile;
 				var playerVocals = Paths.voicesForDifficulty(songData.song, playerPostfix, diffName);
 				if (playerVocals == null) playerVocals = Paths.voicesForDifficulty(songData.song, null, diffName);
 				if (playerVocals == null && fallbackAudioMod != null && fallbackAudioMod != Mods.currentModDirectory)
@@ -5084,7 +5106,8 @@ class PlayState extends MusicBeatState
 				if (resolvedPlayerVocals != null)
 					vocals.loadEmbedded(resolvedPlayerVocals);
 				
-				var oppPostfix:String = (dad.vocalsFile == null || dad.vocalsFile.length < 1) ? 'Opponent' : dad.vocalsFile;
+				var dadVocalsFile:String = _onlineDadSkinApplied ? '' : dad.vocalsFile;
+				var oppPostfix:String = (dadVocalsFile == null || dadVocalsFile.length < 1) ? 'Opponent' : dadVocalsFile;
 				var oppVocals = Paths.voicesForDifficulty(songData.song, oppPostfix, diffName);
 				if (oppVocals == null && fallbackAudioMod != null && fallbackAudioMod != Mods.currentModDirectory)
 				{
@@ -5095,7 +5118,7 @@ class PlayState extends MusicBeatState
 				}
 				if (oppVocals == null && fallbackAudioMod != null && backend.CNECompact.isActive())
 					oppVocals = backend.CNECompact.resolveEditorAudio(songData.song, false, oppPostfix, diffName, false, fallbackAudioMod);
-				if(oppVocals != null && oppVocals.length > 0) opponentVocals.loadEmbedded(oppVocals);
+				if (oppVocals != null) opponentVocals.loadEmbedded(oppVocals);
 				backend.DebugTrace.code('PS:VOCALS', 'p=' + Math.round(vocals.length) + ' o=' + Math.round(opponentVocals.length) + ' pf=' + playerPostfix + ' opf=' + oppPostfix);
 			}
 		}
@@ -10023,6 +10046,11 @@ class PlayState extends MusicBeatState
 			backend.DebugTrace.markFirstPlayUpdate();
 			cne.update(elapsed, function() _superUpdate(elapsed));
 			onSharedGameplayUpdate(elapsed);
+			if (edgeMirrors != null)
+			{
+				edgeMirrors.sync(this.members);
+				edgeMirrors.syncCameras();
+			}
 			return;
 		}
 		if (_onlineLockedBfChar != null || _onlineLockedDadChar != null)
@@ -10888,12 +10916,18 @@ class PlayState extends MusicBeatState
 				online.OnlineManager.sendFpsUpdate(curFps);
 				refreshOnlineOppHud();
 			}
-			// keep opponent audible on single-track Voices.ogg after a player miss
-			if (vocals != null && (opponentVocals == null || opponentVocals.length <= 0) && _onlineOppMissedTimer <= 0 && vocals.volume < 1)
+			// keep opponent audible on single-track Voices songs (either vocals-only or opponentVocals-only) after a miss
+			var hasPlrV:Bool = (vocals != null && vocals.length > 0);
+			var hasOppV:Bool = (opponentVocals != null && opponentVocals.length > 0);
+			if (hasPlrV != hasOppV && _onlineOppMissedTimer <= 0)
 			{
-				var sec = (SONG != null && SONG.notes != null && curSection >= 0 && curSection < SONG.notes.length) ? SONG.notes[curSection] : null;
-				if (sec != null && sec.mustHitSection != onlinePlaysAsBF())
-					vocals.volume = 1;
+				var soleV:FlxSound = hasPlrV ? vocals : opponentVocals;
+				if (soleV != null && soleV.volume < 1)
+				{
+					var sec = (SONG != null && SONG.notes != null && curSection >= 0 && curSection < SONG.notes.length) ? SONG.notes[curSection] : null;
+					if (sec != null && sec.mustHitSection != onlinePlaysAsBF())
+						soleV.volume = 1;
+				}
 			}
 		}
 		if (edgeMirrors != null)
@@ -11177,6 +11211,11 @@ class PlayState extends MusicBeatState
 	override public function draw()
 	{
 		backend.DebugTrace.markFirstPlayDraw();
+		if (states.LoadingState.benchPxTest)
+		{
+			states.LoadingState.benchPxTest = false;
+			Paths.runBenchPixelReadTest();
+		}
 		if (cne != null)
 		{
 			cne.draw(_superDraw);

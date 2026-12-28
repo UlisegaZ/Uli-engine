@@ -961,6 +961,7 @@ class GameBananaClient
 							saveLocalModUrl(instFolder, cleanPage);
 						if (cleanDl.length > 0)
 							saveLocalModDlUrl(instFolder, cleanDl);
+						online.OnlineModSync.ensureModRegisteredAndEnabled(instFolder);
 					}
 					if (cleanPage.length > 0 && online.competitive.CompetitiveClient.getAuthToken().length > 0)
 					{

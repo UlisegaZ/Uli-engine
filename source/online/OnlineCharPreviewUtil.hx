@@ -1700,18 +1700,30 @@ class OnlineCharPreviewUtil
 				var co:Dynamic = haxe.Json.parse(raw);
 				if (co != null)
 				{
+					inline function collectVSliceImg(rawRef:String)
+					{
+						if (rawRef == null) return;
+						var stripped = VSliceModCompat.stripLibraryPrefix(rawRef).trim().replace('\\', '/');
+						if (stripped.length == 0) return;
+						var prevLen = out.length;
+						collectImgRef(stripped, ['', 'shared/', 'preload/'], false);
+						if (out.length == prevLen && stripped.toLowerCase().startsWith('characters/'))
+							collectImgRef(stripped.substr('characters/'.length), ['', 'shared/', 'preload/'], false);
+					}
 					var imgField:String = (co.assetPath != null) ? Std.string(co.assetPath) : ((co.image != null) ? Std.string(co.image) : '');
 					for (part in imgField.split(','))
-						collectImgRef(VSliceModCompat.stripLibraryPrefix(part), ['', 'shared/', 'preload/'], false);
+						collectVSliceImg(part);
 					if (co.animations != null && Std.isOfType(co.animations, Array))
 					{
 						for (an in (cast co.animations : Array<Dynamic>))
 						{
 							if (an == null) continue;
 							if (an.assetPath != null)
-								collectImgRef(VSliceModCompat.stripLibraryPrefix(Std.string(an.assetPath)), ['', 'shared/', 'preload/'], false);
+								collectVSliceImg(Std.string(an.assetPath));
+							if (an.asset != null)
+								collectVSliceImg(Std.string(an.asset));
 							if (an.vsliceAssetPath != null)
-								collectImgRef(VSliceModCompat.stripLibraryPrefix(Std.string(an.vsliceAssetPath)), ['', 'shared/', 'preload/'], false);
+								collectVSliceImg(Std.string(an.vsliceAssetPath));
 						}
 					}
 					var ic:String = (co.healthIcon != null && co.healthIcon.id != null) ? Std.string(co.healthIcon.id).trim() : src.actualId;
