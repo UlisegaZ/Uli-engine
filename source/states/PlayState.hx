@@ -1828,6 +1828,8 @@ class PlayState extends MusicBeatState
 		if (isOnlineMatch())
 		{
 			playbackRate = 1.0;
+			healthGain = 1.0;
+			healthLoss = 1.0;
 			instakillOnMiss = false;
 			practiceMode = false;
 			cpuControlled = false;
@@ -2989,8 +2991,9 @@ class PlayState extends MusicBeatState
 		#end
 		_psMark('gen_song_done');
 
-		// Initialize competitive replay recorder for solo play (re-simulated server-side against /charts/<hash>.json)
+		// Initialize competitive replay recorder (re-simulated server-side against canonical chart JSON)
 		online.competitive.CompetitiveReplay.activeRecorder = null;
+		online.competitive.CompetitiveClient.pendingPopup = null;
 		if (_isWatchingReplay && online.competitive.CompetitiveReplay.activeReplayData != null)
 		{
 			var repOwner = Std.string(online.competitive.CompetitiveReplay.activeReplayData.player != null ? online.competitive.CompetitiveReplay.activeReplayData.player : 'Player');
@@ -3007,7 +3010,7 @@ class PlayState extends MusicBeatState
 			_replayBadgeTxt.cameras = [camOther];
 			add(_replayBadgeTxt);
 		}
-		else if (!chartingMode && SONG != null && (!isOnlineMatch() || (!isNotesOnlyMode() && (online.OnlineManager.room == null || online.OnlineManager.room.overchart == null || online.OnlineManager.room.overchart <= 0))))
+		else if (!chartingMode && SONG != null && (!isOnlineMatch() || (!isNotesOnlyMode() && online.OnlineManager.matchOverchart <= 0 && (online.OnlineManager.room == null || online.OnlineManager.room.overchart == null || online.OnlineManager.room.overchart <= 0))))
 		{
 			try
 			{
@@ -12841,7 +12844,8 @@ public var transitioning = false;
 							onlineMaxCombo,
 							totalNotesHit,
 							1.0,
-							false
+							true,
+							cpuControlled
 						);
 					}
 					catch (_:Dynamic) {}
@@ -14857,6 +14861,8 @@ public var transitioning = false;
 	public function goodNoteHit(note:Note)
 	{
 		if(note.wasGoodHit) return;
+		if(cpuControlled && online.competitive.CompetitiveReplay.activeRecorder != null)
+			online.competitive.CompetitiveReplay.activeRecorder.botplayUsed = true;
 		if(cpuControlled && (note.ignoreNote || !note.vsliceScoreable)) return;
 
 		var isSus:Bool = note.isSustainNote; //GET OUT OF MY HEAD, GET OUT OF MY HEAD, GET OUT OF MY HEAD

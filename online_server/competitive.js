@@ -874,7 +874,7 @@ function resimulateReplay(canonicalObj, replay) {
     const pm = /^(\d+)k?$/.exec(rawPortKeys);
     if (pm) {
       const pk = parseInt(pm[1], 10);
-      if (pk >= 4 && pk <= 9) effectiveKeys = pk;
+      if (pk >= 1 && pk <= 9) effectiveKeys = pk;
     }
   }
   if (effectiveKeys < baseKeys) {

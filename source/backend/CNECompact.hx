@@ -14525,7 +14525,7 @@ class CneSession {
 		online.competitive.CompetitiveReplay.activeRecorder = null;
 		try {
 			var cOnline = online.OnlineManager.isInMatch();
-			var cRoomOver = cOnline && (online.OnlineManager.room != null && online.OnlineManager.room.overchart != null && online.OnlineManager.room.overchart > 0);
+			var cRoomOver = cOnline && (online.OnlineManager.matchOverchart > 0 || (online.OnlineManager.room != null && online.OnlineManager.room.overchart != null && online.OnlineManager.room.overchart > 0));
 			if (!states.PlayState.chartingMode && !isBotplay() && !practiceMode && (!cOnline || (!isNotesOnlyMode() && !cRoomOver)) && _prePortCompCanon != null && _prePortCompHash != null && _prePortCompHash.length == 64) {
 				var cMod = (CNECompact.activeMod != null) ? CNECompact.activeMod : '';
 				var cDiff = (difficulty != null && difficulty.length > 0) ? difficulty : 'normal';
@@ -16968,7 +16968,7 @@ class CneSession {
 				var cWeighted:Float = sicks + goods * 0.67 + bads * 0.34;
 				cneRankPopup = online.competitive.CompetitiveReplay.activeRecorder.finalizeAndSubmit(
 					songScore, accuracy, sicks, goods, bads, shits, misses, maxCombo, cWeighted,
-					online.OnlineManager.isInMatch() ? 1.0 : getActivePlaybackRate(), !online.OnlineManager.isInMatch()
+					online.OnlineManager.isInMatch() ? 1.0 : getActivePlaybackRate(), true, isBotplay()
 				);
 			} catch (_:Dynamic) {}
 			online.competitive.CompetitiveReplay.activeRecorder = null;

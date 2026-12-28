@@ -76,6 +76,7 @@ class CompetitiveRecorder
 	public var modUrl:String = '';
 	public var opponentMode:Bool = false;
 	public var isOnlineMatchPlay:Bool = false;
+	public var botplayUsed:Bool = false;
 	public var lengthMs:Int = 0;
 	public var playerNoteTimes:Array<Float> = [];
 
@@ -101,8 +102,14 @@ class CompetitiveRecorder
 		opponentMode = oppMode;
 		isOnlineMatchPlay = isOnline;
 		lengthMs = songLengthMs;
-		portkeys = Std.string(ClientPrefs.getGameplaySetting('portkeys'));
-		overchart = isOnline ? 'Off' : Std.string(ClientPrefs.getGameplaySetting('overchart'));
+		portkeys = isOnline
+			? ((online.OnlineManager.matchPortKeys >= 1 && online.OnlineManager.matchPortKeys <= 9) ? '${online.OnlineManager.matchPortKeys}K' : 'Off')
+			: Std.string(ClientPrefs.getGameplaySetting('portkeys'));
+		overchart = isOnline
+			? ((online.OnlineManager.matchOverchart > 0) ? '${online.OnlineManager.matchOverchart}'
+				: ((online.OnlineManager.room != null && online.OnlineManager.room.overchart != null && online.OnlineManager.room.overchart > 0)
+					? '${online.OnlineManager.room.overchart}' : 'Off'))
+			: Std.string(ClientPrefs.getGameplaySetting('overchart'));
 
 		if (prePortCanonicalJson != null && prePortCanonicalJson.length > 0 && prePortChartHash != null && prePortChartHash.length == 64)
 		{
@@ -171,7 +178,8 @@ class CompetitiveRecorder
 		maxCombo:Int,
 		notesHitWeighted:Float,
 		playbackRate:Float,
-		queueGlobalPopup:Bool = true
+		queueGlobalPopup:Bool = true,
+		botplayActive:Bool = false
 	):PendingRankPopup
 	{
 		if (states.PlayState.chartingMode) return null;
@@ -180,11 +188,12 @@ class CompetitiveRecorder
 		var density = FunkinPoints.calcSongDensity(playerNoteTimes, lengthMs, playbackRate);
 		var estFP = FunkinPoints.calcFP(accRatio, misses, density, notesHitWeighted, maxCombo);
 
+		var effBotplay:Bool = botplayUsed || botplayActive || (!isOnlineMatchPlay && ClientPrefs.getGameplaySetting('botplay') == true);
 		var modsObj:Dynamic = {
 			songspeed: isOnlineMatchPlay ? 1.0 : playbackRate,
-			overchart: isOnlineMatchPlay ? 'Off' : overchart,
+			overchart: isOnlineMatchPlay ? ((overchart != null && overchart.length > 0) ? overchart : 'Off') : overchart,
 			portkeys: portkeys,
-			botplay: isOnlineMatchPlay ? false : (ClientPrefs.getGameplaySetting('botplay') == true),
+			botplay: effBotplay,
 			practice: isOnlineMatchPlay ? false : (ClientPrefs.getGameplaySetting('practice') == true),
 			instakill: isOnlineMatchPlay ? false : (ClientPrefs.getGameplaySetting('instakill') == true),
 			healthgain: isOnlineMatchPlay ? 1.0 : ClientPrefs.getGameplaySetting('healthgain'),
@@ -205,8 +214,8 @@ class CompetitiveRecorder
 		);
 
 		var isRankedLocal = false; // Server is authoritative for ranked status (prevents spoofed local Drive links)
-		// Never submit scores for non-base mods without a recorded GameBanana/Drive link
-		var hasValidSource = (modFolder.length == 0 || modUrl.length > 0);
+		// In online play let the server accept charts already ranked/mirrored in its catalog even without a local link
+		var hasValidSource = isOnlineMatchPlay || (modFolder.length == 0 || modUrl.length > 0);
 		var willSubmit = validMods && hasValidSource && accPct >= 5 && CompetitiveClient.getAuthToken().length > 0;
 
 		var payloadObj:Dynamic = {

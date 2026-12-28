@@ -119,7 +119,7 @@ class CrashRecoveryUtil
 	static function classifyCrash(errMsg:String, stackStr:String, modName:String):String
 	{
 		var low:String = ((errMsg != null ? errMsg : '') + ' ' + (stackStr != null ? stackStr : '')).toLowerCase();
-		if (low.indexOf('out of memory') >= 0 || low.indexOf('bad_alloc') >= 0 || low.indexOf('oom') >= 0 || low.indexOf('memory allocation') >= 0)
+		if (low.indexOf('out of memory') >= 0 || low.indexOf('bad_alloc') >= 0 || low.indexOf('memory allocation') >= 0 || ~/\boom(?:_kill)?\b/.match(low))
 			return 'oom';
 		if (low.indexOf('.hx:') >= 0 && (low.indexOf('hscript') >= 0 || low.indexOf('funkinlua') >= 0 || low.indexOf('codename') >= 0 || low.indexOf('.lua') >= 0 || low.indexOf('.hxc') >= 0))
 			return 'mod_script';

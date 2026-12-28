@@ -149,36 +149,203 @@ class MiuixUI
 		if (w < 1) w = 1;
 		if (h < 1) h = 1;
 		var bmp = new BitmapData(w, h, true, 0x00000000);
-		var shape = new Shape();
-		var halfB = borderWidth * 0.5;
-		var rw = Math.max(1.0, w - borderWidth);
-		var rh = Math.max(1.0, h - borderWidth);
-		var alpha = ((color >>> 24) & 0xFF) / 255.0;
 
-		if (subtleGradient && h >= 16)
+		var fillAlpha:Float = ((color >>> 24) & 0xFF) / 255.0;
+		var fr0:Float = (color >> 16) & 0xFF;
+		var fg0:Float = (color >> 8) & 0xFF;
+		var fb0:Float = color & 0xFF;
+
+		var hasBorder:Bool = (borderWidth > 0 && borderCol != 0);
+		var borderAlpha:Float = hasBorder ? (((borderCol >>> 24) & 0xFF) / 255.0) : 0.0;
+		if (borderAlpha <= 0.0) hasBorder = false;
+		var sr0:Float = hasBorder ? ((borderCol >> 16) & 0xFF) : 0.0;
+		var sg0:Float = hasBorder ? ((borderCol >> 8) & 0xFF) : 0.0;
+		var sb0:Float = hasBorder ? (borderCol & 0xFF) : 0.0;
+
+		if (fillAlpha <= 0.0 && !hasBorder) return bmp;
+
+		var halfB:Float = hasBorder ? (borderWidth * 0.5) : 0.0;
+		var rw:Float = Math.max(1.0, w - (hasBorder ? borderWidth : 0.0));
+		var rh:Float = Math.max(1.0, h - (hasBorder ? borderWidth : 0.0));
+		var cx:Float = w * 0.5;
+		var cy:Float = h * 0.5;
+		var hw:Float = rw * 0.5;
+		var hh:Float = rh * 0.5;
+		var halfMin:Float = Math.min(rw, rh) * 0.5;
+		var useRect:Bool = (radius <= 0.5 || halfMin <= 0.5);
+
+		var r:Float = 0.0;
+		var p:Float = 0.0;
+		var invP:Float = 0.0;
+		var nExp:Float = 2.0;
+		var useCircleCorner:Bool = true;
+		if (!useRect)
 		{
-			var baseRgb:Int = color & 0xFFFFFF;
-			var r0:Int = (baseRgb >> 16) & 0xFF;
-			var g0:Int = (baseRgb >> 8) & 0xFF;
-			var b0:Int = baseRgb & 0xFF;
-			var botRgb:Int = (Std.int(r0 * 0.93) << 16) | (Std.int(g0 * 0.93) << 8) | Std.int(b0 * 0.93);
-			var mat = new Matrix();
-			mat.createGradientBox(rw, rh, Math.PI * 0.5, halfB, halfB);
-			shape.graphics.beginGradientFill(GradientType.LINEAR, [baseRgb, botRgb], [alpha, alpha], [0, 255], mat);
+			r = Math.min(radius, halfMin);
+			var ratio:Float = r / halfMin;
+			var pillBlend:Float = FlxMath.bound((ratio - 0.72) / 0.28, 0.0, 1.0);
+			var ext:Float = 1.24 * (1.0 - pillBlend) + 1.0 * pillBlend;
+			p = Math.min(halfMin, r * ext);
+			invP = (p > 1e-5) ? (1.0 / p) : 0.0;
+			nExp = 2.56 * (1.0 - pillBlend) + 2.0 * pillBlend;
+			useCircleCorner = (pillBlend >= 0.999 || nExp <= 2.001);
+		}
+		var invN:Float = 1.0 / nExp;
+		var innerW:Float = hw - p;
+		var innerH:Float = hh - p;
+		var doGrad:Bool = (subtleGradient && h >= 16);
+		var invRh:Float = (rh > 1e-5) ? (1.0 / rh) : 0.0;
+
+		#if (lime && sys)
+		var rawData:lime.utils.UInt8Array = (bmp.image != null && bmp.image.buffer != null && bmp.image.buffer.format == lime.graphics.PixelFormat.BGRA32)
+			? bmp.image.data : null;
+		var isPremul:Bool = (rawData != null && bmp.image.buffer.premultiplied);
+		var stride:Int = (rawData != null) ? bmp.image.buffer.stride : 0;
+		#else
+		var rawData:Dynamic = null;
+		var isPremul:Bool = false;
+		var stride:Int = 0;
+		#end
+
+		if (rawData == null) bmp.lock();
+
+		for (y in 0...h)
+		{
+			var py:Float = y + 0.5;
+			var ay:Float = Math.abs(py - cy);
+			var fr:Float = fr0;
+			var fg:Float = fg0;
+			var fb:Float = fb0;
+			if (doGrad)
+			{
+				var gt:Float = (py - halfB) * invRh;
+				if (gt < 0.0) gt = 0.0;
+				else if (gt > 1.0) gt = 1.0;
+				var gMul:Float = 1.0 - 0.07 * gt;
+				fr = fr0 * gMul;
+				fg = fg0 * gMul;
+				fb = fb0 * gMul;
+			}
+
+			var rowOff:Int = y * stride;
+			for (x in 0...w)
+			{
+				var px:Float = x + 0.5;
+				var ax:Float = Math.abs(px - cx);
+				var sd:Float;
+				if (useRect)
+				{
+					var dx:Float = ax - hw;
+					var dy:Float = ay - hh;
+					sd = (dx > 0.0 && dy > 0.0) ? Math.sqrt(dx * dx + dy * dy) : Math.max(dx, dy);
+				}
+				else
+				{
+					var qx:Float = ax - innerW;
+					var qy:Float = ay - innerH;
+					if (qx > 0.0 && qy > 0.0)
+					{
+						if (useCircleCorner)
+						{
+							sd = Math.sqrt(qx * qx + qy * qy) - p;
+						}
+						else
+						{
+							var nx:Float = qx * invP;
+							var ny:Float = qy * invP;
+							var dNorm:Float = Math.pow(Math.pow(nx, nExp) + Math.pow(ny, nExp), invN);
+							var gx:Float = Math.pow(nx, nExp - 1.0);
+							var gy:Float = Math.pow(ny, nExp - 1.0);
+							var gLen:Float = Math.sqrt(gx * gx + gy * gy);
+							sd = (dNorm - 1.0) * p / (gLen > 1e-4 ? gLen : 1.0);
+						}
+					}
+					else
+					{
+						sd = Math.max(qx, qy) - p;
+					}
+				}
+
+				var fillCov:Float = 0.5 - sd;
+				if (fillCov < 0.0) fillCov = 0.0;
+				else if (fillCov > 1.0) fillCov = 1.0;
+
+				var fa:Float = fillAlpha * fillCov;
+				var sa:Float = 0.0;
+				if (hasBorder)
+				{
+					var sc:Float = 0.5 - (Math.abs(sd) - halfB);
+					if (sc < 0.0) sc = 0.0;
+					else if (sc > 1.0) sc = 1.0;
+					sa = borderAlpha * sc;
+				}
+
+				var invSa:Float = 1.0 - sa;
+				var outA:Float = sa + fa * invSa;
+				if (outA <= 0.0005) continue;
+
+				var pr:Float = sr0 * sa + fr * fa * invSa;
+				var pg:Float = sg0 * sa + fg * fa * invSa;
+				var pb:Float = sb0 * sa + fb * fa * invSa;
+
+				var aByte:Int = Std.int(outA * 255.0 + 0.5);
+				if (aByte > 255) aByte = 255;
+
+				if (rawData != null)
+				{
+					var rByte:Int;
+					var gByte:Int;
+					var bByte:Int;
+					if (isPremul)
+					{
+						rByte = Std.int(pr + 0.5);
+						gByte = Std.int(pg + 0.5);
+						bByte = Std.int(pb + 0.5);
+						if (rByte > aByte) rByte = aByte;
+						if (gByte > aByte) gByte = aByte;
+						if (bByte > aByte) bByte = aByte;
+					}
+					else
+					{
+						var invOa:Float = 1.0 / outA;
+						rByte = Std.int(pr * invOa + 0.5);
+						gByte = Std.int(pg * invOa + 0.5);
+						bByte = Std.int(pb * invOa + 0.5);
+						if (rByte > 255) rByte = 255;
+						if (gByte > 255) gByte = 255;
+						if (bByte > 255) bByte = 255;
+					}
+					var off:Int = rowOff + (x << 2);
+					rawData[off] = bByte;
+					rawData[off + 1] = gByte;
+					rawData[off + 2] = rByte;
+					rawData[off + 3] = aByte;
+				}
+				else
+				{
+					var invOa:Float = 1.0 / outA;
+					var rByte:Int = Std.int(pr * invOa + 0.5);
+					var gByte:Int = Std.int(pg * invOa + 0.5);
+					var bByte:Int = Std.int(pb * invOa + 0.5);
+					if (rByte > 255) rByte = 255;
+					if (gByte > 255) gByte = 255;
+					if (bByte > 255) bByte = 255;
+					bmp.setPixel32(x, y, (aByte << 24) | (rByte << 16) | (gByte << 8) | bByte);
+				}
+			}
+		}
+
+		if (rawData != null)
+		{
+			#if (lime && sys)
+			bmp.image.dirty = true;
+			bmp.image.version++;
+			#end
 		}
 		else
 		{
-			shape.graphics.beginFill(color & 0xFFFFFF, alpha);
+			bmp.unlock();
 		}
-		drawSquircleRect(shape.graphics, halfB, halfB, rw, rh, radius);
-		shape.graphics.endFill();
-
-		if (borderWidth > 0 && borderCol != 0)
-		{
-			shape.graphics.lineStyle(borderWidth, borderCol & 0xFFFFFF, ((borderCol >>> 24) & 0xFF) / 255.0);
-			drawSquircleRect(shape.graphics, halfB, halfB, rw, rh, radius);
-		}
-		bmp.draw(shape, null, null, null, null, true);
 		return bmp;
 	}
 
@@ -186,11 +353,88 @@ class MiuixUI
 	{
 		if (d < 2) d = 2;
 		var bmp = new BitmapData(d, d, true, 0x00000000);
-		var shape = new Shape();
-		shape.graphics.beginFill(color & 0xFFFFFF, ((color >>> 24) & 0xFF) / 255.0);
-		shape.graphics.drawCircle(d * 0.5, d * 0.5, d * 0.5);
-		shape.graphics.endFill();
-		bmp.draw(shape, null, null, null, null, true);
+		var fillAlpha:Float = ((color >>> 24) & 0xFF) / 255.0;
+		if (fillAlpha <= 0.0) return bmp;
+
+		var r0:Float = (color >> 16) & 0xFF;
+		var g0:Float = (color >> 8) & 0xFF;
+		var b0:Float = color & 0xFF;
+		var rad:Float = d * 0.5;
+
+		#if (lime && sys)
+		var rawData:lime.utils.UInt8Array = (bmp.image != null && bmp.image.buffer != null && bmp.image.buffer.format == lime.graphics.PixelFormat.BGRA32)
+			? bmp.image.data : null;
+		var isPremul:Bool = (rawData != null && bmp.image.buffer.premultiplied);
+		var stride:Int = (rawData != null) ? bmp.image.buffer.stride : 0;
+		#else
+		var rawData:Dynamic = null;
+		var isPremul:Bool = false;
+		var stride:Int = 0;
+		#end
+
+		if (rawData == null) bmp.lock();
+
+		for (y in 0...d)
+		{
+			var dy:Float = (y + 0.5) - rad;
+			var dy2:Float = dy * dy;
+			var rowOff:Int = y * stride;
+			for (x in 0...d)
+			{
+				var dx:Float = (x + 0.5) - rad;
+				var cov:Float = 0.5 - (Math.sqrt(dx * dx + dy2) - rad);
+				if (cov <= 0.0) continue;
+				if (cov > 1.0) cov = 1.0;
+
+				var oa:Float = fillAlpha * cov;
+				var aByte:Int = Std.int(oa * 255.0 + 0.5);
+				if (aByte <= 0) continue;
+				if (aByte > 255) aByte = 255;
+
+				if (rawData != null)
+				{
+					var rByte:Int;
+					var gByte:Int;
+					var bByte:Int;
+					if (isPremul)
+					{
+						rByte = Std.int(r0 * oa + 0.5);
+						gByte = Std.int(g0 * oa + 0.5);
+						bByte = Std.int(b0 * oa + 0.5);
+						if (rByte > aByte) rByte = aByte;
+						if (gByte > aByte) gByte = aByte;
+						if (bByte > aByte) bByte = aByte;
+					}
+					else
+					{
+						rByte = Std.int(r0);
+						gByte = Std.int(g0);
+						bByte = Std.int(b0);
+					}
+					var off:Int = rowOff + (x << 2);
+					rawData[off] = bByte;
+					rawData[off + 1] = gByte;
+					rawData[off + 2] = rByte;
+					rawData[off + 3] = aByte;
+				}
+				else
+				{
+					bmp.setPixel32(x, y, (aByte << 24) | (color & 0xFFFFFF));
+				}
+			}
+		}
+
+		if (rawData != null)
+		{
+			#if (lime && sys)
+			bmp.image.dirty = true;
+			bmp.image.version++;
+			#end
+		}
+		else
+		{
+			bmp.unlock();
+		}
 		return bmp;
 	}
 

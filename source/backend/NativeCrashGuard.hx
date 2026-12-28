@@ -14,27 +14,58 @@ static char g_uliBreadcrumb[512] = "Startup";
 #if defined(_WIN32)
 #include <windows.h>
 
-static void uliWriteNativeCrashWin(const char* title, unsigned long code, void* addr) {
+static void uliFormatModAddrWin(FILE* f, uintptr_t baseAddr, void* addr) {
+	uintptr_t ptr = (uintptr_t)addr;
+	HMODULE mod = NULL;
+	if (ptr != 0 && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ptr, &mod) && mod != NULL) {
+		uintptr_t modBase = (uintptr_t)mod;
+		if (modBase == baseAddr) {
+			fprintf(f, "+0x%llX", (unsigned long long)(ptr - modBase));
+			return;
+		}
+		char modPath[MAX_PATH];
+		DWORD len = GetModuleFileNameA(mod, modPath, MAX_PATH);
+		if (len > 0 && len < MAX_PATH) {
+			const char* baseName = modPath;
+			for (const char* p = modPath; *p; p++) {
+				if (*p == 92 || *p == 47) baseName = p + 1;
+			}
+			fprintf(f, "%s+0x%llX", baseName, (unsigned long long)(ptr - modBase));
+			return;
+		}
+	}
+	if (baseAddr != 0 && ptr >= baseAddr && ptr - baseAddr < 0x10000000ULL)
+		fprintf(f, "+0x%llX", (unsigned long long)(ptr - baseAddr));
+	else
+		fprintf(f, "0x%p", addr);
+}
+
+static void uliWriteNativeCrashWin(const char* title, unsigned long code, void* addr, EXCEPTION_POINTERS* ep) {
 	if (g_uliCrashPath[0] == 0) return;
 	FILE* f = fopen(g_uliCrashPath, "wb");
 	if (f) {
 		HMODULE baseMod = GetModuleHandleA(NULL);
 		uintptr_t baseAddr = (uintptr_t)baseMod;
-		uintptr_t faultAddr = (uintptr_t)addr;
-		uintptr_t rva = (faultAddr >= baseAddr) ? (faultAddr - baseAddr) : 0;
 		fprintf(f, "Native Crash Guard (Windows x64)\\n\\n");
 		fprintf(f, "Fatal Native Error: %s\\n", title ? title : "Unhandled Native Exception");
 		fprintf(f, "Context: %s\\n", g_uliBreadcrumb[0] ? g_uliBreadcrumb : "Unknown");
 		fprintf(f, "Exception Code: 0x%08lX\\n", code);
-		fprintf(f, "Fault Address: 0x%p (RVA: +0x%llX)\\n", addr, (unsigned long long)rva);
+		fprintf(f, "Fault Address: 0x%p (", addr);
+		uliFormatModAddrWin(f, baseAddr, addr);
+		fprintf(f, ")\\n");
+		if (code == EXCEPTION_ACCESS_VIOLATION && ep && ep->ExceptionRecord && ep->ExceptionRecord->NumberParameters >= 2) {
+			ULONG_PTR op = ep->ExceptionRecord->ExceptionInformation[0];
+			const char* opName = (op == 1) ? "write" : ((op == 8) ? "exec" : "read");
+			fprintf(f, "Access Violation: %s at 0x%p\\n", opName, (void*)ep->ExceptionRecord->ExceptionInformation[1]);
+		}
 		void* frames[64];
 		USHORT nFrames = CaptureStackBackTrace(0, 64, frames, NULL);
 		if (nFrames > 0) {
 			fprintf(f, "Stack RVAs:");
 			for (USHORT i = 0; i < nFrames; i++) {
-				uintptr_t fa = (uintptr_t)frames[i];
-				if (fa >= baseAddr && fa - baseAddr < 0x10000000ULL)
-					fprintf(f, " +0x%llX", (unsigned long long)(fa - baseAddr));
+				if (frames[i] == NULL) continue;
+				fprintf(f, " ");
+				uliFormatModAddrWin(f, baseAddr, frames[i]);
 			}
 			fprintf(f, "\\n");
 		}
@@ -55,12 +86,12 @@ static LONG WINAPI uliWinSehFilter(EXCEPTION_POINTERS* ep) {
 		case EXCEPTION_ARRAY_BOUNDS_EXCEEDED: name = "Array Bounds Exceeded"; break;
 		default: break;
 	}
-	uliWriteNativeCrashWin(name, code, addr);
+	uliWriteNativeCrashWin(name, code, addr, ep);
 	return EXCEPTION_EXECUTE_HANDLER;
 }
 
 static void uliWinTerminate() {
-	uliWriteNativeCrashWin("C++ std::terminate() called", 0xE06D7363UL, NULL);
+	uliWriteNativeCrashWin("C++ std::terminate() called", 0xE06D7363UL, NULL, NULL);
 	_exit(1);
 }
 

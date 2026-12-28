@@ -1046,6 +1046,7 @@ class OnlineRoomState extends MusicBeatState
 	var noticeBg:FlxSprite;
 	var noticeTxt:FlxText;
 	var _noticeTimer:Float = 0;
+	var _gainToast:online.competitive.FreeplayGainToast = null;
 	var _builtThemeDark:Bool = true;
 	var _themePollTimer:Float = 0.0;
 	var _wasSubStateOpen:Bool = false;
@@ -13081,9 +13082,6 @@ function spawnIsolatedLobbyChar(
 		charCtxGroup.add(hdrTxt);
 
 		var curX:Float = charCtxPanelX + Math.round((panelW - btnsTotalW) * 0.5);
-		var btnY:Float = charCtxPanelY + 24;
-		for (act in actions)
-		{
 			var cb = act.onClick;
 			var btn = OnlineUiKit.styleModernButton(new MiuixButton(curX, btnY, btnSize, btnSize, '', function() {
 				_ctxActionConsumedClick = true;
@@ -14759,6 +14757,51 @@ function spawnIsolatedLobbyChar(
 		updateCharacterDragAndPositions(elapsed);
 		updateVoiceChatVisuals(elapsed);
 
+		online.competitive.CompetitiveClient.pollMainCallbacks();
+		var pendingRankPop = online.competitive.CompetitiveClient.pendingPopup;
+		if (pendingRankPop != null && !pendingRankPop.submitting)
+		{
+			online.competitive.CompetitiveClient.pendingPopup = null;
+			if (pendingRankPop.ranked)
+			{
+				if (pendingRankPop.totalPoints > 0 && OnlineManager.room != null && OnlineManager.room.members != null)
+				{
+					for (m in OnlineManager.room.members)
+					{
+						if (m != null && m.id == OnlineManager.myId)
+						{
+							if (m.globalFP == null || pendingRankPop.totalPoints > m.globalFP)
+								m.globalFP = pendingRankPop.totalPoints;
+							break;
+						}
+					}
+				}
+				var gFP:Int = Math.floor(pendingRankPop.gainedPoints);
+				var gRk:Int = pendingRankPop.climbedRanks;
+				if (gFP > 0 || gRk > 0)
+				{
+					if (_gainToast != null)
+					{
+						remove(_gainToast, true);
+						_gainToast.destroy();
+						_gainToast = null;
+					}
+					var selfToast:online.competitive.FreeplayGainToast = null;
+					selfToast = new online.competitive.FreeplayGainToast(gFP, gRk, function() {
+						if (_gainToast == selfToast)
+						{
+							remove(selfToast, true);
+							selfToast.destroy();
+							_gainToast = null;
+						}
+					});
+					selfToast.cameras = [camUI];
+					_gainToast = selfToast;
+					add(selfToast);
+				}
+			}
+		}
+
 		if (_noticeTimer > 0)
 		{
 			_noticeTimer -= elapsed;
@@ -16083,6 +16126,7 @@ function spawnIsolatedLobbyChar(
 		_previewLoadGen++;
 		disposeActivePreviewSound();
 		if (_chatMeasureTxt != null) { try _chatMeasureTxt.destroy() catch (_:Dynamic) {} _chatMeasureTxt = null; }
+		if (_gainToast != null) { try _gainToast.destroy() catch (_:Dynamic) {} _gainToast = null; }
 		if (_mouseUiPt != null) { _mouseUiPt.put(); _mouseUiPt = null; }
 		_lastActorPan.clear();
 		_actorBadgeMuted.clear();

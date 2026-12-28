@@ -85,6 +85,10 @@ class OnlineResultsState extends MusicBeatState
 	var _tallies:Array<OnlineTallyCounter> = [];
 	var _scoreDisplay:OnlineScoreDisplay = null;
 	var _inspectLbl:FlxText = null;
+	var _rankFpTxt:FlxText = null;
+	var _gainToast:online.competitive.FreeplayGainToast = null;
+	var _lastRankRev:Int = -1;
+	var _rankPopupDone:Bool = false;
 	var _selectedIdx:Int = 0;
 
 	var _resultsIntroMusic:FlxSound = null;
@@ -986,6 +990,10 @@ class OnlineResultsState extends MusicBeatState
 			add(_inspectLbl);
 		}
 
+		_rankFpTxt = makeVcrText(32, 650, 520, '', 18, 0xFF93C5FD, LEFT, 2.5);
+		_rankFpTxt.visible = false;
+		add(_rankFpTxt);
+
 		// official V-Slice top black angled bar + animated "RESULTS" + difficulty badge + song name + winner callout
 		var topBarGfx = Paths.image('resultScreen/topBarBlack');
 		var topBar = new FlxSprite(0, -148);
@@ -1250,6 +1258,92 @@ class OnlineResultsState extends MusicBeatState
 			refreshPendingAvatars();
 		}
 
+		online.competitive.CompetitiveClient.pollMainCallbacks();
+		var rp = online.competitive.CompetitiveClient.pendingPopup;
+		if (rp != null && !_rankPopupDone)
+		{
+			if (rp.submitting)
+			{
+				if (_rankFpTxt != null && !_rankFpTxt.visible)
+				{
+					_rankFpTxt.text = 'RANKED CHECK...';
+					_rankFpTxt.color = 0xFF93C5FD;
+					_rankFpTxt.visible = true;
+				}
+			}
+			else if (rp.updateRev != _lastRankRev || !rp.submitting)
+			{
+				_lastRankRev = rp.updateRev;
+				_rankPopupDone = true;
+				online.competitive.CompetitiveClient.pendingPopup = null;
+				if (rp.ranked)
+				{
+					var gFP:Int = Math.floor(rp.gainedPoints);
+					var gRk:Int = rp.climbedRanks;
+					if (_rankFpTxt != null)
+					{
+						_rankFpTxt.text = (gFP > 0)
+							? '+$gFP FP · RANKED'
+							: 'RANKED · ${Math.floor(rp.pointsEarnedChart)} FP';
+						_rankFpTxt.color = (gFP > 0) ? 0xFF6EE7B7 : 0xFF93C5FD;
+						_rankFpTxt.visible = true;
+					}
+					if (rp.totalPoints > 0 && OnlineManager.room != null && OnlineManager.room.members != null)
+					{
+						for (m in OnlineManager.room.members)
+						{
+							if (m != null && m.id == OnlineManager.myId)
+							{
+								if (m.globalFP == null || rp.totalPoints > m.globalFP)
+									m.globalFP = rp.totalPoints;
+								break;
+							}
+						}
+					}
+					if (gFP > 0 || gRk > 0)
+					{
+						if (_gainToast != null)
+						{
+							remove(_gainToast, true);
+							_gainToast.destroy();
+							_gainToast = null;
+						}
+						var selfToast:online.competitive.FreeplayGainToast = null;
+						selfToast = new online.competitive.FreeplayGainToast(gFP, gRk, function() {
+							if (_gainToast == selfToast)
+							{
+								remove(selfToast, true);
+								selfToast.destroy();
+								_gainToast = null;
+							}
+						});
+						selfToast.cameras = [camUI];
+						_gainToast = selfToast;
+						add(selfToast);
+					}
+				}
+				else if (_rankFpTxt != null)
+				{
+					if (rp.verdict == 'rejected_modifiers')
+					{
+						_rankFpTxt.text = 'UNRANKED (MODIFIER)';
+						_rankFpTxt.color = 0xFFFCA5A5;
+						_rankFpTxt.visible = true;
+					}
+					else if (rp.verdict != 'error' || (rp.errorMsg != null && rp.errorMsg.toLowerCase().indexOf('mod link') >= 0))
+					{
+						_rankFpTxt.text = 'UNRANKED';
+						_rankFpTxt.color = 0xFF94A3B8;
+						_rankFpTxt.visible = true;
+					}
+					else
+					{
+						_rankFpTxt.visible = false;
+					}
+				}
+			}
+		}
+
 		for (act in _stageActors)
 		{
 			if (act == null || act.char == null || !act.char.exists) continue;
@@ -1341,6 +1435,11 @@ class OnlineResultsState extends MusicBeatState
 
 	override function destroy()
 	{
+		if (_gainToast != null)
+		{
+			try { _gainToast.destroy(); } catch (_:Dynamic) {}
+			_gainToast = null;
+		}
 		for (t in _timers)
 			if (t != null) t.cancel();
 		_timers = [];
