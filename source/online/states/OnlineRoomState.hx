@@ -13082,6 +13082,9 @@ function spawnIsolatedLobbyChar(
 		charCtxGroup.add(hdrTxt);
 
 		var curX:Float = charCtxPanelX + Math.round((panelW - btnsTotalW) * 0.5);
+		var btnY:Float = charCtxPanelY + 24;
+		for (act in actions)
+		{
 			var cb = act.onClick;
 			var btn = OnlineUiKit.styleModernButton(new MiuixButton(curX, btnY, btnSize, btnSize, '', function() {
 				_ctxActionConsumedClick = true;
