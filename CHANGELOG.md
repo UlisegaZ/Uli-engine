@@ -1,3 +1,21 @@
+# Uli Engine v5.5.4
+
+## Performance & Mobile
+- [PERF] Cut peak RAM usage on Android 4 GB devices (GPU-only large textures with transparent CPU pixel-read fallback, major GC + memory trim on heavy songs)
+- [PERF] Serialized giant PNG decoding in LoadingState and freed Freeplay memory before song launch
+- [NEW] Added Automatic Shader Quality option (auto-adjusts shader resolution dynamically)
+- [FIX] Hardened Vorbis Audio Streaming (`NativeAudioSource` FIFO buffer queue + pause/resync fixes)
+
+## Compatibility & Shaders
+- [FIX] Fixed GLSL ES 1.00 local array initializers and poisoned null shader precompile cache causing black screens on Android
+- [FIX] Fixed Psych 1.0.4 NoteSplash RGB mask detection and Lua slot-0 recycling
+- [FIX] Fixed Codename Engine botplay health-drain kills, song-end state transitions, and 20:9 widescreen overlay wings
+- [FIX] Fixed V-Slice HScript callback signatures and camera follow/zoom parity
+
+## Online
+- [UPD] Faster P2P relay fallback, deferred skin sync during song load, and automatic mod list refresh after downloads
+- [FIX] Enabled full declarative server UI extensions (`uiSync`, `uiData`, `uiView`, `authForm`, `installMod`) in public builds
+
 # Uli Engine v5.5.3
 
 - Better V slice & CNE compact & Bug fixes
