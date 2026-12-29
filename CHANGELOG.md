@@ -1,3 +1,18 @@
+# Uli Engine v5.6
+
+## Online & UI
+- [NEW] Overhauled Character Selector and Online Results screens (stage concept & layout inspired by @Snirozu — Psych Online)
+- [UPD] Improved the Skins section in the Mod Downloader
+
+## Mod Downloader
+- [NEW] Added Google Drive file/folder scraping for GameBanana alternate sources
+- [PERF] Much faster GameBanana downloads with 4x parallel Range streaming and 256 KB write buffers (it was really slow — no one told me bruh)
+
+## Compatibility & Fixes
+- [UPD] Major CNE compact fixes
+- [FIX] Aligned competitive replay simulation and local playback with PlayState hit rules
+- [PERF] Eliminated redundant GC stalls when switching between Freeplay categories and song list on Android
+
 # Uli Engine v5.5.4
 
 ## Performance & Mobile
