@@ -466,20 +466,12 @@ jobs:
       - name: Setup Haxe & Neko (macOS arm64)
         shell: bash
         run: |
-          brew install neko
-          curl -fsSL https://github.com/HaxeFoundation/haxe/releases/download/4.3.6/haxe-4.3.6-osx.tar.gz -o /tmp/haxe.tar.gz
-          mkdir -p "$HOME/.haxe"
-          tar -xzf /tmp/haxe.tar.gz -C "$HOME/.haxe" --strip-components=1
-          rm -f /tmp/haxe.tar.gz
-          if "$HOME/.haxe/haxe" --version >/dev/null 2>&1; then
-            echo "$HOME/.haxe" >> "$GITHUB_PATH"
-            echo "HAXE_STD_PATH=$HOME/.haxe/std" >> "$GITHUB_ENV"
-            "$HOME/.haxe/haxe" --version
-          else
-            echo "Falling back to Homebrew haxe (native arm64)"
-            brew install haxe
-            haxe --version
-          fi
+          brew install neko haxe
+          BREW_PREFIX="$(brew --prefix)"
+          echo "NEKOPATH=${BREW_PREFIX}/lib/neko" >> "$GITHUB_ENV"
+          echo "DYLD_FALLBACK_LIBRARY_PATH=${BREW_PREFIX}/lib" >> "$GITHUB_ENV"
+          haxe --version
+          haxelib version
       - name: Cache haxelib
         uses: actions/cache@v6
         with:
@@ -554,20 +546,12 @@ jobs:
       - name: Setup Haxe & Neko (macOS arm64)
         shell: bash
         run: |
-          brew install neko
-          curl -fsSL https://github.com/HaxeFoundation/haxe/releases/download/4.3.6/haxe-4.3.6-osx.tar.gz -o /tmp/haxe.tar.gz
-          mkdir -p "$HOME/.haxe"
-          tar -xzf /tmp/haxe.tar.gz -C "$HOME/.haxe" --strip-components=1
-          rm -f /tmp/haxe.tar.gz
-          if "$HOME/.haxe/haxe" --version >/dev/null 2>&1; then
-            echo "$HOME/.haxe" >> "$GITHUB_PATH"
-            echo "HAXE_STD_PATH=$HOME/.haxe/std" >> "$GITHUB_ENV"
-            "$HOME/.haxe/haxe" --version
-          else
-            echo "Falling back to Homebrew haxe (native arm64)"
-            brew install haxe
-            haxe --version
-          fi
+          brew install neko haxe
+          BREW_PREFIX="$(brew --prefix)"
+          echo "NEKOPATH=${BREW_PREFIX}/lib/neko" >> "$GITHUB_ENV"
+          echo "DYLD_FALLBACK_LIBRARY_PATH=${BREW_PREFIX}/lib" >> "$GITHUB_ENV"
+          haxe --version
+          haxelib version
       - name: Cache haxelib
         uses: actions/cache@v6
         with:
