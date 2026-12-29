@@ -2658,6 +2658,7 @@ class OnlineManager
 		OnlineP2PTransfer.cancelAll();
 		clearCloudDropQueue();
 		#end
+		clearPeerSkinState();
 		pendingModPrompt = null;
 		_pendingPassiveMatchData = null;
 		_passiveSyncUnavailable = false;

@@ -95,11 +95,11 @@ function formatVersionLabel(v) {
 }
 
 const REQUIRE_BUILD_SIG = false;
-const REQUIRE_OFFICIAL_HASH = String(process.env.REQUIRE_OFFICIAL_HASH || '1').trim() !== '0';
+const REQUIRE_OFFICIAL_HASH = String(process.env.REQUIRE_OFFICIAL_HASH || '0').trim() === '1';
 const OFFICIAL_RELEASE_SOURCE_HASHES = [
-  'e7418d0972473ef7a6a7039c99a3da8d31ed519dd55162a05965b69ca4d96382' // v5.5.4.1 Windows + Linux + Android (898445f19e70)
+  'dd5dad245adf802c97a043d88334b98d1d666dcc70e5f8ef00cc59367a67ee72' // v5.6 Windows + Linux + Android (873b2af2b736)
 ];
-const OFFICIAL_RELEASE_COMMITS = ['898445f1'];
+const OFFICIAL_RELEASE_COMMITS = ['873b2af2'];
 
 function isSupportedClientVersion(rawVersion) {
   const clean = normalizeVersionKey(rawVersion);
@@ -108,7 +108,7 @@ function isSupportedClientVersion(rawVersion) {
   const major = parseInt(m[1], 10);
   const minor = parseInt(m[2], 10);
   const patch = m[3] !== undefined ? parseInt(m[3], 10) : 0;
-  return major > 5 || (major === 5 && (minor > 5 || (minor === 5 && patch >= 4)));
+  return major > 5 || (major === 5 && minor >= 6);
 }
 
 function isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) {
@@ -137,6 +137,7 @@ function isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatfor
 }
 
 function isLatestCompetitiveBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) {
+  if (!isSupportedClientVersion(rawVersion)) return false;
   if (!REQUIRE_OFFICIAL_HASH && !REQUIRE_BUILD_SIG) return true;
   const v = normalizeVersionKey(rawVersion);
   const c = String(rawCommit || '').trim().toLowerCase();
@@ -1848,14 +1849,14 @@ function handleJsonMessage(client, msg) {
           }
         }
 
-        // 2. Restrict server strictly to official Uli Engine v5.5.4+ build commit + sourceHash
+        // 2. Allow Uli Engine v5.6+ builds (hash verification disabled by default via REQUIRE_OFFICIAL_HASH=0)
         if ((process.env.REQUIRE_BUILD_SIG !== '0' && !isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) && !matchesDraftBetaAllowlist(rawVersion, rawCommit, rawSourceHash)) || (process.env.REQUIRE_BUILD_SIG === '0' && !isSupportedClientVersion(rawVersion))) {
           sendJson(client.ws, {
             t: 'error',
             code: 'OUTDATED_VERSION',
-            message: `Update required! Only official Uli Engine v5.5.4 or newer builds can connect to Ulisegas Online (your build: ${rawVersion || 'unknown'}). Please update from the Main Menu.`
+            message: `Update required! Only Uli Engine v5.6 or newer builds can connect to Ulisegas Online (your build: ${rawVersion || 'unknown'}). Please update from the Main Menu.`
           });
-          setTimeout(() => { try { client.ws.close(4001, 'Outdated or unverified build (requires v5.5.4+)'); } catch (_) {} }, 800);
+          setTimeout(() => { try { client.ws.close(4001, 'Outdated build (requires v5.6+)'); } catch (_) {} }, 800);
           return;
         }
 

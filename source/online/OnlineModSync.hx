@@ -8044,7 +8044,11 @@ class OnlineModSync
 		for (job in _activeUploads) job.cancelled = true;
 		_activeUploads.clear();
 		_explicitCancelledIds.clear();
+		_lastUploadWireBytes.clear();
 		_uploadsMutex.release();
+		_extCharIdxMutex.acquire();
+		_extCharIdxCache.clear();
+		_extCharIdxMutex.release();
 		clearUploadReadCache();
 
 		_dlMutex.acquire();

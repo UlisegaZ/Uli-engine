@@ -1354,6 +1354,10 @@ class OnlineResultsState extends MusicBeatState
 				outcome = 'win';
 				if (myIdx >= 0 && results[myIdx].misses == 0 && results[myIdx].accuracy >= 99.5) isPerfectWin = true;
 			}
+			else if (myIdx < 0)
+			{
+				outcome = 'complete';
+			}
 			else
 			{
 				outcome = 'loss';
@@ -1514,10 +1518,34 @@ class OnlineResultsState extends MusicBeatState
 		// Back button (Psych Online animated backspace stays bottom-left for 1..8p!)
 		buildBackButton(24, h - 78);
 
-		// 5. Psych Online animated onlineJudges (WIN / LOSE / TIE...) above winner's spotlight
+		// 5. Psych Online animated onlineJudges (WIN / LOSE / TIE...)
+		// Anchor WIN/TIE/complete to spotlight; anchor LOSE to the local player (or losing team), never above the winner!
+		var callAnchorX = spotX;
+		if (outcome == 'loss' && !isTie && rowOrder.length > 0)
+		{
+			if (hasBothSides && pCount >= 3)
+			{
+				var lSumX = 0.0;
+				var lCntX = 0;
+				for (sl in rowOrder)
+				{
+					if (results[sl.rIdx].bfSide != winnerSideBf)
+					{
+						lSumX += sl.cx;
+						lCntX++;
+					}
+				}
+				if (lCntX > 0) callAnchorX = lSumX / lCntX;
+			}
+			else if (myIdx >= 0)
+			{
+				for (sl in rowOrder)
+					if (sl.rIdx == myIdx) { callAnchorX = sl.cx; break; }
+			}
+		}
 		var callY = isRowLayout ? 60.0 : 84.0;
 		var callScale = isRowLayout ? 0.56 : 1.0;
-		var callX = Math.max(220, Math.min(w - 220, spotX));
+		var callX = Math.max(220, Math.min(w - 220, callAnchorX));
 		buildCalloutBanner(outcome, isTie, callX, callY, callScale);
 
 		// 6. Sleek frosted-glass player profile cards (1-2P bottom wings; 3-8P Psych Online 1-row profileBoxes above players)

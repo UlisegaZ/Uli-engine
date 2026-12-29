@@ -618,6 +618,7 @@ class FreeplayState extends MusicBeatState
 					else
 					{
 						onlineSelectMode = false;
+						online.states.OnlineRoomState.skipHeavyCleanupOnCreate = true;
 						MusicBeatState.switchState(new online.states.OnlineRoomState());
 					}
 				};
@@ -690,6 +691,7 @@ class FreeplayState extends MusicBeatState
 					else
 					{
 						onlineSelectMode = false;
+						online.states.OnlineRoomState.skipHeavyCleanupOnCreate = true;
 						MusicBeatState.switchState(new online.states.OnlineRoomState());
 					}
 				};
@@ -1014,6 +1016,7 @@ class FreeplayState extends MusicBeatState
 					else
 					{
 						onlineSelectMode = false;
+						online.states.OnlineRoomState.skipHeavyCleanupOnCreate = true;
 						MusicBeatState.switchState(new online.states.OnlineRoomState());
 					}
 				};
@@ -2009,15 +2012,8 @@ class FreeplayState extends MusicBeatState
 		}
 		removed += backend.CNECompact.evictIconBitmaps(protectedBmps);
 
-		// never run stop-the-world Gc.run(true)/Gc.compact while scrolling inside FreeplayState
-		// Paths.destroyGraphic already deterministically frees native C++ pixel buffers & GL textures immediately
-		#if cpp
-		if (force && !_stateAlive && removed > 0)
-		{
-			cpp.vm.Gc.run(true);
-			cpp.vm.Gc.compact();
-		}
-		#end
+		// FreeplayState.destroy() runs GC/compact once right after trimFreeplayIconCache(true);
+		// never run duplicate stop-the-world Gc.run(true)/Gc.compact here.
 	}
 
 	function cycleSortMode()
@@ -3282,6 +3278,7 @@ class FreeplayState extends MusicBeatState
 					else
 					{
 						onlineSelectMode = false;
+						online.states.OnlineRoomState.skipHeavyCleanupOnCreate = true;
 						MusicBeatState.switchState(new online.states.OnlineRoomState());
 					}
 				}
@@ -3439,6 +3436,7 @@ updateTexts(elapsed);
 			onlineSelectMode = false;
 			var selVt:String = (backend.VSliceModCompat.activeVoiceTrack != null) ? backend.VSliceModCompat.activeVoiceTrack.trim() : '';
 			online.OnlineManager.selectSong(rawSongName, sPath, diffName, diffList, modFolder, modTitle, weekName, null, null, isCne, null, selVt);
+			online.states.OnlineRoomState.skipHeavyCleanupOnCreate = true;
 			MusicBeatState.switchState(new online.states.OnlineRoomState());
 			return true;
 		}

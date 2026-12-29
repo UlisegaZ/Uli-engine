@@ -1,3 +1,7 @@
+# Uli Engine v5.6.1 (Pre-release)
+
+- Fixing memory leaks and lag spikes
+
 # Uli Engine v5.6
 
 ## Online & UI

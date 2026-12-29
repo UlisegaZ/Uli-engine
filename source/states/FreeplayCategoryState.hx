@@ -1120,6 +1120,7 @@ class FreeplayCategoryState extends MusicBeatState
 			if (FreeplayState.onlineSelectMode)
 			{
 				FreeplayState.onlineSelectMode = false;
+				online.states.OnlineRoomState.skipHeavyCleanupOnCreate = true;
 				MusicBeatState.switchState(new online.states.OnlineRoomState());
 			}
 			else if (FreeplayState.modchartSelectMode)

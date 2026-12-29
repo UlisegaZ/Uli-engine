@@ -196,6 +196,8 @@ class OnlineRoomState extends MusicBeatState
 
 	// random grounded FNF lobby stage (7 base_game stages - works in both LITE & FULL)
 	// keyed deterministically by room.id so host & guests see the same stage and returning from Freeplay/PlayState keeps it
+	public static var skipHeavyCleanupOnCreate:Bool = false;
+	var _skipHeavyCleanupOnDestroy:Bool = false;
 	static var _roomStageById:Map<String, Int> = new Map();
 	static final LOBBY_STAGE_NAMES:Array<String> = [
 		'Main Stage',
@@ -785,16 +787,7 @@ class OnlineRoomState extends MusicBeatState
 		if (snd == null) return;
 		if (FlxG.sound.music != null && FlxG.sound.music._sound == snd)
 			FlxG.sound.music.stop();
-		try
-		{
-			if (snd.__buffer != null)
-			{
-				snd.__buffer.dispose();
-				snd.__buffer = null;
-			}
-		}
-		catch (_:Dynamic) {}
-		try { snd.close(); } catch (_:Dynamic) {}
+		Paths.releaseStreamedSound(snd);
 	}
 
 	// top bar
@@ -1069,14 +1062,23 @@ class OnlineRoomState extends MusicBeatState
 			}
 			catch (_:Dynamic) {}
 		}
+		var softReturnFromPicker:Bool = skipHeavyCleanupOnCreate;
+		skipHeavyCleanupOnCreate = false;
 		states.PlayState.SONG = null;
 		backend.CNECompact.clearPendingSong();
-		if (states.PlayState.instance == null)
+		if (!softReturnFromPicker)
 		{
-			try { backend.CNECompact.clearCaches(); } catch (_:Dynamic) {}
+			if (states.PlayState.instance == null)
+			{
+				try { backend.CNECompact.clearCaches(); } catch (_:Dynamic) {}
+			}
+			Paths.clearStoredMemory();
+			Paths.clearUnusedMemory(true);
 		}
-		Paths.clearStoredMemory();
-		Paths.clearUnusedMemory(true);
+		else
+		{
+			Paths.clearUnusedMemory(false);
+		}
 		super.create();
 		FlxG.animationTimeScale = 1.0;
 		FlxG.timeScale = 1.0;
@@ -5870,11 +5872,16 @@ class OnlineRoomState extends MusicBeatState
 			FlxG.sound.play(Paths.sound('confirmMenu'));
 			if (FlxG.sound.music != null) FlxG.sound.music.stop();
 			OnlineMenuState.isPlayingLobbyTheme = false;
+			_skipHeavyCleanupOnDestroy = true;
 			states.FreeplayState.onlineSelectMode = true;
 			if (!ClientPrefs.data.skipFreeplaySections && states.FreeplayCategoryState.getCategories().length >= 2)
+			{
+				states.FreeplayCategoryState.cameFromFreeplay = true;
 				MusicBeatState.switchState(new states.FreeplayCategoryState());
+			}
 			else
 			{
+				states.FreeplayState.clearedForFreeplay = true;
 				states.FreeplayState.currentCategory = null;
 				states.FreeplayState.currentModFilter = null;
 				MusicBeatState.switchState(new states.FreeplayState());
@@ -16324,9 +16331,16 @@ function spawnIsolatedLobbyChar(
 		#if cpp
 		try
 		{
-			cpp.vm.Gc.run(true);
-			cpp.vm.Gc.compact();
-			backend.Native.trimProcessMemory();
+			if (_skipHeavyCleanupOnDestroy)
+			{
+				cpp.vm.Gc.run(false);
+			}
+			else
+			{
+				cpp.vm.Gc.run(true);
+				cpp.vm.Gc.compact();
+				backend.Native.trimProcessMemory();
+			}
 		}
 		catch (_:Dynamic) {}
 		#end

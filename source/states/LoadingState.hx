@@ -2311,10 +2311,21 @@ class LoadingState extends MusicBeatState
 	override function destroy()
 	{
 		backend.DebugTrace.code('LD:DESTROY_IN');
+		loadSessionId++;
 		freeplaySkipRequested = true;
 		freeplayQueueMutex.acquire();
 		freeplayQueue = [];
 		freeplayQueueMutex.release();
+		var oldPool = threadPool;
+		threadPool = null;
+		if (oldPool != null)
+		{
+			try oldPool.shutdown() catch (_:Dynamic) {}
+		}
+		#if cpp
+		_nativeScratchBytes = null;
+		_nativeScratchView = null;
+		#end
 		backend.DebugTrace.code('LD:DESTROY_OUT');
 		#if HSCRIPT_ALLOWED
 		if(hscript != null)
@@ -2326,8 +2337,8 @@ class LoadingState extends MusicBeatState
 		#end
 		super.destroy();
 		// Return freed stbi_load staging arenas to OS right after song load
-		// (prevents 300-400 MB of trapped Heap Free on Android bionic malloc)
-		#if (cpp && android)
+		// (prevents trapped Heap Free on Android bionic and Linux glibc arenas)
+		#if (cpp && (android || linux))
 		backend.Native.trimProcessMemory();
 		#end
 	}

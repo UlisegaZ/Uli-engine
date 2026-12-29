@@ -2,7 +2,7 @@
 <project>
 	<!-- _________________________ Application Settings _________________________ -->
 
-	<app title="Uli Engine" file="UliEngine" packageName="com.ulisegas.ulisegasengine" package="com.ulisegas.ulisegasengine" main="Main" version="5.6.0" company="Ulisegas" />
+	<app title="Uli Engine" file="UliEngine" packageName="com.ulisegas.ulisegasengine" package="com.ulisegas.ulisegasengine" main="Main" version="5.6.1" company="Ulisegas" />
 
 	<!--Switch Export with Unique ApplicationID and Icon-->
 	<set name="APP_ID" value="0x0100f6c013bbc000" />
@@ -32,7 +32,7 @@
 	<!-- ______________________ PSYCH ENGINE CUSTOMIZATION ______________________ -->
 
 	<define name="MODS_ALLOWED" if="desktop || android" />
-	<define name="HSCRIPT_ALLOWED" if="desktop || android" />
+	<define name="HSCRIPT_ALLOWED" if="desktop || android || ios" />
 	<define name="LUA_ALLOWED" if="desktop || android" />
 	<define name="ACHIEVEMENTS_ALLOWED" />
 	<define name="DISCORD_ALLOWED" if="desktop || android" />
@@ -63,6 +63,7 @@
 	<!--Mobile-specific-->
 	<window if="mobile" orientation="landscape" fullscreen="true" width="0" height="0" resizable="false"/>
 	<config:android target-sdk-version="33" min-sdk-version="21" install-location="auto" />
+	<config:ios deployment="12.0" />
 	<template path="templates/android/build.gradle" rename="build.gradle" if="android" />
 	<template path="templates/android/app/build.gradle" rename="app/build.gradle" if="android" />
 	<template path="templates/android/gradle.properties" rename="gradle.properties" if="android" />
