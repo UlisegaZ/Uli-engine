@@ -3842,9 +3842,13 @@ class OnlineMenuState extends MusicBeatState
 		#if cpp
 		try
 		{
+			#if android
 			cpp.vm.Gc.run(true);
 			cpp.vm.Gc.compact();
 			backend.Native.trimProcessMemory();
+			#else
+			cpp.vm.Gc.run(false);
+			#end
 		}
 		catch (_:Dynamic) {}
 		#end

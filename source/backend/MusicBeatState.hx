@@ -218,8 +218,27 @@ class MusicBeatState extends FlxState
 		backend.WidescreenUtil.refitTrackedBackgrounds();
 	}
 
+	static var _navStartAt:Float = 0.0;
+	static var _navDestroyStartAt:Float = 0.0;
+	static var _navFromName:String = '';
+	static var _navToName:String = '';
+	static var _navHadTrans:Bool = false;
+	var _navTimingLogged:Bool = false;
+
+	static function shortStateName(st:FlxState):String
+	{
+		if (st == null) return 'null';
+		var cls = Type.getClass(st);
+		var name = cls != null ? Type.getClassName(cls) : 'unknown';
+		if (name == null) return 'unknown';
+		var dot = name.lastIndexOf('.');
+		return dot >= 0 ? name.substr(dot + 1) : name;
+	}
+
 	override public function destroy()
 	{
+		if (_navStartAt > 0 && _navDestroyStartAt <= 0)
+			_navDestroyStartAt = haxe.Timer.stamp();
 		backend.WidescreenUtil.clearScreenCenterTracking();
 		var camDrop = _globalInviteCam;
 		_globalInviteCam = null;
@@ -331,6 +350,23 @@ class MusicBeatState extends FlxState
 	public static var timePassedOnState:Float = 0;
 	override function update(elapsed:Float)
 	{
+		if (!_navTimingLogged)
+		{
+			_navTimingLogged = true;
+			if (_navStartAt > 0)
+			{
+				var nowT = haxe.Timer.stamp();
+				var totalMs = Math.round((nowT - _navStartAt) * 1000);
+				var swMs = _navDestroyStartAt > 0 ? Math.round((nowT - _navDestroyStartAt) * 1000) : totalMs;
+				var curName = shortStateName(this);
+				backend.DebugTrace.code('STATE_TIME', _navFromName + ' -> ' + curName + ' total=' + totalMs + 'ms switch=' + swMs + 'ms trans=' + (_navHadTrans ? '1' : '0'));
+				_navStartAt = 0.0;
+				_navDestroyStartAt = 0.0;
+				_navFromName = '';
+				_navToName = '';
+				_navHadTrans = false;
+			}
+		}
 		online.OnlineManager.poll();
 		syncGlobalInviteBanner();
 		#if CHECK_FOR_UPDATES
@@ -464,6 +500,11 @@ class MusicBeatState extends FlxState
 	public static function switchState(nextState:FlxState = null) {
 		if(nextState == null) nextState = FlxG.state;
 		try {
+			_navStartAt = haxe.Timer.stamp();
+			_navDestroyStartAt = 0.0;
+			_navFromName = shortStateName(FlxG.state);
+			_navToName = shortStateName(nextState);
+			_navHadTrans = !(FlxTransitionableState.skipNextTransIn || ClientPrefs.data.reduceMotion);
 			backend.DebugTrace.code('STATE', Type.getClassName(Type.getClass(nextState)));
 		} catch (_:Dynamic) {}
 		if(nextState == FlxG.state)

@@ -6444,6 +6444,7 @@ updateTexts(elapsed);
 		skipHeavyCleanupOnExit = false;
 		trimFreeplayIconCache(true);
 		#if cpp
+		#if android
 		if (softCatExit)
 		{
 			cpp.vm.Gc.run(false);
@@ -6454,6 +6455,11 @@ updateTexts(elapsed);
 			cpp.vm.Gc.compact();
 			backend.Native.trimProcessMemory();
 		}
+		#else
+		// Desktop already deterministically disposes all icon/preview/blur bitmaps above;
+		// avoid stop-the-world Gc.compact() stalls while navigating menus.
+		cpp.vm.Gc.run(false);
+		#end
 		#end
 
 		FlxG.autoPause = ClientPrefs.data.autoPause;

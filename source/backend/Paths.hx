@@ -179,14 +179,14 @@ class Paths
 		clearPixelReadCache();
 		_missingImageCache.clear();
 
-		// Avoid stop-the-world GC hitches on light menu transitions where almost nothing was freed
+		// Avoid stop-the-world GC hitches on light menu transitions where forceGc is false
 		var lowRam:Bool = #if android mobile.StorageUtil.isLowRamDevice() #else false #end;
 		var nowT:Float = haxe.Timer.stamp();
 		if (forceGc || (lowRam && freedCount > 0) || freedCount >= 4 || (freedCount > 0 && (nowT - _lastForcedGcTime) >= 4.0))
 		{
 			_lastForcedGcTime = nowT;
 			#if cpp
-			if (forceGc || (lowRam && freedCount >= 2) || freedCount >= 8)
+			if (forceGc || (lowRam && freedCount >= 2))
 			{
 				// two-pass collection: pass 1 runs finalizers, pass 2 reclaims backing memory
 				cpp.vm.Gc.run(true);
@@ -197,7 +197,7 @@ class Paths
 			}
 			else
 			{
-				System.gc();
+				cpp.vm.Gc.run(false);
 			}
 			#else
 			System.gc();

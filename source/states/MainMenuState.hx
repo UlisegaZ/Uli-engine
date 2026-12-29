@@ -101,10 +101,6 @@ class MainMenuState extends MusicBeatState
 				objects.Character.clearOnlineCharSfxCache();
 				Paths.clearStoredMemory();
 				Paths.clearUnusedMemory(true);
-				#if cpp
-				cpp.vm.Gc.run(true);
-				cpp.vm.Gc.compact();
-				#end
 			}
 			catch (_:Dynamic) {}
 		}
