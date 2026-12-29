@@ -457,26 +457,20 @@ jobs:
   build-macos:
     if: always() && inputs.build_macos
     needs: [meta, build-windows, build-android, build-linux]
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Setup Haxe & Neko (macOS arm64)
-        shell: bash
-        run: |
-          brew install neko haxe
-          BREW_PREFIX="$(brew --prefix)"
-          echo "NEKOPATH=${BREW_PREFIX}/lib/neko" >> "$GITHUB_ENV"
-          echo "DYLD_FALLBACK_LIBRARY_PATH=${BREW_PREFIX}/lib" >> "$GITHUB_ENV"
-          haxe --version
-          haxelib version
+      - uses: krdlab/setup-haxe@v2
+        with:
+          haxe-version: ${{ env.HAXE_VERSION }}
       - name: Cache haxelib
         uses: actions/cache@v6
         with:
           path: ~/.haxelib_repo
-          key: haxelib-mac-${{ env.HAXE_VERSION }}-v1
+          key: haxelib-mac-intel-${{ env.HAXE_VERSION }}-v1
       - name: Cache macOS hxcpp objects
         uses: actions/cache@v6
         with:
@@ -537,26 +531,20 @@ jobs:
   build-ios:
     if: always() && inputs.build_ios
     needs: [meta, build-windows, build-android, build-linux]
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Setup Haxe & Neko (macOS arm64)
-        shell: bash
-        run: |
-          brew install neko haxe
-          BREW_PREFIX="$(brew --prefix)"
-          echo "NEKOPATH=${BREW_PREFIX}/lib/neko" >> "$GITHUB_ENV"
-          echo "DYLD_FALLBACK_LIBRARY_PATH=${BREW_PREFIX}/lib" >> "$GITHUB_ENV"
-          haxe --version
-          haxelib version
+      - uses: krdlab/setup-haxe@v2
+        with:
+          haxe-version: ${{ env.HAXE_VERSION }}
       - name: Cache haxelib
         uses: actions/cache@v6
         with:
           path: ~/.haxelib_repo
-          key: haxelib-mac-${{ env.HAXE_VERSION }}-v1
+          key: haxelib-mac-intel-${{ env.HAXE_VERSION }}-v1
       - name: Cache iOS hxcpp objects
         uses: actions/cache@v6
         with:
