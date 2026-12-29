@@ -385,7 +385,7 @@ class OnlineRoomState extends MusicBeatState
 	function syncLiveNativePsychAnchorIfNeeded(ch:Character, bfSide:Bool, slotIndex:Int, isCustomSkin:Bool, isPlaceholder:Bool):Bool
 	{
 		if (!_customSongStageActive || _stageIsVSlice || _stageIsCodenameXml) return false;
-		if (slotIndex < 0 || isCustomSkin || isPlaceholder || ch == null) return false;
+		if (slotIndex < 0 || isCustomSkin || isPlaceholder || ch == null || ch.isVSliceChar) return false;
 		if (bfSide && _stageLiveAnchorSyncedBf) return false;
 		if (!bfSide && _stageLiveAnchorSyncedDad) return false;
 
@@ -696,6 +696,7 @@ class OnlineRoomState extends MusicBeatState
 	var chatBubblesGroup:FlxGroup;
 	var joinFxGroup:FlxGroup;
 	var stageActors:Map<String, LobbyStageActor> = new Map();
+	var _prevLobbyReadyById:Map<String, Bool> = new Map();
 	var _loadingPlaceholders:Map<String, OnlineCharPlaceholder> = new Map();
 	var _pendingInitialStageBuild:Bool = false;
 	var _chatBubbles:Map<String, LobbyChatBubble> = new Map();
@@ -867,6 +868,11 @@ class OnlineRoomState extends MusicBeatState
 	var voiceMicWaveIsOn:Bool = false;
 	var voiceMicWaveTick:Float = 0.0;
 	var voiceMicLastState:Int = -1;
+	var voiceMicLastBlurSig:String = '';
+	var voiceMicBgNormBmp:BitmapData = null;
+	var voiceMicBgHovBmp:BitmapData = null;
+	var voiceMicBgNormGfx:FlxGraphic = null;
+	var voiceMicBgHovGfx:FlxGraphic = null;
 	var _voiceUiPhase:Float = 0.0;
 	var voiceOverlayGroup:FlxGroup;
 	var _actorVoiceBadges:Map<String, {bg:FlxSprite, icon:FlxSprite, wave:FlxSprite, waveBmp:BitmapData, waveGfx:FlxGraphic, waveDynamic:Bool, waveTick:Float, alpha:Float}> = new Map();
@@ -1750,8 +1756,15 @@ class OnlineRoomState extends MusicBeatState
 			if (pendingBatches <= 0)
 			{
 				buildRandomLobbyStage(pick);
-				refreshAllNameplateFrostedGlass(true);
-				if (!ClientPrefs.data.reduceMotion && stageBgGroup != null)
+				try
+				{
+					refreshAllNameplateFrostedGlass(true);
+				}
+				catch (e:Dynamic)
+				{
+					backend.DebugTrace.code('ERR:LOBBY_GLASS', Std.string(e) + ' | ' + haxe.CallStack.toString(haxe.CallStack.exceptionStack()));
+				}
+				if (ClientPrefs.data != null && !ClientPrefs.data.reduceMotion && stageBgGroup != null && stageBgGroup.members != null)
 				{
 					for (m in stageBgGroup.members)
 					{
@@ -1766,7 +1779,7 @@ class OnlineRoomState extends MusicBeatState
 				}
 				_blurDirty = true;
 				_blurForceCapture = true;
-				_blurSettleTimer = ClientPrefs.data.reduceMotion ? 0.04 : 0.56;
+				_blurSettleTimer = (ClientPrefs.data != null && ClientPrefs.data.reduceMotion) ? 0.04 : 0.56;
 			}
 		};
 
@@ -8725,9 +8738,9 @@ function spawnIsolatedLobbyChar(
 
 	function ensureLobbyBlurBackdrop(force:Bool = false):BitmapData
 	{
-		if (ClientPrefs.data.onlineHideLobbyStage)
+		if (ClientPrefs.data == null || ClientPrefs.data.onlineHideLobbyStage)
 			return null;
-		if (stageBgGroup == null || camStage == null) return null;
+		if (stageBgGroup == null || camStage == null || camStage.scroll == null) return null;
 		// Coarse quantization so tiny camera/lerp drift never triggers costly CPU backdrop redraws
 		var scx:Int = Std.int(Math.round(camStage.scroll.x / 12.0));
 		var scy:Int = Std.int(Math.round(camStage.scroll.y / 12.0));
@@ -8736,7 +8749,7 @@ function spawnIsolatedLobbyChar(
 		var sig:String = '${_curLobbyStageIdx}_${_customSongStageActive ? 1 : 0}_${len}_${scx}_${scy}_${zm}_${OnlineUiKit.isDarkMode ? 1 : 0}';
 		if (!force && _lobbyBlurBackdrop != null && sig == _lobbyBlurSig)
 			return _lobbyBlurBackdrop;
-		var reused = OnlineUiKit.captureStageBackdropBlur(stageBgGroup, camStage, camStage.bgColor, 1, 2, 1.18, _lobbyBlurBackdrop);
+		var reused = OnlineUiKit.captureStageBackdropBlur(stageBgGroup, camStage, camStage.bgColor, 3, 2, 1.32, _lobbyBlurBackdrop);
 		if (reused == null)
 			return _lobbyBlurBackdrop;
 		_lobbyBlurBackdrop = reused;
@@ -8746,46 +8759,63 @@ function spawnIsolatedLobbyChar(
 
 	function refreshAllNameplateFrostedGlass(forceBackdrop:Bool = false)
 	{
+		if (ClientPrefs.data == null) return;
 		var bd = ensureLobbyBlurBackdrop(forceBackdrop);
 		if (bd == null && !ClientPrefs.data.onlineHideLobbyStage) return;
-		var tintCol:Int = OnlineUiKit.isDarkMode ? 0x3C121620 : 0xA8FFFFFF;
-		var rimCol:Int = OnlineUiKit.isDarkMode ? 0x56FFFFFF : OnlineUiKit.BORDER_SUBTLE;
-		for (pid => actor in stageActors)
+		var tintCol:Int = OnlineUiKit.isDarkMode ? 0x1C0E1422 : 0x8CFFFFFF;
+		var rimCol:Int = OnlineUiKit.isDarkMode ? 0x42FFFFFF : OnlineUiKit.BORDER_SUBTLE;
+		if (stageActors != null)
 		{
-			if (actor == null || actor.plateBg == null) continue;
-			var existingGfx:flixel.graphics.FlxGraphic = actor.plateBg.graphic;
-			var existingBmp:BitmapData = (existingGfx != null) ? existingGfx.bitmap : null;
-			var fw:Int = Std.int(Math.max(4, actor.plateBg.frameWidth > 0 ? actor.plateBg.frameWidth : Math.round(actor.plateBg.width)));
-			var fh:Int = Std.int(Math.max(4, actor.plateBg.frameHeight > 0 ? actor.plateBg.frameHeight : Math.round(actor.plateBg.height)));
-			var cs:Float = _cardZoomScales.exists(pid) ? _cardZoomScales.get(pid) : ((actor.plateBg.scale.x > 0.01) ? actor.plateBg.scale.x : 1.0);
-			if (cs <= 0.01) cs = 1.0;
-			if (Math.abs(actor.plateBg.scale.x - cs) > 0.002 || Math.abs(actor.plateBg.scale.y - cs) > 0.002)
-				actor.plateBg.scale.set(cs, cs);
-			var sx:Float = actor.plateBg.x + actor.plateBg.origin.x * (1.0 - cs);
-			var sy:Float = actor.plateBg.y + actor.plateBg.origin.y * (1.0 - cs);
-			var isOwnedUnique:Bool = (existingGfx != null && existingGfx.key != null && existingGfx.key.startsWith('__uli_np_'));
-			var reusable:BitmapData = (isOwnedUnique && existingBmp != null && existingBmp.readable && existingBmp.image != null && existingBmp.width == fw && existingBmp.height == fh) ? existingBmp : null;
-			var bmp = OnlineUiKit.buildFrostedCardBitmap(bd, sx, sy, fw, fh, 22, tintCol, rimCol, 1.1, 0.10, cs, reusable);
-			if (bmp != null)
+			for (pid => actor in stageActors)
 			{
-				if (reusable != null)
-				{
-					actor.plateBg.dirty = true;
-				}
-				else
-				{
-					var oldOwned:flixel.graphics.FlxGraphic = isOwnedUnique ? existingGfx : null;
-					var newGfx = flixel.graphics.FlxGraphic.fromBitmapData(bmp, false, '__uli_np_${pid}_${fw}x${fh}_${Std.random(999999)}', false);
-					if (Paths.isGraphicValid(newGfx))
-						actor.plateBg.loadGraphic(newGfx);
-					else
-						actor.plateBg.loadGraphic(bmp, false, 0, 0, true);
-					actor.plateBg.origin.set(fw * 0.5, fh * 0.5);
+				if (actor == null || actor.plateBg == null || !actor.plateBg.exists || actor.plateBg.origin == null || actor.plateBg.scale == null) continue;
+				var existingGfx:flixel.graphics.FlxGraphic = actor.plateBg.graphic;
+				var existingBmp:BitmapData = (existingGfx != null) ? existingGfx.bitmap : null;
+				var fw:Int = Std.int(Math.max(4, actor.plateBg.frameWidth > 0 ? actor.plateBg.frameWidth : Math.round(actor.plateBg.width)));
+				var fh:Int = Std.int(Math.max(4, actor.plateBg.frameHeight > 0 ? actor.plateBg.frameHeight : Math.round(actor.plateBg.height)));
+				var cs:Float = (_cardZoomScales != null && _cardZoomScales.exists(pid)) ? _cardZoomScales.get(pid) : ((actor.plateBg.scale.x > 0.01) ? actor.plateBg.scale.x : 1.0);
+				if (cs <= 0.01) cs = 1.0;
+				if (Math.abs(actor.plateBg.scale.x - cs) > 0.002 || Math.abs(actor.plateBg.scale.y - cs) > 0.002)
 					actor.plateBg.scale.set(cs, cs);
-					actor.plateBg.antialiasing = true;
-					if (oldOwned != null && oldOwned != actor.plateBg.graphic)
-						try { Paths.destroyGraphic(oldOwned); } catch (_:Dynamic) {}
+				var sx:Float = actor.plateBg.x + actor.plateBg.origin.x * (1.0 - cs);
+				var sy:Float = actor.plateBg.y + actor.plateBg.origin.y * (1.0 - cs);
+				var isOwnedUnique:Bool = (existingGfx != null && existingGfx.key != null && existingGfx.key.startsWith('__uli_np_'));
+				var reusable:BitmapData = (isOwnedUnique && existingBmp != null && existingBmp.readable && existingBmp.image != null && existingBmp.width == fw && existingBmp.height == fh) ? existingBmp : null;
+				var bmp = OnlineUiKit.buildFrostedCardBitmap(bd, sx, sy, fw, fh, 22, tintCol, rimCol, 1.0, 0.14, cs, reusable);
+				if (bmp != null)
+				{
+					if (reusable != null)
+					{
+						actor.plateBg.dirty = true;
+					}
+					else
+					{
+						var oldOwned:flixel.graphics.FlxGraphic = isOwnedUnique ? existingGfx : null;
+						var newGfx = flixel.graphics.FlxGraphic.fromBitmapData(bmp, false, '__uli_np_${pid}_${fw}x${fh}_${Std.random(999999)}', false);
+						if (Paths.isGraphicValid(newGfx))
+							actor.plateBg.loadGraphic(newGfx);
+						else
+							actor.plateBg.loadGraphic(bmp, false, 0, 0, true);
+						actor.plateBg.origin.set(fw * 0.5, fh * 0.5);
+						actor.plateBg.scale.set(cs, cs);
+						actor.plateBg.antialiasing = true;
+						if (oldOwned != null && oldOwned != actor.plateBg.graphic)
+							try { Paths.destroyGraphic(oldOwned); } catch (_:Dynamic) {}
+					}
 				}
+			}
+		}
+		if (voiceMicBtn != null && voiceMicBtn.exists)
+			refreshVoiceMicButtonVisuals(false);
+		if (_actorVoiceBadges != null)
+		{
+			for (pid => badge in _actorVoiceBadges)
+			{
+				if (badge == null || badge.bg == null || !badge.bg.exists || badge.bg.scale == null) continue;
+				var isMutedPeer = (pid != OnlineManager.myId && OnlineVoiceChat.isPeerMuted(pid));
+				var cs:Float = (_cardZoomScales != null && _cardZoomScales.exists(pid)) ? _cardZoomScales.get(pid) : badge.bg.scale.x;
+				if (cs <= 0.01) cs = 1.0;
+				refreshActorVoiceBadgeBg(pid, badge.bg, badge.bg.x, badge.bg.y, cs, isMutedPeer, bd);
 			}
 		}
 	}
@@ -8828,7 +8858,7 @@ function spawnIsolatedLobbyChar(
 	{
 		var meta = resolveMemberCardMeta(playerId);
 		var nameAccent:Int = OnlineUiKit.isDarkMode ? 0xFFB8DCFF : 0xFF2563EB;
-		var rimCol:Int = OnlineUiKit.isDarkMode ? 0x56FFFFFF : OnlineUiKit.BORDER_SUBTLE;
+		var rimCol:Int = OnlineUiKit.isDarkMode ? 0x42FFFFFF : OnlineUiKit.BORDER_SUBTLE;
 		var screenCenterX = worldToScreenX(slotCenterX, 1.0);
 		var screenHeadY = worldToScreenY(headWorldY, 1.0);
 
@@ -8863,9 +8893,9 @@ function spawnIsolatedLobbyChar(
 		var cardX = Math.max(8, Math.min(FlxG.width - cardW - 8, Math.round(screenCenterX - cardW * 0.5)));
 		var cardY = Math.max(24, Math.min(_dockY - cardH - 18, Math.round(screenHeadY - cardH - 22)));
 
-		var plateFill:Int = OnlineUiKit.isDarkMode ? 0x3C121620 : 0xA8FFFFFF;
+		var plateFill:Int = OnlineUiKit.isDarkMode ? 0x1C0E1422 : 0x8CFFFFFF;
 		var blurBd:BitmapData = ensureLobbyBlurBackdrop(false);
-		var fbBmp = OnlineUiKit.buildFrostedCardBitmap(blurBd, cardX, cardY, cardW, cardH, 22, plateFill, rimCol, 1.1, 0.10);
+		var fbBmp = OnlineUiKit.buildFrostedCardBitmap(blurBd, cardX, cardY, cardW, cardH, 22, plateFill, rimCol, 1.0, 0.14);
 		var plateGfx = flixel.graphics.FlxGraphic.fromBitmapData(fbBmp, false, '__uli_np_${playerId}_${cardW}x${cardH}_${Std.random(999999)}', false);
 		var plateBg:FlxSprite = new FlxSprite(cardX, cardY);
 		if (Paths.isGraphicValid(plateGfx))
@@ -9079,7 +9109,7 @@ function spawnIsolatedLobbyChar(
 				var syScaled:Float = plateBg.y + plateBg.origin.y * (1.0 - initCardScale);
 				var existingB:BitmapData = (plateBg.graphic != null) ? plateBg.graphic.bitmap : null;
 				var reBmp:BitmapData = (existingB != null && existingB.readable && existingB.image != null && existingB.width == cardW && existingB.height == cardH) ? existingB : null;
-				var nb = OnlineUiKit.buildFrostedCardBitmap(blurBd, sxScaled, syScaled, cardW, cardH, 22, plateFill, rimCol, 1.1, 0.10, initCardScale, reBmp);
+				var nb = OnlineUiKit.buildFrostedCardBitmap(blurBd, sxScaled, syScaled, cardW, cardH, 22, plateFill, rimCol, 1.0, 0.14, initCardScale, reBmp);
 				if (nb != null && reBmp != null)
 				{
 					plateBg.dirty = true;
@@ -10708,6 +10738,7 @@ function spawnIsolatedLobbyChar(
 		var myActor = stageActors.get(OnlineManager.myId);
 		if (myActor == null || myActor.char == null) return;
 		FlxG.sound.play(Paths.sound('scrollMenu', false), 0.45);
+		emoteWheel.setBackdrop(ensureLobbyBlurBackdrop(false));
 		emoteWheel.openForCharacter(myActor.char);
 	}
 
@@ -10732,6 +10763,24 @@ function spawnIsolatedLobbyChar(
 		actor.char.holdTimer = 0;
 		applyActorAnimOffset(actor, clean);
 		actor.poseTimer = online.OnlineEmoteWheel.estimateAnimDuration(actor.char, clean);
+	}
+
+	function playLobbyReadyHey(playerId:String)
+	{
+		var actor = stageActors.get(playerId);
+		if (actor == null || actor.char == null) return;
+		var anim:String = actor.char.hasAnimation('hey') ? 'hey' : (actor.char.hasAnimation('win') ? 'win' : '');
+		if (anim.length == 0) return;
+		actor.heldDir = -1;
+		actor.holdElapsed = 0.0;
+		actor.holdRepeatTimer = 0.0;
+		actor.holdTimeout = 0.0;
+		actor.char.playAnim(anim, true);
+		if (OnlineManager.shouldPlayPlayerSkinSound(playerId, false))
+			actor.char.playAnimSound(anim, true);
+		actor.char.holdTimer = 0;
+		applyActorAnimOffset(actor, anim);
+		actor.poseTimer = Math.min(1.15, Math.max(0.45, online.OnlineEmoteWheel.estimateAnimDuration(actor.char, anim)));
 	}
 
 	function readPreviewBpmFromDisk(chartPath:String):Float
@@ -11562,6 +11611,25 @@ function spawnIsolatedLobbyChar(
 	{
 		var r = OnlineManager.room;
 		if (r == null) return;
+		if (r.members != null)
+		{
+			var aliveIds:Map<String, Bool> = new Map();
+			for (m in r.members)
+			{
+				if (m == null || m.id == null) continue;
+				aliveIds.set(m.id, true);
+				var nowReady:Bool = (!m.isSpectator && !m.isHost && m.lobbyReady == true && m.pickingSkin != true && m.modState == 'ready');
+				var known:Bool = _prevLobbyReadyById.exists(m.id);
+				var prevReady:Bool = known ? _prevLobbyReadyById.get(m.id) : nowReady;
+				_prevLobbyReadyById.set(m.id, nowReady);
+				if (known && !prevReady && nowReady)
+					playLobbyReadyHey(m.id);
+			}
+			var stale:Array<String> = [];
+			for (k in _prevLobbyReadyById.keys())
+				if (!aliveIds.exists(k)) stale.push(k);
+			for (k in stale) _prevLobbyReadyById.remove(k);
+		}
 		var _uiT0:Float = haxe.Timer.stamp();
 
 		var isHost = OnlineManager.isHost();
@@ -15391,12 +15459,38 @@ function spawnIsolatedLobbyChar(
 		if (voiceMicBtn == null) return;
 		var isMicOn:Bool = OnlineVoiceChat.micEnabled;
 		var stateCode:Int = isMicOn ? 2 : (OnlineVoiceChat.hasConsent() ? 1 : 0);
-		if (force || stateCode != voiceMicLastState)
+		var bd:BitmapData = ClientPrefs.data.onlineHideLobbyStage ? null : _lobbyBlurBackdrop;
+		var curBlurSig:String = (bd != null) ? _lobbyBlurSig : 'none';
+		if (force || stateCode != voiceMicLastState || curBlurSig != voiceMicLastBlurSig)
 		{
 			voiceMicLastState = stateCode;
-			var nGfx = makeVoicePillConceptBgGraphic(voiceMicBtn.btnW, voiceMicBtn.btnH, isMicOn, false);
-			var hGfx = makeVoicePillConceptBgGraphic(voiceMicBtn.btnW, voiceMicBtn.btnH, isMicOn, true);
+			voiceMicLastBlurSig = curBlurSig;
+			var bw = voiceMicBtn.btnW;
+			var bh = voiceMicBtn.btnH;
+			var needInit = (voiceMicBgNormBmp == null || voiceMicBgNormBmp.width != bw || voiceMicBgNormBmp.height != bh || voiceMicBgNormGfx == null || !Paths.isGraphicValid(voiceMicBgNormGfx)
+				|| voiceMicBgHovBmp == null || voiceMicBgHovBmp.width != bw || voiceMicBgHovBmp.height != bh || voiceMicBgHovGfx == null || !Paths.isGraphicValid(voiceMicBgHovGfx));
+			if (needInit)
+			{
+				if (voiceMicBgNormGfx != null) { voiceMicBgNormGfx.persist = false; try { Paths.destroyGraphic(voiceMicBgNormGfx); } catch (_:Dynamic) {} voiceMicBgNormGfx = null; }
+				if (voiceMicBgHovGfx != null) { voiceMicBgHovGfx.persist = false; try { Paths.destroyGraphic(voiceMicBgHovGfx); } catch (_:Dynamic) {} voiceMicBgHovGfx = null; }
+				if (voiceMicBgNormBmp != null) { try { voiceMicBgNormBmp.dispose(); } catch (_:Dynamic) {} voiceMicBgNormBmp = null; }
+				if (voiceMicBgHovBmp != null) { try { voiceMicBgHovBmp.dispose(); } catch (_:Dynamic) {} voiceMicBgHovBmp = null; }
+				voiceMicBgNormBmp = drawVoicePillBitmap(bw, bh, isMicOn, false, bd, voiceMicBtn.x, voiceMicBtn.y, 1.0, null);
+				voiceMicBgHovBmp = drawVoicePillBitmap(bw, bh, isMicOn, true, bd, voiceMicBtn.x, voiceMicBtn.y, 1.0, null);
+				voiceMicBgNormGfx = FlxGraphic.fromBitmapData(voiceMicBgNormBmp, false, '__uli_top_voice_bg_n_${Std.random(999999)}', false);
+				voiceMicBgHovGfx = FlxGraphic.fromBitmapData(voiceMicBgHovBmp, false, '__uli_top_voice_bg_h_${Std.random(999999)}', false);
+				if (voiceMicBgNormGfx != null) { voiceMicBgNormGfx.persist = true; voiceMicBgNormGfx.destroyOnNoUse = false; }
+				if (voiceMicBgHovGfx != null) { voiceMicBgHovGfx.persist = true; voiceMicBgHovGfx.destroyOnNoUse = false; }
+			}
+			else
+			{
+				drawVoicePillBitmap(bw, bh, isMicOn, false, bd, voiceMicBtn.x, voiceMicBtn.y, 1.0, voiceMicBgNormBmp);
+				drawVoicePillBitmap(bw, bh, isMicOn, true, bd, voiceMicBtn.x, voiceMicBtn.y, 1.0, voiceMicBgHovBmp);
+			}
+			var nGfx:FlxGraphic = (voiceMicBgNormGfx != null && Paths.isGraphicValid(voiceMicBgNormGfx)) ? voiceMicBgNormGfx : makeVoicePillConceptBgGraphic(bw, bh, isMicOn, false);
+			var hGfx:FlxGraphic = (voiceMicBgHovGfx != null && Paths.isGraphicValid(voiceMicBgHovGfx)) ? voiceMicBgHovGfx : makeVoicePillConceptBgGraphic(bw, bh, isMicOn, true);
 			voiceMicBtn.setGameGraphics(nGfx, hGfx, 0xFFFFFFFF, false);
+			if (voiceMicBtn.bg != null) voiceMicBtn.bg.dirty = true;
 
 			if (voiceMicIcon != null)
 			{
@@ -15433,30 +15527,26 @@ function spawnIsolatedLobbyChar(
 		}
 	}
 
-	static function makeVoicePillConceptBgGraphic(w:Int, h:Int, active:Bool, hovered:Bool = false):FlxGraphic
+	static function drawVoicePillBitmap(w:Int, h:Int, active:Bool, hovered:Bool, ?backdrop:BitmapData, bx:Float = 0, by:Float = 0, cs:Float = 1.0, ?dstBmp:BitmapData):BitmapData
 	{
-		var key = '__uli_voice_concept_bg_v1_${w}x${h}_${active ? 1 : 0}_${hovered ? 1 : 0}';
-		var cached = FlxG.bitmap.get(key);
-		if (cached != null && Paths.isGraphicValid(cached)) return cached;
-
 		var fillCol:Int = active
-			? (hovered ? 0xD8273447 : 0xC81C2433)
-			: (hovered ? 0xD0262D3B : 0xC01A1F2C);
+			? (hovered ? 0x521B324A : 0x38122234)
+			: (hovered ? 0x42182236 : 0x240E1422);
 		var rimCol:Int = active
-			? (hovered ? 0x90E2FAFF : 0x6EC8F0EE)
-			: (hovered ? 0x66FFFFFF : 0x46FFFFFF);
+			? (hovered ? 0x86A7F3D0 : 0x5E6EE7B7)
+			: (hovered ? 0x62FFFFFF : 0x42FFFFFF);
 
-		var bmp = OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, w, h, h * 0.5, fillCol, rimCol, 1.15, 0.14);
+		var bmp = OnlineUiKit.buildFrostedCardBitmap(backdrop, bx, by, w, h, h * 0.5, fillCol, rimCol, 1.05, 0.14, cs, dstBmp);
 		var sh = new openfl.display.Shape();
 		var g = sh.graphics;
 		var dotX:Float = Math.round(h * 0.42);
 		var dotY:Float = h * 0.5;
 		if (active)
 		{
-			g.beginFill(0x34D399, 0.16);
+			g.beginFill(0x34D399, 0.18);
 			g.drawCircle(dotX, dotY, h * 0.30);
 			g.endFill();
-			g.beginFill(0x4ADE80, 0.32);
+			g.beginFill(0x4ADE80, 0.34);
 			g.drawCircle(dotX, dotY, h * 0.21);
 			g.endFill();
 			g.beginFill(0xFF4ADE80, 1.0);
@@ -15465,17 +15555,66 @@ function spawnIsolatedLobbyChar(
 		}
 		else
 		{
-			g.beginFill(0xFF7D879B, 0.85);
+			g.beginFill(0xFF94A3B8, 0.86);
 			g.drawCircle(dotX, dotY, h * 0.105);
 			g.endFill();
 		}
 		bmp.draw(sh, null, null, null, null, true);
+		return bmp;
+	}
+
+	static function refreshActorVoiceBadgeBg(pid:String, spr:FlxSprite, bx:Float, by:Float, cs:Float, active:Bool, ?backdrop:BitmapData)
+	{
+		if (spr == null) return;
+		if (backdrop == null)
+		{
+			var fb = makeVoicePillConceptBgGraphic(110, 32, active, false);
+			if (spr.graphic != fb)
+			{
+				var prevOwned = (spr.graphic != null && spr.graphic.key != null && spr.graphic.key.startsWith('__uli_vpb_')) ? spr.graphic : null;
+				spr.loadGraphic(fb);
+				spr.origin.set(0, 0);
+				if (prevOwned != null) try { Paths.destroyGraphic(prevOwned); } catch (_:Dynamic) {}
+			}
+			return;
+		}
+		var existingGfx = spr.graphic;
+		var existingBmp = (existingGfx != null) ? existingGfx.bitmap : null;
+		var isOwned = (existingGfx != null && existingGfx.key != null && existingGfx.key.startsWith('__uli_vpb_'));
+		var reusable:BitmapData = (isOwned && existingBmp != null && existingBmp.readable && existingBmp.image != null && existingBmp.width == 110 && existingBmp.height == 32) ? existingBmp : null;
+		var bmp = drawVoicePillBitmap(110, 32, active, false, backdrop, bx, by, cs, reusable);
+		if (reusable != null)
+		{
+			spr.dirty = true;
+		}
+		else
+		{
+			var oldOwned = isOwned ? existingGfx : null;
+			var g = FlxGraphic.fromBitmapData(bmp, false, '__uli_vpb_${pid}_${Std.random(999999)}', false);
+			if (Paths.isGraphicValid(g))
+				spr.loadGraphic(g);
+			else
+				spr.loadGraphic(bmp, false, 0, 0, true);
+			spr.origin.set(0, 0);
+			spr.antialiasing = true;
+			if (oldOwned != null && oldOwned != spr.graphic)
+				try { Paths.destroyGraphic(oldOwned); } catch (_:Dynamic) {}
+		}
+	}
+
+	static function makeVoicePillConceptBgGraphic(w:Int, h:Int, active:Bool, hovered:Bool = false):FlxGraphic
+	{
+		var key = '__uli_voice_concept_bg_v2_${w}x${h}_${active ? 1 : 0}_${hovered ? 1 : 0}';
+		var cached = FlxG.bitmap.get(key);
+		if (cached != null && Paths.isGraphicValid(cached)) return cached;
+
+		var bmp = drawVoicePillBitmap(w, h, active, hovered, null, 0, 0, 1.0, null);
 		return @:privateAccess OnlineUiKit.storeGraphic(key, bmp);
 	}
 
 	static function makeVoiceConceptMicGraphic(muted:Bool):FlxGraphic
 	{
-		var key = '__uli_voice_concept_mic_v1_${muted ? 1 : 0}';
+		var key = '__uli_voice_concept_mic_v2_${muted ? 1 : 0}';
 		var cached = FlxG.bitmap.get(key);
 		if (cached != null && Paths.isGraphicValid(cached)) return cached;
 
@@ -15510,7 +15649,7 @@ function spawnIsolatedLobbyChar(
 
 		if (muted)
 		{
-			g.lineStyle(6.8, 0x1A1F2C, 0.92, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
+			g.lineStyle(6.8, 0x0E1422, 0.62, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
 			g.moveTo(8.5, 8.5);
 			g.lineTo(39.5, 39.5);
 			g.lineStyle(3.4, 0xB4BDD0, 0.96, false, openfl.display.LineScaleMode.NORMAL, openfl.display.CapsStyle.ROUND);
@@ -15854,7 +15993,7 @@ function spawnIsolatedLobbyChar(
 				if (prevMuted == null || prevMuted != isMutedPeer)
 				{
 					_actorBadgeMuted.set(pid, isMutedPeer);
-					badge.bg.loadGraphic(makeVoicePillConceptBgGraphic(110, 32, !isMutedPeer, false));
+					refreshActorVoiceBadgeBg(pid, badge.bg, bx, by, cs, !isMutedPeer, ClientPrefs.data.onlineHideLobbyStage ? null : _lobbyBlurBackdrop);
 					badge.bg.origin.set(0, 0);
 					if (badge.icon != null)
 					{
@@ -16103,8 +16242,10 @@ function spawnIsolatedLobbyChar(
 			_lastActorPan.remove(dp);
 			if (b != null && voiceOverlayGroup != null)
 			{
+				var bgGfx = (b.bg != null && b.bg.graphic != null && b.bg.graphic.key != null && b.bg.graphic.key.startsWith('__uli_vpb_')) ? b.bg.graphic : null;
 				voiceOverlayGroup.remove(b.bg, true);
 				try { b.bg.destroy(); } catch (_:Dynamic) {}
+				if (bgGfx != null) try { Paths.destroyGraphic(bgGfx); } catch (_:Dynamic) {}
 				if (b.icon != null) { voiceOverlayGroup.remove(b.icon, true); try { b.icon.destroy(); } catch (_:Dynamic) {} }
 				if (b.wave != null) { voiceOverlayGroup.remove(b.wave, true); try { b.wave.destroy(); } catch (_:Dynamic) {} }
 				if (b.waveGfx != null) { b.waveGfx.persist = false; try { Paths.destroyGraphic(b.waveGfx); } catch (_:Dynamic) {} }
@@ -16133,15 +16274,22 @@ function spawnIsolatedLobbyChar(
 		if (_mouseUiPt != null) { _mouseUiPt.put(); _mouseUiPt = null; }
 		_lastActorPan.clear();
 		_actorBadgeMuted.clear();
+		_prevLobbyReadyById.clear();
 		for (b in _actorVoiceBadges)
 		{
 			if (b != null)
 			{
+				var bgGfx = (b.bg != null && b.bg.graphic != null && b.bg.graphic.key != null && b.bg.graphic.key.startsWith('__uli_vpb_')) ? b.bg.graphic : null;
+				if (bgGfx != null) try { Paths.destroyGraphic(bgGfx); } catch (_:Dynamic) {}
 				if (b.waveGfx != null) { b.waveGfx.persist = false; try { Paths.destroyGraphic(b.waveGfx); } catch (_:Dynamic) {} }
 				if (b.waveBmp != null) { try { b.waveBmp.dispose(); } catch (_:Dynamic) {} }
 			}
 		}
 		_actorVoiceBadges.clear();
+		if (voiceMicBgNormGfx != null) { voiceMicBgNormGfx.persist = false; try { Paths.destroyGraphic(voiceMicBgNormGfx); } catch (_:Dynamic) {} voiceMicBgNormGfx = null; }
+		if (voiceMicBgHovGfx != null) { voiceMicBgHovGfx.persist = false; try { Paths.destroyGraphic(voiceMicBgHovGfx); } catch (_:Dynamic) {} voiceMicBgHovGfx = null; }
+		if (voiceMicBgNormBmp != null) { try { voiceMicBgNormBmp.dispose(); } catch (_:Dynamic) {} voiceMicBgNormBmp = null; }
+		if (voiceMicBgHovBmp != null) { try { voiceMicBgHovBmp.dispose(); } catch (_:Dynamic) {} voiceMicBgHovBmp = null; }
 		if (voiceMicWaveGfx != null) { voiceMicWaveGfx.persist = false; try { Paths.destroyGraphic(voiceMicWaveGfx); } catch (_:Dynamic) {} voiceMicWaveGfx = null; }
 		if (voiceMicWaveBmp != null) { try { voiceMicWaveBmp.dispose(); } catch (_:Dynamic) {} voiceMicWaveBmp = null; }
 		_actorStatusIcons.clear();

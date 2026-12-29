@@ -5389,6 +5389,7 @@ class OnlineManager
 				_lastJoinRequest = null;
 				FlxG.autoPause = false;
 				requestClockSyncBurst(3);
+				OnlineVoiceChat.syncServerVoiceFlag();
 				if (room != null)
 				{
 					_pendingRoomJoinedNotify = false;
@@ -6552,6 +6553,8 @@ class OnlineManager
 				}
 
 			case 'matchResults':
+				var hadLocalCoop:Bool = LocalCoopManager.isActiveInMatch();
+				var localWasBf:Bool = playsAsBF();
 				#if sys
 				if (inMatch) OnlineModSync.addTechLog('NET', 'Match reset: matchResults');
 				#end
@@ -6562,6 +6565,7 @@ class OnlineManager
 				backend.VSliceModCompat.onlineForceActive = false; backend.CNECompact.onlineForceActive = false;
 				restoreMatchShadersOverride();
 				var rows:Array<OnlineResultRow> = [];
+				var hasLocalP2Row:Bool = false;
 				if (Std.isOfType(msg.results, Array))
 				{
 					for (r in (cast msg.results : Array<Dynamic>))
@@ -6569,17 +6573,75 @@ class OnlineManager
 						var rr:OnlineResultRow = cast r;
 						if (rr != null && (rr.displayName == null || rr.displayName.trim().length == 0))
 							rr.displayName = resolveDisplayName(rr.id, rr.name, rr.isAccount);
+						if (rr != null && rr.id == LocalCoopManager.LOCAL_P2_ID)
+							hasLocalP2Row = true;
 						rows.push(rr);
+					}
+				}
+				var resWinCond:String = msg.winCondition != null ? Std.string(msg.winCondition) : matchWinCondition;
+				var resWinnerId:String = msg.winnerId != null ? Std.string(msg.winnerId) : '';
+				var resBfScore:Int = msg.bfTeamScore != null ? Std.int(msg.bfTeamScore) : 0;
+				var resDadScore:Int = msg.dadTeamScore != null ? Std.int(msg.dadTeamScore) : 0;
+				if (hadLocalCoop && !hasLocalP2Row)
+				{
+					var esLang:Bool = (backend.ClientPrefs.data != null && backend.ClientPrefs.data.language != null
+						&& backend.ClientPrefs.data.language.toLowerCase().startsWith('es'));
+					var p2Name:String = LocalCoopManager.getP2DisplayName(esLang);
+					var p2Bf:Bool = !localWasBf;
+					var p2Acc:Float = LocalCoopManager.getP2Accuracy();
+					rows.push({
+						id: LocalCoopManager.LOCAL_P2_ID,
+						name: p2Name,
+						displayName: p2Name,
+						isAccount: false,
+						bfSide: p2Bf,
+						slotIndex: 0,
+						skin: LocalCoopManager.p2Skin,
+						score: LocalCoopManager.p2Score,
+						misses: LocalCoopManager.p2Misses,
+						accuracy: p2Acc,
+						sicks: LocalCoopManager.p2Hits,
+						goods: 0,
+						bads: 0,
+						shits: 0,
+						maxCombo: LocalCoopManager.p2Combo,
+						ratingFC: (LocalCoopManager.p2Misses == 0 && LocalCoopManager.p2Hits > 0) ? 'FC' : ''
+					});
+					if (p2Bf) resBfScore += LocalCoopManager.p2Score;
+					else resDadScore += LocalCoopManager.p2Score;
+					var lowCond = (resWinCond != null) ? resWinCond.toLowerCase() : 'score';
+					rows.sort(function(a:OnlineResultRow, b:OnlineResultRow):Int {
+						if (lowCond == 'accuracy' || lowCond == 'acc')
+						{
+							if (b.accuracy != a.accuracy) return b.accuracy > a.accuracy ? 1 : -1;
+							return b.score - a.score;
+						}
+						if (lowCond == 'misses' || lowCond == 'miss')
+						{
+							if (a.misses != b.misses) return a.misses - b.misses;
+							return b.score - a.score;
+						}
+						if (b.score != a.score) return b.score - a.score;
+						return b.accuracy > a.accuracy ? 1 : (b.accuracy < a.accuracy ? -1 : 0);
+					});
+					if (rows.length >= 2)
+					{
+						var r0 = rows[0];
+						var r1 = rows[1];
+						var tied = (lowCond == 'accuracy' || lowCond == 'acc')
+							? (Math.abs(r0.accuracy - r1.accuracy) < 0.01 && r0.score == r1.score)
+							: ((lowCond == 'misses' || lowCond == 'miss') ? (r0.misses == r1.misses && r0.score == r1.score) : (r0.score == r1.score));
+						resWinnerId = tied ? 'TIE' : r0.id;
 					}
 				}
 				lastResults = {
 					song: msg.song != null ? Std.string(msg.song) : '',
 					diff: msg.diff != null ? Std.string(msg.diff) : '',
 					modFolder: msg.modFolder != null ? Std.string(msg.modFolder) : '',
-					winCondition: msg.winCondition != null ? Std.string(msg.winCondition) : matchWinCondition,
-					winnerId: msg.winnerId != null ? Std.string(msg.winnerId) : '',
-					bfTeamScore: msg.bfTeamScore != null ? Std.int(msg.bfTeamScore) : 0,
-					dadTeamScore: msg.dadTeamScore != null ? Std.int(msg.dadTeamScore) : 0,
+					winCondition: resWinCond,
+					winnerId: resWinnerId,
+					bfTeamScore: resBfScore,
+					dadTeamScore: resDadScore,
 					results: rows
 				};
 				if (onMatchResults != null) onMatchResults(lastResults);

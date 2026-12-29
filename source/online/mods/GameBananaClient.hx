@@ -42,6 +42,15 @@ typedef GBAltSource =
 	var url:String;
 }
 
+typedef GBDriveFolderEntry =
+{
+	var id:String;
+	var name:String;
+	var url:String;
+	var isFolder:Bool;
+	var supported:Bool;
+}
+
 typedef GBDownloadPage =
 {
 	var trashed:Bool;
@@ -118,7 +127,7 @@ class GameBananaClient
 	// Real verified GameBanana FNF category IDs (queried live from apiv11/Mod/Categories)
 	public static final CATEGORIES:Array<GBCategoryOption> = [
 		{label: 'All', id: 0},
-		{label: 'Skins', id: 3833},
+		{label: 'Skins', id: 43788},
 		{label: 'Psych', id: 28367},
 		{label: 'Codename', id: 34764},
 		{label: 'V-Slice', id: 29202},
@@ -259,6 +268,149 @@ class GameBananaClient
 	public static function isGoogleDriveUrl(raw:String):Bool
 	{
 		return extractGoogleDriveFileId(raw).length > 0;
+	}
+
+	/** Extracts a Google Drive folder ID from folder share/embedded/folderview URLs. */
+	public static function extractGoogleDriveFolderId(raw:String):String
+	{
+		if (raw == null) return '';
+		var s = raw.trim();
+		if (!s.startsWith('https://') && !s.startsWith('http://')) return '';
+		var folderRe = ~/^https?:\/\/drive\.google\.com\/drive\/(?:u\/\d+\/)?(?:mobile\/)?folders\/([A-Za-z0-9_-]{10,128})(?:[\/?#].*)?$/;
+		if (folderRe.match(s)) return folderRe.matched(1);
+		var embRe = ~/^https?:\/\/drive\.google\.com\/(?:embeddedfolderview|folderview)\?([^#]+)(?:#.*)?$/;
+		if (embRe.match(s))
+		{
+			var query = embRe.matched(1);
+			for (part in query.split('&'))
+			{
+				var eq = part.indexOf('=');
+				if (eq <= 0) continue;
+				var k = part.substr(0, eq).toLowerCase();
+				var v = part.substr(eq + 1);
+				if (k == 'id')
+				{
+					var idRe = ~/^[A-Za-z0-9_-]{10,128}$/;
+					if (idRe.match(v)) return v;
+				}
+			}
+		}
+		return '';
+	}
+
+	public static function isGoogleDriveFolderUrl(raw:String):Bool
+	{
+		return extractGoogleDriveFolderId(raw).length > 0;
+	}
+
+	public static function sanitizeGoogleDriveFolderUrl(raw:String):String
+	{
+		var id = extractGoogleDriveFolderId(raw);
+		if (id.length == 0) return '';
+		return 'https://drive.google.com/drive/folders/' + id;
+	}
+
+	/**
+	 * Parses Google Drive's public embeddedfolderview HTML into file/subfolder entries.
+	 */
+	public static function parseGoogleDriveFolderHtml(html:String):{title:String, entries:Array<GBDriveFolderEntry>, error:String}
+	{
+		var out:Array<GBDriveFolderEntry> = [];
+		if (html == null || html.length == 0)
+			return {title: '', entries: out, error: 'Empty Google Drive folder response'};
+
+		var hLow = html.toLowerCase();
+		if (hLow.indexOf('servicelogin') >= 0 || hLow.indexOf('accounts.google.com/v3/signin') >= 0)
+			return {title: '', entries: out, error: 'Google Drive folder requires sign-in'};
+		if (hLow.indexOf('class="g-recaptcha"') >= 0 || hLow.indexOf('data-sitekey=') >= 0)
+			return {title: '', entries: out, error: 'Google Drive requested manual verification'};
+		if (hLow.indexOf('quota exceeded') >= 0 || hLow.indexOf('too many users') >= 0)
+			return {title: '', entries: out, error: 'Google Drive quota exceeded'};
+
+		var title = '';
+		var titleRe = ~/<title>([^<]*)<\/title>/i;
+		if (titleRe.match(html))
+			title = StringTools.htmlUnescape(titleRe.matched(1).trim());
+
+		var seen:Map<String, Bool> = new Map();
+		var anchorRe = ~/<a[^>]+href=["'](https?:\/\/drive\.google\.com\/(?:file\/d\/|drive\/(?:u\/\d+\/)?(?:mobile\/)?folders\/)([A-Za-z0-9_-]{10,128})[^"']*)["'][^>]*>([\s\S]*?)<\/a>/ig;
+		var labelRe = ~/<div[^>]*class=["'][^"']*flip-entry-title[^"']*["'][^>]*>([\s\S]*?)<\/div>/i;
+		var tagStripRe = ~/<[^>]+>/g;
+		var pos = 0;
+		while (anchorRe.matchSub(html, pos))
+		{
+			var href = StringTools.htmlUnescape(anchorRe.matched(1));
+			var itemId = anchorRe.matched(2);
+			var inner = anchorRe.matched(3);
+			var mp = anchorRe.matchedPos();
+			pos = mp.pos + mp.len;
+			if (seen.exists(itemId)) continue;
+			var name = '';
+			if (labelRe.match(inner))
+				name = StringTools.htmlUnescape(tagStripRe.replace(labelRe.matched(1), '').trim());
+			else
+				name = StringTools.htmlUnescape(tagStripRe.replace(inner, '').trim());
+			if (name.length == 0) name = itemId;
+			var isFolder = (href.indexOf('/folders/') >= 0);
+			var cleanUrl = isFolder
+				? ('https://drive.google.com/drive/folders/' + itemId)
+				: ('https://drive.google.com/file/d/' + itemId + '/view');
+			seen.set(itemId, true);
+			out.push({
+				id: itemId,
+				name: name,
+				url: cleanUrl,
+				isFolder: isFolder,
+				supported: isFolder ? true : isArchiveSupported(name)
+			});
+		}
+
+		out.sort(function(a:GBDriveFolderEntry, b:GBDriveFolderEntry):Int {
+			var ra = a.isFolder ? 1 : (a.supported ? 0 : 2);
+			var rb = b.isFolder ? 1 : (b.supported ? 0 : 2);
+			if (ra != rb) return ra - rb;
+			var al = a.name.toLowerCase();
+			var bl = b.name.toLowerCase();
+			return (al < bl) ? -1 : ((al > bl) ? 1 : 0);
+		});
+
+		return {title: title, entries: out, error: null};
+	}
+
+	/** Lists public files/subfolders inside a Google Drive folder using embeddedfolderview. */
+	public static function listGoogleDriveFolder(folderUrlOrId:String, onDone:String->Array<GBDriveFolderEntry>->String->Void)
+	{
+		#if sys
+		var folderId = extractGoogleDriveFolderId(folderUrlOrId);
+		if (folderId.length == 0 && folderUrlOrId != null)
+		{
+			var rawId = folderUrlOrId.trim();
+			var idOnlyRe = ~/^[A-Za-z0-9_-]{10,128}$/;
+			if (idOnlyRe.match(rawId)) folderId = rawId;
+		}
+		if (folderId.length == 0)
+		{
+			onDone('', null, 'Invalid Google Drive folder URL');
+			return;
+		}
+		Thread.create(function() {
+			var url = 'https://drive.google.com/embeddedfolderview?id=' + folderId + '#list';
+			var res = httpGetBytes(url, 15.0, null, null, null);
+			if (!res.ok || res.bytes == null)
+			{
+				var errMsg = (res.error != null && res.error.length > 0) ? res.error : 'Failed to load Google Drive folder';
+				queueMain(function() onDone('', null, errMsg));
+				return;
+			}
+			var parsed = parseGoogleDriveFolderHtml(res.bytes.toString());
+			if (parsed.error != null)
+				queueMain(function() onDone(parsed.title, null, parsed.error));
+			else
+				queueMain(function() onDone(parsed.title, parsed.entries, null));
+		});
+		#else
+		onDone('', null, 'Not supported on this platform');
+		#end
 	}
 
 	public static function sanitizeGoogleDriveUrl(raw:String):String
@@ -816,7 +968,7 @@ class GameBananaClient
 				task.progress = 0.03;
 			});
 
-			var dl = httpGetBytes(effectiveUrl, 30.0, destPath, function() return task.cancelled, function(got:Float, total:Float) {
+			var dl = downloadFileFast(effectiveUrl, 30.0, destPath, function() return task.cancelled, function(got:Float, total:Float) {
 				var now = Sys.time();
 				var dt = now - lastTick;
 				if (dt >= 0.12 || (total > 0 && got >= total))
@@ -1023,7 +1175,9 @@ class GameBananaClient
 		driveUrl:String,
 		?modTitle:String = '',
 		?onInstalled:String->Void,
-		?onFailed:String->Void
+		?onFailed:String->Void,
+		?fileNameHint:String = '',
+		?modPageUrlOverride:String = ''
 	):GBDownloadTask
 	{
 		var cleanUrl = sanitizeGoogleDriveUrl(driveUrl);
@@ -1040,7 +1194,10 @@ class GameBananaClient
 			return bad;
 		}
 		var title = (modTitle != null && modTitle.trim().length > 0) ? modTitle.trim() : ('Drive ' + fileId.substr(0, 8));
-		return startBackgroundDownload(buildGoogleDriveDownloadUrl(fileId), title + '.zip', title, cleanUrl, onInstalled, onFailed);
+		var fn = (fileNameHint != null && fileNameHint.trim().length > 0) ? fileNameHint.trim() : (title + '.zip');
+		var cleanOverride = sanitizeMirrorUrl(modPageUrlOverride);
+		var saveModUrl = (cleanOverride.length > 0) ? cleanOverride : cleanUrl;
+		return startBackgroundDownload(buildGoogleDriveDownloadUrl(fileId), fn, title, saveModUrl, onInstalled, onFailed);
 	}
 
 	static function sanitizeTempFileName(raw:String):String
@@ -1184,6 +1341,481 @@ class GameBananaClient
 		return actionUrl + (actionUrl.indexOf('?') >= 0 ? '&' : '?') + params.join('&');
 	}
 
+	static inline final PARALLEL_STREAMS:Int = 4;
+	static inline final PARALLEL_MIN_BYTES:Float = 4194304.0; // 4 MB
+	static inline final WRITE_BUF_BYTES:Int = 262144; // 256 KB write batching (cuts Android FUSE syscalls)
+	static inline final SEGMENT_MAX_RETRIES:Int = 3;
+
+	static function isDriveHostName(host:String):Bool
+	{
+		if (host == null) return false;
+		var hostLow = host.toLowerCase();
+		return hostLow.indexOf('drive.google.com') >= 0
+			|| hostLow.indexOf('drive.usercontent.google.com') >= 0
+			|| hostLow.indexOf('googleusercontent.com') >= 0;
+	}
+
+	static function formatRangeInt(v:Float):String
+	{
+		var x = Math.floor(v);
+		if (x <= 0 || !Math.isFinite(x)) return '0';
+		var digits:Array<Int> = [];
+		while (x > 0)
+		{
+			var q = Math.floor(x / 10.0);
+			var rem = Std.int(x - q * 10.0);
+			digits.push(rem);
+			x = q;
+		}
+		var sb = new StringBuf();
+		var i = digits.length - 1;
+		while (i >= 0)
+		{
+			sb.addChar(48 + digits[i]);
+			i--;
+		}
+		return sb.toString();
+	}
+
+	static function parseContentRangeTotal(val:String):Float
+	{
+		if (val == null || val.length == 0) return 0;
+		var re = ~/bytes\s+\d+-\d+\/(\d+)/i;
+		if (!re.match(val)) return 0;
+		var t = Std.parseFloat(re.matched(1));
+		return (!Math.isNaN(t) && t > 0) ? t : 0;
+	}
+
+	static function openSocketForUrl(parsed:{secure:Bool, host:String, port:Int, path:String}, timeoutSec:Float):PlainSocket
+	{
+		if (parsed.secure)
+		{
+			var ssl = new SslSocket();
+			ssl.verifyCert = false;
+			ssl.setHostname(parsed.host);
+			ssl.setTimeout(timeoutSec);
+			ssl.setBlocking(true);
+			ssl.connect(new Host(parsed.host), parsed.port);
+			ssl.handshake();
+			return ssl;
+		}
+		var plain = new PlainSocket();
+		plain.setTimeout(timeoutSec);
+		plain.setBlocking(true);
+		plain.connect(new Host(parsed.host), parsed.port);
+		return plain;
+	}
+
+	static function writeBufferedChunk(outFile:sys.io.FileOutput, wbuf:Bytes, wpos:Int, src:Bytes, len:Int):Int
+	{
+		if (outFile == null || len <= 0) return wpos;
+		if (wpos + len > wbuf.length)
+		{
+			if (wpos > 0)
+			{
+				outFile.writeBytes(wbuf, 0, wpos);
+				wpos = 0;
+			}
+			if (len >= wbuf.length)
+			{
+				outFile.writeBytes(src, 0, len);
+				return 0;
+			}
+		}
+		wbuf.blit(wpos, src, 0, len);
+		return wpos + len;
+	}
+
+	static function probeRangeSupport(
+		startUrl:String,
+		timeoutSec:Float,
+		isCancelled:Void->Bool,
+		?onFileName:String->Void
+	):{ok:Bool, finalUrl:String, totalBytes:Float, supportsRange:Bool, fileName:String}
+	{
+		var curUrl = startUrl;
+		var detectedName = '';
+		for (_ in 0...10)
+		{
+			if (isCancelled != null && isCancelled())
+				return {ok: false, finalUrl: curUrl, totalBytes: 0, supportsRange: false, fileName: detectedName};
+			var parsed = parseHttpUrl(curUrl);
+			if (parsed == null || isDriveHostName(parsed.host))
+				return {ok: false, finalUrl: curUrl, totalBytes: 0, supportsRange: false, fileName: detectedName};
+			var sock:PlainSocket = null;
+			try
+			{
+				sock = openSocketForUrl(parsed, Math.min(15.0, timeoutSec));
+				var req = 'GET ${parsed.path} HTTP/1.1\r\n'
+					+ 'Host: ${parsed.host}\r\n'
+					+ 'User-Agent: UliEngine/5.4\r\n'
+					+ 'Referer: https://gamebanana.com/\r\n'
+					+ 'Range: bytes=0-0\r\n'
+					+ 'Accept: */*\r\n'
+					+ 'Accept-Encoding: identity\r\n'
+					+ 'Connection: close\r\n\r\n';
+				var rb = Bytes.ofString(req);
+				sock.output.writeFullBytes(rb, 0, rb.length);
+				sock.output.flush();
+
+				var hdrBuf = new BytesBuffer();
+				var state = 0;
+				while (hdrBuf.length < 32768)
+				{
+					var b = readByteWithRetry(sock.input, isCancelled, Math.min(15.0, timeoutSec));
+					hdrBuf.addByte(b);
+					if ((state == 0 && b == 13) || (state == 2 && b == 13)) state++;
+					else if ((state == 1 && b == 10) || (state == 3 && b == 10)) state++;
+					else state = (b == 13 ? 1 : 0);
+					if (state == 4) break;
+				}
+				try { sock.close(); } catch (_:Dynamic) {}
+				var lines = hdrBuf.getBytes().toString().split('\r\n');
+				if (lines.length == 0)
+					return {ok: false, finalUrl: curUrl, totalBytes: 0, supportsRange: false, fileName: detectedName};
+				var statusParts = lines[0].split(' ');
+				var statusCode = statusParts.length >= 2 ? Std.parseInt(statusParts[1]) : 0;
+				var location = '';
+				var contentLength:Float = 0;
+				var contentRangeTotal:Float = 0;
+				var contentType = '';
+				for (i in 1...lines.length)
+				{
+					var ln = lines[i];
+					var ci = ln.indexOf(':');
+					if (ci <= 0) continue;
+					var key = ln.substr(0, ci).trim().toLowerCase();
+					var val = ln.substr(ci + 1).trim();
+					if (key == 'location') location = val;
+					else if (key == 'content-type') contentType = val.toLowerCase();
+					else if (key == 'content-disposition')
+					{
+						var cdName = parseContentDispositionFilename(val);
+						if (cdName.length > 0)
+						{
+							detectedName = cdName;
+							if (onFileName != null) onFileName(cdName);
+						}
+					}
+					else if (key == 'content-range')
+						contentRangeTotal = parseContentRangeTotal(val);
+					else if (key == 'content-length')
+					{
+						var cl = Std.parseFloat(val);
+						if (!Math.isNaN(cl) && cl > 0) contentLength = cl;
+					}
+				}
+				if (statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308)
+				{
+					if (location.length == 0)
+						return {ok: false, finalUrl: curUrl, totalBytes: 0, supportsRange: false, fileName: detectedName};
+					curUrl = location.startsWith('/') ? ((parsed.secure ? 'https://' : 'http://') + parsed.host + location) : location;
+					continue;
+				}
+				if (statusCode == 206 && contentRangeTotal > 0 && contentType.indexOf('text/html') < 0)
+					return {ok: true, finalUrl: curUrl, totalBytes: contentRangeTotal, supportsRange: true, fileName: detectedName};
+				return {ok: (statusCode >= 200 && statusCode < 300), finalUrl: curUrl, totalBytes: contentLength, supportsRange: false, fileName: detectedName};
+			}
+			catch (_:Dynamic)
+			{
+				if (sock != null) try { sock.close(); } catch (_:Dynamic) {}
+				return {ok: false, finalUrl: curUrl, totalBytes: 0, supportsRange: false, fileName: detectedName};
+			}
+		}
+		return {ok: false, finalUrl: curUrl, totalBytes: 0, supportsRange: false, fileName: detectedName};
+	}
+
+	static function downloadRangeSegment(
+		url:String,
+		rangeStart:Float,
+		rangeEnd:Float,
+		partPath:String,
+		timeoutSec:Float,
+		isAborted:Void->Bool,
+		onSegBytes:Float->Void
+	):{ok:Bool, error:String}
+	{
+		var expected:Float = (rangeEnd - rangeStart) + 1.0;
+		var segGot:Float = 0;
+		var lastErr = 'Segment download failed';
+
+		for (attempt in 0...SEGMENT_MAX_RETRIES)
+		{
+			if (isAborted()) return {ok: false, error: 'cancelled'};
+			var curStart = rangeStart + segGot;
+			var curUrl = url;
+			var sock:PlainSocket = null;
+			var outFile:sys.io.FileOutput = null;
+			var wbuf = Bytes.alloc(WRITE_BUF_BYTES);
+			var wpos = 0;
+			try
+			{
+				var opened = false;
+				for (_ in 0...6)
+				{
+					if (isAborted()) return {ok: false, error: 'cancelled'};
+					var parsed = parseHttpUrl(curUrl);
+					if (parsed == null) throw 'Unsupported redirect URL';
+					sock = openSocketForUrl(parsed, timeoutSec);
+					var req = 'GET ${parsed.path} HTTP/1.1\r\n'
+						+ 'Host: ${parsed.host}\r\n'
+						+ 'User-Agent: UliEngine/5.4\r\n'
+						+ 'Referer: https://gamebanana.com/\r\n'
+						+ 'Range: bytes=${formatRangeInt(curStart)}-${formatRangeInt(rangeEnd)}\r\n'
+						+ 'Accept: */*\r\n'
+						+ 'Accept-Encoding: identity\r\n'
+						+ 'Connection: close\r\n\r\n';
+					var rb = Bytes.ofString(req);
+					sock.output.writeFullBytes(rb, 0, rb.length);
+					sock.output.flush();
+
+					var hdrBuf = new BytesBuffer();
+					var state = 0;
+					while (hdrBuf.length < 32768)
+					{
+						var b = readByteWithRetry(sock.input, isAborted, timeoutSec);
+						hdrBuf.addByte(b);
+						if ((state == 0 && b == 13) || (state == 2 && b == 13)) state++;
+						else if ((state == 1 && b == 10) || (state == 3 && b == 10)) state++;
+						else state = (b == 13 ? 1 : 0);
+						if (state == 4) break;
+					}
+					var lines = hdrBuf.getBytes().toString().split('\r\n');
+					if (lines.length == 0) throw 'Empty response';
+					var statusParts = lines[0].split(' ');
+					var statusCode = statusParts.length >= 2 ? Std.parseInt(statusParts[1]) : 0;
+					var location = '';
+					for (i in 1...lines.length)
+					{
+						var ln = lines[i];
+						var ci = ln.indexOf(':');
+						if (ci <= 0) continue;
+						var key = ln.substr(0, ci).trim().toLowerCase();
+						if (key == 'location') location = ln.substr(ci + 1).trim();
+					}
+					if (statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308)
+					{
+						try { sock.close(); } catch (_:Dynamic) {}
+						sock = null;
+						if (location.length == 0) throw 'Redirect missing Location';
+						curUrl = location.startsWith('/') ? ((parsed.secure ? 'https://' : 'http://') + parsed.host + location) : location;
+						continue;
+					}
+					if (statusCode != 206) throw 'HTTP $statusCode (expected 206)';
+					opened = true;
+					break;
+				}
+				if (!opened) throw 'Too many redirects';
+
+				outFile = (segGot > 0 && FileSystem.exists(partPath)) ? File.append(partPath, true) : File.write(partPath, true);
+				var chunk = Bytes.alloc(65536);
+				try
+				{
+					while (segGot < expected)
+					{
+						if (isAborted()) throw 'cancelled';
+						var rem = expected - segGot;
+						var toRead:Int = (rem < chunk.length) ? Std.int(rem) : chunk.length;
+						var n = readBytesWithRetry(sock.input, chunk, 0, toRead, isAborted, timeoutSec);
+						if (n <= 0) break;
+						wpos = writeBufferedChunk(outFile, wbuf, wpos, chunk, n);
+						segGot += n;
+						onSegBytes(segGot);
+					}
+				}
+				catch (e:haxe.io.Eof) {}
+				if (wpos > 0)
+				{
+					outFile.writeBytes(wbuf, 0, wpos);
+					wpos = 0;
+				}
+				outFile.close();
+				outFile = null;
+				try { sock.close(); } catch (_:Dynamic) {}
+				sock = null;
+
+				if (segGot >= expected)
+					return {ok: true, error: ''};
+				lastErr = 'Incomplete range segment ($segGot/$expected)';
+			}
+			catch (e:Dynamic)
+			{
+				if (outFile != null)
+				{
+					if (wpos > 0) try { outFile.writeBytes(wbuf, 0, wpos); } catch (_:Dynamic) {}
+					try { outFile.close(); } catch (_:Dynamic) {}
+				}
+				if (sock != null) try { sock.close(); } catch (_:Dynamic) {}
+				if (isAborted() || Std.string(e) == 'cancelled')
+					return {ok: false, error: 'cancelled'};
+				lastErr = Std.string(e);
+			}
+			if (attempt + 1 < SEGMENT_MAX_RETRIES)
+				Sys.sleep(0.35 * (attempt + 1));
+		}
+		return {ok: false, error: lastErr};
+	}
+
+	static function downloadFileFast(
+		startUrl:String,
+		timeoutSec:Float,
+		saveToPath:String,
+		isCancelled:Void->Bool,
+		onProgress:Float->Float->Void,
+		?onFileName:String->Void
+	):{ok:Bool, bytes:Bytes, error:String, fileName:String}
+	{
+		var startParsed = parseHttpUrl(startUrl);
+		if (startParsed == null || isDriveHostName(startParsed.host))
+			return httpGetBytes(startUrl, timeoutSec, saveToPath, isCancelled, onProgress, onFileName);
+
+		var probe = probeRangeSupport(startUrl, timeoutSec, isCancelled, onFileName);
+		if (isCancelled != null && isCancelled())
+			return {ok: false, bytes: null, error: 'cancelled', fileName: probe.fileName};
+
+		if (!probe.ok || !probe.supportsRange || probe.totalBytes < PARALLEL_MIN_BYTES)
+		{
+			var fallbackUrl = (probe.ok && probe.finalUrl != null && probe.finalUrl.length > 0) ? probe.finalUrl : startUrl;
+			var fb = httpGetBytes(fallbackUrl, timeoutSec, saveToPath, isCancelled, onProgress, onFileName);
+			if (fb.fileName == null || fb.fileName.length == 0) fb.fileName = probe.fileName;
+			return fb;
+		}
+
+		var totalBytes = probe.totalBytes;
+		var streamCount = PARALLEL_STREAMS;
+		var baseSize = Math.floor(totalBytes / streamCount);
+		var partPaths:Array<String> = [];
+		var segBytes:Array<Float> = [];
+		for (i in 0...streamCount)
+		{
+			partPaths.push(saveToPath + '.p' + i);
+			segBytes.push(0.0);
+		}
+
+		var stateMutex = new Mutex();
+		var aborted = false;
+		var finished = 0;
+		var segErr = '';
+		var lastProgTime = 0.0;
+
+		var isAborted = function():Bool {
+			if (isCancelled != null && isCancelled()) return true;
+			stateMutex.acquire();
+			var a = aborted;
+			stateMutex.release();
+			return a;
+		};
+
+		for (i in 0...streamCount)
+		{
+			final idx = i;
+			final rStart:Float = idx * baseSize;
+			final rEnd:Float = (idx == streamCount - 1) ? (totalBytes - 1.0) : (rStart + baseSize - 1.0);
+			final pPath = partPaths[idx];
+			Thread.create(function() {
+				var res = downloadRangeSegment(probe.finalUrl, rStart, rEnd, pPath, timeoutSec, isAborted, function(gotSeg:Float) {
+					var emit = false;
+					var sum = 0.0;
+					var now = Sys.time();
+					stateMutex.acquire();
+					segBytes[idx] = gotSeg;
+					if (now - lastProgTime >= 0.08)
+					{
+						lastProgTime = now;
+						for (v in segBytes) sum += v;
+						emit = true;
+					}
+					stateMutex.release();
+					if (emit && onProgress != null) onProgress(sum, totalBytes);
+				});
+				stateMutex.acquire();
+				if (!res.ok)
+				{
+					aborted = true;
+					if (segErr.length == 0) segErr = res.error;
+				}
+				finished++;
+				stateMutex.release();
+			});
+		}
+
+		while (true)
+		{
+			if (isCancelled != null && isCancelled())
+			{
+				stateMutex.acquire();
+				aborted = true;
+				stateMutex.release();
+			}
+			stateMutex.acquire();
+			var doneNow = finished;
+			stateMutex.release();
+			if (doneNow >= streamCount) break;
+			Sys.sleep(0.025);
+		}
+
+		var cleanupParts = function() {
+			for (pp in partPaths)
+				try { if (FileSystem.exists(pp)) FileSystem.deleteFile(pp); } catch (_:Dynamic) {}
+		};
+
+		if (isCancelled != null && isCancelled())
+		{
+			cleanupParts();
+			return {ok: false, bytes: null, error: 'cancelled', fileName: probe.fileName};
+		}
+
+		if (segErr.length > 0)
+		{
+			cleanupParts();
+			// Fallback to single-stream download (e.g. if CDN suddenly refuses Range mid-transfer)
+			var fb = httpGetBytes(startUrl, timeoutSec, saveToPath, isCancelled, onProgress, onFileName);
+			if (fb.fileName == null || fb.fileName.length == 0) fb.fileName = probe.fileName;
+			return fb;
+		}
+
+		// Merge part files in O(1) RAM: rename .p0 -> destPath, then append .p1..pN
+		var outMerge:sys.io.FileOutput = null;
+		try
+		{
+			if (FileSystem.exists(saveToPath))
+				FileSystem.deleteFile(saveToPath);
+			FileSystem.rename(partPaths[0], saveToPath);
+			if (streamCount > 1)
+			{
+				var copyBuf = Bytes.alloc(WRITE_BUF_BYTES);
+				outMerge = File.append(saveToPath, true);
+				for (i in 1...streamCount)
+				{
+					var inp = File.read(partPaths[i], true);
+					try
+					{
+						while (true)
+						{
+							var n = inp.readBytes(copyBuf, 0, copyBuf.length);
+							if (n <= 0) break;
+							outMerge.writeBytes(copyBuf, 0, n);
+						}
+					}
+					catch (e:haxe.io.Eof) {}
+					inp.close();
+					try { FileSystem.deleteFile(partPaths[i]); } catch (_:Dynamic) {}
+				}
+				outMerge.close();
+				outMerge = null;
+			}
+			if (onProgress != null) onProgress(totalBytes, totalBytes);
+			return {ok: true, bytes: null, error: '', fileName: probe.fileName};
+		}
+		catch (e:Dynamic)
+		{
+			if (outMerge != null) try { outMerge.close(); } catch (_:Dynamic) {}
+			cleanupParts();
+			try { if (FileSystem.exists(saveToPath)) FileSystem.deleteFile(saveToPath); } catch (_:Dynamic) {}
+			return {ok: false, bytes: null, error: Std.string(e), fileName: probe.fileName};
+		}
+	}
+
 	static function httpGetBytes(
 		startUrl:String,
 		timeoutSec:Float,
@@ -1208,28 +1840,8 @@ class GameBananaClient
 			var sock:PlainSocket = null;
 			try
 			{
-				if (parsed.secure)
-				{
-					var ssl = new SslSocket();
-					ssl.verifyCert = false;
-					ssl.setHostname(parsed.host);
-					ssl.setTimeout(timeoutSec);
-					ssl.setBlocking(true);
-					ssl.connect(new Host(parsed.host), parsed.port);
-					ssl.handshake();
-					sock = ssl;
-				}
-				else
-				{
-					var plain = new PlainSocket();
-					plain.setTimeout(timeoutSec);
-					plain.setBlocking(true);
-					plain.connect(new Host(parsed.host), parsed.port);
-					sock = plain;
-				}
-
-				var hostLow = parsed.host.toLowerCase();
-				var isDriveHost = (hostLow.indexOf('drive.google.com') >= 0 || hostLow.indexOf('drive.usercontent.google.com') >= 0 || hostLow.indexOf('googleusercontent.com') >= 0);
+				sock = openSocketForUrl(parsed, timeoutSec);
+				var isDriveHost = isDriveHostName(parsed.host);
 				var referer = isDriveHost ? 'https://drive.google.com/' : 'https://gamebanana.com/';
 				var req = 'GET ${parsed.path} HTTP/1.1\r\n'
 					+ 'Host: ${parsed.host}\r\n'
@@ -1364,8 +1976,13 @@ class GameBananaClient
 
 				var outFile:sys.io.FileOutput = null;
 				var memBuf:BytesBuffer = null;
+				var writeBuf:Bytes = null;
+				var writePos:Int = 0;
 				if (saveToPath != null)
+				{
 					outFile = File.write(saveToPath, true);
+					writeBuf = Bytes.alloc(WRITE_BUF_BYTES);
+				}
 				else
 					memBuf = new BytesBuffer();
 
@@ -1377,7 +1994,11 @@ class GameBananaClient
 					{
 						if (isCancelled != null && isCancelled())
 						{
-							if (outFile != null) outFile.close();
+							if (outFile != null)
+							{
+								if (writePos > 0) outFile.writeBytes(writeBuf, 0, writePos);
+								outFile.close();
+							}
 							try { sock.close(); } catch (_:Dynamic) {}
 							return {ok: false, bytes: null, error: 'cancelled', fileName: detectedFileName};
 						}
@@ -1393,7 +2014,7 @@ class GameBananaClient
 							var toRead = rem > chunk.length ? chunk.length : rem;
 							var n = readBytesWithRetry(sock.input, chunk, 0, toRead, isCancelled, timeoutSec);
 							if (n <= 0) break;
-							if (outFile != null) outFile.writeBytes(chunk, 0, n);
+							if (outFile != null) writePos = writeBufferedChunk(outFile, writeBuf, writePos, chunk, n);
 							else memBuf.addBytes(chunk, 0, n);
 							rem -= n;
 							got += n;
@@ -1410,7 +2031,7 @@ class GameBananaClient
 						{
 							var n = readBytesWithRetry(sock.input, chunk, 0, chunk.length, isCancelled, timeoutSec);
 							if (n <= 0) break;
-							if (outFile != null) outFile.writeBytes(chunk, 0, n);
+							if (outFile != null) writePos = writeBufferedChunk(outFile, writeBuf, writePos, chunk, n);
 							else memBuf.addBytes(chunk, 0, n);
 							got += n;
 							if (onProgress != null) onProgress(got, contentLength);
@@ -1420,7 +2041,11 @@ class GameBananaClient
 					catch (e:haxe.io.Eof) {}
 				}
 
-				if (outFile != null) outFile.close();
+				if (outFile != null)
+				{
+					if (writePos > 0) outFile.writeBytes(writeBuf, 0, writePos);
+					outFile.close();
+				}
 				try { sock.close(); } catch (_:Dynamic) {}
 				return {ok: true, bytes: memBuf != null ? memBuf.getBytes() : null, error: '', fileName: detectedFileName};
 			}

@@ -13,6 +13,7 @@ import flixel.util.FlxColor;
 import online.mods.GameBananaClient;
 import online.mods.GameBananaClient.GBDownloadPage;
 import online.mods.GameBananaClient.GBDownloadTask;
+import online.mods.GameBananaClient.GBDriveFolderEntry;
 
 using StringTools;
 
@@ -24,11 +25,16 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 	var _modId:Int;
 	var _modTitle:String;
 	var _modUrl:String;
+	var _openLinkUrl:String;
 	var _isDrive:Bool = false;
+	var _isDriveFolder:Bool = false;
+	var _loadedPage:GBDownloadPage = null;
+	var _folderStack:Array<{url:String, title:String}> = [];
 	var _onInstalled:String->Void;
 	var _onFailed:String->Void;
 
 	var _camModal:FlxCamera;
+	var _headerTitleTxt:FlxText;
 	var _listGroup:FlxGroup;
 	var _statusTxt:FlxText;
 	var _progressGroup:FlxGroup;
@@ -38,6 +44,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 	var _cancelBtn:MiuixButton;
 	var _openBtn:MiuixButton;
 	var _closeBtn:MiuixButton;
+	var _navBackBtn:MiuixButton;
 
 	var _activeTask:GBDownloadTask = null;
 	var _closing:Bool = false;
@@ -51,11 +58,23 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 	{
 		super();
 		_modId = modId;
-		_modUrl = GameBananaClient.sanitizeMirrorUrl(modUrl);
-		_isDrive = GameBananaClient.isGoogleDriveUrl(_modUrl);
-		if (!_isDrive && _modUrl.length == 0 && modId > 0)
-			_modUrl = GameBananaClient.MOD_URL_PREFIX + modId;
-		_modTitle = (modTitle != null && modTitle.trim().length > 0) ? modTitle.trim() : (_isDrive ? 'Google Drive Mirror' : 'Mod #$modId');
+		var cleanFolder = GameBananaClient.sanitizeGoogleDriveFolderUrl(modUrl);
+		_isDriveFolder = (cleanFolder.length > 0);
+		if (_isDriveFolder)
+		{
+			_modUrl = cleanFolder;
+			_openLinkUrl = cleanFolder;
+			_isDrive = false;
+		}
+		else
+		{
+			_modUrl = GameBananaClient.sanitizeMirrorUrl(modUrl);
+			_isDrive = GameBananaClient.isGoogleDriveUrl(_modUrl);
+			if (!_isDrive && _modUrl.length == 0 && modId > 0)
+				_modUrl = GameBananaClient.MOD_URL_PREFIX + modId;
+			_openLinkUrl = _modUrl;
+		}
+		_modTitle = (modTitle != null && modTitle.trim().length > 0) ? modTitle.trim() : (_isDriveFolder ? 'Google Drive Folder' : (_isDrive ? 'Google Drive Mirror' : 'Mod #$modId'));
 		_onInstalled = onInstalled;
 		_onFailed = onFailed;
 	}
@@ -101,12 +120,22 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 		hdrLine.cameras = [_camModal];
 		add(hdrLine);
 
-		add(MiuixUI.makeText(_panelX + 20, _panelY + 15, _panelW - 210, _modTitle, 16, MiuixUI.COL_ON_SURFACE, true, LEFT, _camModal));
+		_headerTitleTxt = MiuixUI.makeText(_panelX + 20, _panelY + 15, _panelW - 260, _modTitle, 16, MiuixUI.COL_ON_SURFACE, true, LEFT, _camModal);
+		add(_headerTitleTxt);
+
+		_navBackBtn = new MiuixButton(
+			_panelX + _panelW - 236, _panelY + 11, 72, 28,
+			'< Back',
+			function() { navigateBack(); },
+			MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000, MiuixUI.COL_PRIMARY, MiuixUI.COL_ON_SURFACE, 9, 11, _camModal
+		);
+		_navBackBtn.visible = _navBackBtn.active = false;
+		add(_navBackBtn);
 
 		_openBtn = new MiuixButton(
 			_panelX + _panelW - 156, _panelY + 11, 108, 28,
 			'Open Link',
-			function() { if (_modUrl.length > 0) CoolUtil.browserLoad(_modUrl); },
+			function() { if (_openLinkUrl.length > 0) CoolUtil.browserLoad(_openLinkUrl); },
 			MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000, MiuixUI.COL_PRIMARY, MiuixUI.COL_ON_SURFACE, 9, 11, _camModal
 		);
 		add(_openBtn);
@@ -119,7 +148,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 		);
 		add(_closeBtn);
 
-		_statusTxt = MiuixUI.makeText(_panelX + 24, _panelY + 66, _panelW - 48, _isDrive ? 'Ready to download from Google Drive mirror...' : 'Loading mirror files...', 13, MiuixUI.COL_SUMMARY, false, LEFT, _camModal);
+		_statusTxt = MiuixUI.makeText(_panelX + 24, _panelY + 66, _panelW - 48, _isDriveFolder ? 'Loading Google Drive folder...' : (_isDrive ? 'Ready to download from Google Drive mirror...' : 'Loading mirror files...'), 13, MiuixUI.COL_SUMMARY, false, LEFT, _camModal);
 		add(_statusTxt);
 
 		_listGroup = new FlxGroup();
@@ -163,6 +192,12 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 			_progressGroup.visible = true;
 		}
 
+		if (_isDriveFolder)
+		{
+			loadDriveFolder(_modUrl, _modTitle, false);
+			return;
+		}
+
 		if (_isDrive)
 		{
 			populateDriveFile();
@@ -187,6 +222,7 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 				notifyFailure('Mirror unavailable');
 				return;
 			}
+			_loadedPage = page;
 			populateFiles(page);
 		});
 	}
@@ -289,28 +325,210 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 
 		if (page.altSources.length > 0)
 		{
-			ry += 8;
-			_listGroup.add(MiuixUI.makeText(rx, ry, rowW, 'ALTERNATE SOURCES', 11, MiuixUI.COL_SUMMARY, true, LEFT, _camModal));
-			ry += 22;
-
-			var shownAlt = 0;
-			for (a in page.altSources)
+			var maxY:Float = _panelY + _panelH - 86;
+			if (ry + 30 < maxY)
 			{
-				if (shownAlt >= 3) break;
-				shownAlt++;
-				var altH = 44;
-				_listGroup.add(makeFrosted(rx, ry, rowW, altH, 10, rowTint, rimCol));
-				_listGroup.add(MiuixUI.makeText(rx + 14, ry + 13, rowW - 135, a.description, 12, MiuixUI.COL_ON_SURFACE, true, LEFT, _camModal));
-				var capUrl = a.url;
-				_listGroup.add(new MiuixButton(
-					rx + rowW - 106, ry + 8, 94, 28,
-					'Open Link',
-					function() { CoolUtil.browserLoad(capUrl); },
-					MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000, MiuixUI.COL_PRIMARY, MiuixUI.COL_ON_SURFACE, 8, 10, _camModal
-				));
-				ry += altH + 7;
+				ry += 8;
+				_listGroup.add(MiuixUI.makeText(rx, ry, rowW, 'ALTERNATE SOURCES', 11, MiuixUI.COL_SUMMARY, true, LEFT, _camModal));
+				ry += 22;
+
+				var shownAlt = 0;
+				for (a in page.altSources)
+				{
+					if (shownAlt >= 5) break;
+					var altH = 46;
+					if (ry + altH > maxY) break;
+					shownAlt++;
+					var isAltDriveFolder = GameBananaClient.isGoogleDriveFolderUrl(a.url);
+					var isAltDriveFile = !isAltDriveFolder && GameBananaClient.isGoogleDriveUrl(a.url);
+					_listGroup.add(makeFrosted(rx, ry, rowW, altH, 10, rowTint, rimCol));
+					var desc = (a.description != null && a.description.trim().length > 0) ? a.description.trim() : 'Alternate Mirror';
+					if (isAltDriveFolder || isAltDriveFile)
+					{
+						_listGroup.add(MiuixUI.makeText(rx + 14, ry + 7, rowW - 140, desc, 12, MiuixUI.COL_ON_SURFACE, true, LEFT, _camModal));
+						_listGroup.add(MiuixUI.makeText(rx + 14, ry + 24, rowW - 140, isAltDriveFolder ? 'Google Drive folder — browse & download in-app' : 'Google Drive file — direct download in-app', 10, MiuixUI.COL_SUMMARY, false, LEFT, _camModal));
+					}
+					else
+					{
+						_listGroup.add(MiuixUI.makeText(rx + 14, ry + 14, rowW - 140, desc, 12, MiuixUI.COL_ON_SURFACE, true, LEFT, _camModal));
+					}
+					var capUrl = a.url;
+					var capDesc = desc;
+					if (isAltDriveFolder)
+					{
+						_listGroup.add(new MiuixButton(
+							rx + rowW - 116, ry + 9, 104, 28,
+							'Open Folder',
+							function() { loadDriveFolder(capUrl, capDesc, true); },
+							MiuixUI.COL_PRIMARY, MiuixUI.COL_PRIMARY_HOVER, FlxColor.WHITE, 8, 10, _camModal
+						));
+					}
+					else if (isAltDriveFile)
+					{
+						_listGroup.add(new MiuixButton(
+							rx + rowW - 116, ry + 9, 104, 28,
+							'Download',
+							function() { startDriveUrlDownload(capUrl, capDesc); },
+							MiuixUI.COL_PRIMARY, MiuixUI.COL_PRIMARY_HOVER, FlxColor.WHITE, 8, 10, _camModal
+						));
+					}
+					else
+					{
+						_listGroup.add(new MiuixButton(
+							rx + rowW - 116, ry + 9, 104, 28,
+							'Open Link',
+							function() { CoolUtil.browserLoad(capUrl); },
+							MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x18000000, MiuixUI.COL_PRIMARY, MiuixUI.COL_ON_SURFACE, 8, 10, _camModal
+						));
+					}
+					ry += altH + 7;
+				}
 			}
 		}
+	}
+
+	function loadDriveFolder(folderUrl:String, label:String, pushBack:Bool)
+	{
+		var clean = GameBananaClient.sanitizeGoogleDriveFolderUrl(folderUrl);
+		if (clean.length == 0) return;
+		if (pushBack)
+			_folderStack.push({url: _openLinkUrl, title: _headerTitleTxt != null ? _headerTitleTxt.text : _modTitle});
+		_openLinkUrl = clean;
+		if (_navBackBtn != null)
+			_navBackBtn.visible = _navBackBtn.active = (_folderStack.length > 0);
+		if (_headerTitleTxt != null)
+			_headerTitleTxt.text = (label != null && label.trim().length > 0) ? label.trim() : 'Google Drive Folder';
+		_listGroup.clear();
+		_statusTxt.visible = true;
+		_statusTxt.color = MiuixUI.COL_SUMMARY;
+		_statusTxt.text = 'Loading Google Drive folder...';
+
+		GameBananaClient.listGoogleDriveFolder(clean, function(title:String, entries:Array<GBDriveFolderEntry>, err:String) {
+			if (_closing || _openLinkUrl != clean) return;
+			if (err != null || entries == null)
+			{
+				_statusTxt.text = 'Folder error: ' + (err != null ? err : 'Unknown error');
+				_statusTxt.color = MiuixUI.COL_ERROR;
+				return;
+			}
+			if (title != null && title.trim().length > 0 && _headerTitleTxt != null)
+				_headerTitleTxt.text = title.trim();
+			populateDriveFolder(entries, title);
+		});
+	}
+
+	function populateDriveFolder(entries:Array<GBDriveFolderEntry>, folderTitle:String)
+	{
+		_listGroup.clear();
+		_statusTxt.visible = false;
+
+		var rx:Float = _panelX + 20;
+		var ry:Float = _panelY + 64;
+		var rowW:Int = _panelW - 40;
+		var maxY:Float = _panelY + _panelH - 84;
+		var rowTint = MiuixUI.isDarkMode ? 0xB01D2332 : 0xDDF4F7FB;
+		var rimCol = MiuixUI.isDarkMode ? 0x2CFFFFFF : 0x20000000;
+
+		var hdrLabel = (folderTitle != null && folderTitle.trim().length > 0)
+			? ('GOOGLE DRIVE FOLDER  -  ' + folderTitle.trim().toUpperCase())
+			: 'GOOGLE DRIVE FOLDER';
+		_listGroup.add(MiuixUI.makeText(rx, ry, rowW, hdrLabel, 11, MiuixUI.COL_SUMMARY, true, LEFT, _camModal));
+		ry += 22;
+
+		if (entries.length == 0)
+		{
+			_listGroup.add(MiuixUI.makeText(rx, ry, rowW, 'No files found in this public Google Drive folder.', 12, MiuixUI.COL_SUMMARY, false, LEFT, _camModal));
+			return;
+		}
+
+		for (entry in entries)
+		{
+			var rowH = 54;
+			if (ry + rowH > maxY) break;
+			var okRow = entry.isFolder || entry.supported;
+			_listGroup.add(makeFrosted(rx, ry, rowW, rowH, 12, okRow ? rowTint : 0x6612151E, rimCol));
+
+			var nameCol = okRow ? MiuixUI.COL_ON_SURFACE : MiuixUI.COL_SUMMARY;
+			_listGroup.add(MiuixUI.makeText(rx + 14, ry + 8, rowW - 140, entry.name, 13, nameCol, true, LEFT, _camModal));
+
+			var sub = entry.isFolder
+				? 'Subfolder — open in-app'
+				: (entry.supported ? 'Google Drive archive ready for auto-install' : 'Unsupported file type (.7z / non-archive)');
+			var subCol = entry.isFolder ? MiuixUI.COL_PRIMARY : (entry.supported ? MiuixUI.COL_SUMMARY : MiuixUI.COL_WARN);
+			_listGroup.add(MiuixUI.makeText(rx + 14, ry + 28, rowW - 140, sub, 11, subCol, false, LEFT, _camModal));
+
+			var capEntry = entry;
+			if (entry.isFolder)
+			{
+				_listGroup.add(new MiuixButton(
+					rx + rowW - 116, ry + 12, 104, 30,
+					'Open Folder',
+					function() { loadDriveFolder(capEntry.url, capEntry.name, true); },
+					MiuixUI.COL_PRIMARY, MiuixUI.COL_PRIMARY_HOVER, FlxColor.WHITE, 9, 10, _camModal
+				));
+			}
+			else if (entry.supported)
+			{
+				_listGroup.add(new MiuixButton(
+					rx + rowW - 116, ry + 12, 104, 30,
+					'Download',
+					function() { startDriveUrlDownload(capEntry.url, capEntry.name, capEntry.name); },
+					MiuixUI.COL_PRIMARY, MiuixUI.COL_PRIMARY_HOVER, FlxColor.WHITE, 9, 11, _camModal
+				));
+			}
+			else
+			{
+				_listGroup.add(new MiuixButton(
+					rx + rowW - 116, ry + 12, 104, 30,
+					'Open Link',
+					function() { CoolUtil.browserLoad(capEntry.url); },
+					MiuixUI.COL_WARN_BG, MiuixUI.COL_WARN, MiuixUI.COL_WARN, 9, 10, _camModal
+				));
+			}
+			ry += rowH + 8;
+		}
+	}
+
+	function navigateBack()
+	{
+		if (_folderStack.length == 0)
+		{
+			closeModal();
+			return;
+		}
+		var prev = _folderStack.pop();
+		if (_navBackBtn != null)
+			_navBackBtn.visible = _navBackBtn.active = (_folderStack.length > 0);
+		if (prev != null && GameBananaClient.isGoogleDriveFolderUrl(prev.url))
+		{
+			loadDriveFolder(prev.url, prev.title, false);
+		}
+		else if (_loadedPage != null)
+		{
+			_openLinkUrl = _modUrl;
+			if (_headerTitleTxt != null) _headerTitleTxt.text = _modTitle;
+			populateFiles(_loadedPage);
+		}
+	}
+
+	function startDriveUrlDownload(driveUrl:String, label:String, ?fileNameHint:String = '')
+	{
+		if (_closing) return;
+		_failNotified = false;
+		var gbOverride = (_modId > 0) ? GameBananaClient.sanitizeModPageUrl(_modUrl) : '';
+		var useTitle = (gbOverride.length > 0) ? _modTitle : label;
+		_activeTask = GameBananaClient.startGoogleDriveDownload(
+			driveUrl,
+			useTitle,
+			_onInstalled,
+			function(err:String) { notifyFailure(err); },
+			fileNameHint,
+			gbOverride
+		);
+		_progressGroup.visible = true;
+		_progressBar.progress = _activeTask.progress;
+		_progressTxt.text = _activeTask.phase;
+		_progressTxt.color = MiuixUI.COL_ON_SURFACE;
 	}
 
 	function startDriveDownload()
@@ -384,7 +602,10 @@ class ModDownloadFilesSubState extends MusicBeatSubstate
 		}
 
 		if (controls.BACK #if android || FlxG.android.justReleased.BACK #end)
-			closeModal();
+		{
+			if (_folderStack.length > 0) navigateBack();
+			else closeModal();
+		}
 	}
 
 	override function destroy()

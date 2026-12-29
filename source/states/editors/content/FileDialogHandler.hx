@@ -117,11 +117,50 @@ class FileDialogHandler extends FlxBasic
 			if (onComplete != null) onComplete();
 		});
 		return;
+		#elseif linux
+		var extList:Array<String> = [];
+		if (filter != null)
+		{
+			for (f in filter)
+			{
+				if (f == null || f.extension == null) continue;
+				for (part in StringTools.replace(StringTools.replace(f.extension, '*.', ''), ';', ',').split(','))
+				{
+					var e = StringTools.trim(part).toLowerCase();
+					if (e.length > 0 && !extList.contains(e)) extList.push(e);
+				}
+			}
+		}
+		var started:Bool = backend.ModImporter.openLinuxFileDialog(
+			false,
+			extList.join(','),
+			defaultName,
+			title,
+			function(pickedPath:String) {
+				this.path = pickedPath;
+				this.data = readTextIfNotBinary(pickedPath);
+				this.completed = true;
+				trace('Loaded file from: $pickedPath');
+				if (onComplete != null) onComplete();
+			},
+			function() {
+				this.completed = true;
+				if (onCancel != null) onCancel();
+			},
+			function(errMsg:String) {
+				trace('FileDialog error: $errMsg');
+				this.completed = true;
+				if (onError != null) onError();
+			}
+		);
+		if (started) return;
 		#end
 
 		removeEvents();
 		_currentEvent = onLoadComplete;
 		_fileRef.addEventListener(#if desktop Event.SELECT #else Event.COMPLETE #end, _currentEvent);
+		_fileRef.addEventListener(Event.CANCEL, onCancelFn);
+		_fileRef.addEventListener(IOErrorEvent.IO_ERROR, onErrorFn);
 		_fileRef.browseEx(OPEN, defaultName, title, filter);
 	}
 
@@ -220,10 +259,16 @@ class FileDialogHandler extends FlxBasic
 
 	function removeEvents()
 	{
-		if(_currentEvent == null) return;
-		
-		_fileRef.removeEventListener(#if desktop Event.SELECT #else Event.COMPLETE #end, _currentEvent);
-		_currentEvent = null;
+		if(_currentEvent != null)
+		{
+			_fileRef.removeEventListener(#if desktop Event.SELECT #else Event.COMPLETE #end, _currentEvent);
+			_currentEvent = null;
+		}
+		if(_fileRef != null)
+		{
+			_fileRef.removeEventListener(Event.CANCEL, onCancelFn);
+			_fileRef.removeEventListener(IOErrorEvent.IO_ERROR, onErrorFn);
+		}
 	}
 
 	override function destroy()

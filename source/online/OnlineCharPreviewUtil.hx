@@ -25,6 +25,9 @@ typedef CharVisualBounds =
 	var bottom:Float;
 	var width:Float;
 	var height:Float;
+	var footCenterX:Float;
+	var footWidth:Float;
+	var footContactY:Float;
 }
 
 typedef GroundedCharResult =
@@ -192,7 +195,7 @@ class OnlineCharPreviewUtil
 	public static function measureVisualBounds(ch:Character):CharVisualBounds
 	{
 		if (ch == null)
-			return {left: 0, top: 0, right: 1, bottom: 1, width: 1, height: 1};
+			return {left: 0, top: 0, right: 1, bottom: 1, width: 1, height: 1, footCenterX: 0.5, footWidth: 1, footContactY: 1};
 
 		var sx = Math.abs(ch.scale.x);
 		var sy = Math.abs(ch.scale.y);
@@ -257,7 +260,10 @@ class OnlineCharPreviewUtil
 				right: right,
 				bottom: bottom,
 				width: Math.max(1.0, right - left),
-				height: Math.max(1.0, bottom - top)
+				height: Math.max(1.0, bottom - top),
+				footCenterX: (left + right) * 0.5,
+				footWidth: Math.max(1.0, right - left),
+				footContactY: bottom
 			};
 		}
 		#end
@@ -274,6 +280,10 @@ class OnlineCharPreviewUtil
 			var minDy:Float = 0;
 			var maxDx:Float = fw;
 			var maxDy:Float = fh;
+			var footMinDx:Float = 0;
+			var footMaxDx:Float = fw;
+			var footContactDy:Float = fh;
+			var hasFootSample:Bool = false;
 
 			var bmp:BitmapData = (fr.parent != null) ? fr.parent.bitmap : null;
 			if (bmp != null && bmp.width > 0 && bmp.height > 0 && bmp.image != null && bmp.image.buffer != null && bmp.image.buffer.data != null && bmp.image.data != null && bmp.image.width > 0 && bmp.image.height > 0)
@@ -328,6 +338,121 @@ class OnlineCharPreviewUtil
 						minDy = pMinY - fy;
 						maxDx = Math.min(fw, (pMaxX - fx) + step);
 						maxDy = Math.min(fh, (pMaxY - fy) + step);
+
+						// Measure bottom 15% foot-contact zone in visual orientation so weapons/capes never drag shadows sideways
+						if (fr.angle == FlxFrameAngle.ANGLE_90)
+						{
+							var bandW:Int = Std.int(Math.max(step * 2, Math.round((pMaxX - pMinX) * 0.15)));
+							var fMinY2:Int = y1;
+							var fMaxY2:Int = y0;
+							var sumEnd:Float = 0;
+							var cntEnd:Int = 0;
+							var fyIt:Int = pMinY;
+							while (fyIt <= pMaxY)
+							{
+								var rowMaxX:Int = -1;
+								var fxIt:Int = Std.int(Math.max(pMinX, pMaxX - bandW));
+								while (fxIt <= pMaxX)
+								{
+									if (((bmp.getPixel32(fxIt, fyIt) >>> 24) & 0xFF) > 18)
+										rowMaxX = fxIt;
+									fxIt += step;
+								}
+								if (rowMaxX >= 0)
+								{
+									if (fyIt < fMinY2) fMinY2 = fyIt;
+									if (fyIt > fMaxY2) fMaxY2 = fyIt;
+									sumEnd += (rowMaxX - fx) + step * 0.5;
+									cntEnd++;
+								}
+								fyIt += step;
+							}
+							if (cntEnd > 0 && fMaxY2 >= fMinY2)
+							{
+								footMinDx = fMinY2 - fy;
+								footMaxDx = Math.min(fh, (fMaxY2 - fy) + step);
+								footContactDy = Math.min(fw, sumEnd / cntEnd);
+								hasFootSample = true;
+							}
+						}
+						else if (fr.angle == FlxFrameAngle.ANGLE_270 || fr.angle == FlxFrameAngle.ANGLE_NEG_90)
+						{
+							var bandW:Int = Std.int(Math.max(step * 2, Math.round((pMaxX - pMinX) * 0.15)));
+							var fMinY2:Int = y1;
+							var fMaxY2:Int = y0;
+							var sumStart:Float = 0;
+							var cntStart:Int = 0;
+							var fyIt:Int = pMinY;
+							while (fyIt <= pMaxY)
+							{
+								var rowMinX:Int = -1;
+								var fxEnd:Int = Std.int(Math.min(pMaxX, pMinX + bandW));
+								var fxIt:Int = pMinX;
+								while (fxIt <= fxEnd)
+								{
+									if (((bmp.getPixel32(fxIt, fyIt) >>> 24) & 0xFF) > 18)
+									{
+										rowMinX = fxIt;
+										break;
+									}
+									fxIt += step;
+								}
+								if (rowMinX >= 0)
+								{
+									if (fyIt < fMinY2) fMinY2 = fyIt;
+									if (fyIt > fMaxY2) fMaxY2 = fyIt;
+									sumStart += (rowMinX - fx);
+									cntStart++;
+								}
+								fyIt += step;
+							}
+							if (cntStart > 0 && fMaxY2 >= fMinY2)
+							{
+								footMinDx = fMinY2 - fy;
+								footMaxDx = Math.min(fh, (fMaxY2 - fy) + step);
+								footContactDy = Math.max(0.0, sumStart / cntStart);
+								hasFootSample = true;
+							}
+						}
+						else
+						{
+							var bandH:Int = Std.int(Math.max(step * 2, Math.round((pMaxY - pMinY) * 0.15)));
+							var bandTop:Int = Std.int(Math.max(pMinY, pMaxY - bandH));
+							var fMinX2:Int = x1;
+							var fMaxX2:Int = x0;
+							var sumBot:Float = 0;
+							var cntBot:Int = 0;
+							var fxIt:Int = pMinX;
+							while (fxIt <= pMaxX)
+							{
+								var colMaxY:Int = -1;
+								var fyIt:Int = pMaxY;
+								while (fyIt >= bandTop)
+								{
+									if (((bmp.getPixel32(fxIt, fyIt) >>> 24) & 0xFF) > 18)
+									{
+										colMaxY = fyIt;
+										break;
+									}
+									fyIt -= step;
+								}
+								if (colMaxY >= 0)
+								{
+									if (fxIt < fMinX2) fMinX2 = fxIt;
+									if (fxIt > fMaxX2) fMaxX2 = fxIt;
+									sumBot += (colMaxY - fy) + step * 0.5;
+									cntBot++;
+								}
+								fxIt += step;
+							}
+							if (cntBot > 0 && fMaxX2 >= fMinX2)
+							{
+								footMinDx = fMinX2 - fx;
+								footMaxDx = Math.min(fw, (fMaxX2 - fx) + step);
+								footContactDy = Math.min(fh, sumBot / cntBot);
+								hasFootSample = true;
+							}
+						}
 					}
 				}
 				catch (_:Dynamic) {}
@@ -340,6 +465,9 @@ class OnlineCharPreviewUtil
 			var u1:Float;
 			var v0:Float;
 			var v1:Float;
+			var fu0:Float;
+			var fu1:Float;
+			var fvBot:Float;
 
 			if (fr.angle == FlxFrameAngle.ANGLE_90)
 			{
@@ -347,6 +475,16 @@ class OnlineCharPreviewUtil
 				u1 = foX + (fh - minDy);
 				v0 = foY + minDx;
 				v1 = foY + maxDx;
+				if (hasFootSample)
+				{
+					fu0 = foX + (fh - footMaxDx);
+					fu1 = foX + (fh - footMinDx);
+					fvBot = foY + footContactDy;
+				}
+				else
+				{
+					fu0 = u0; fu1 = u1; fvBot = v1;
+				}
 			}
 			else if (fr.angle == FlxFrameAngle.ANGLE_270 || fr.angle == FlxFrameAngle.ANGLE_NEG_90)
 			{
@@ -354,6 +492,16 @@ class OnlineCharPreviewUtil
 				u1 = foX + maxDy;
 				v0 = foY + (fw - maxDx);
 				v1 = foY + (fw - minDx);
+				if (hasFootSample)
+				{
+					fu0 = foX + footMinDx;
+					fu1 = foX + footMaxDx;
+					fvBot = foY + (fw - footContactDy);
+				}
+				else
+				{
+					fu0 = u0; fu1 = u1; fvBot = v1;
+				}
 			}
 			else
 			{
@@ -361,6 +509,16 @@ class OnlineCharPreviewUtil
 				u1 = foX + maxDx;
 				v0 = foY + minDy;
 				v1 = foY + maxDy;
+				if (hasFootSample)
+				{
+					fu0 = foX + footMinDx;
+					fu1 = foX + footMaxDx;
+					fvBot = foY + footContactDy;
+				}
+				else
+				{
+					fu0 = u0; fu1 = u1; fvBot = v1;
+				}
 			}
 
 			var srcW:Float = ch.frameWidth > 0 ? ch.frameWidth : (fr.sourceSize != null ? fr.sourceSize.x : fw);
@@ -370,6 +528,10 @@ class OnlineCharPreviewUtil
 				var n1 = srcW - u0;
 				u0 = n0;
 				u1 = n1;
+				var fn0 = srcW - fu1;
+				var fn1 = srcW - fu0;
+				fu0 = fn0;
+				fu1 = fn1;
 			}
 
 			var ox:Float = ch.origin.x;
@@ -379,21 +541,29 @@ class OnlineCharPreviewUtil
 			var right:Float = -ch.offset.x - vsShift.x + ox + (u1 - ox) * sx;
 			var top:Float = -ch.offset.y - vsShift.y + oy + (v0 - oy) * sy;
 			var bottom:Float = -ch.offset.y - vsShift.y + oy + (v1 - oy) * sy;
+			var fLeft:Float = -ch.offset.x - vsShift.x + ox + (fu0 - ox) * sx;
+			var fRight:Float = -ch.offset.x - vsShift.x + ox + (fu1 - ox) * sx;
+			var fContactY:Float = -ch.offset.y - vsShift.y + oy + (fvBot - oy) * sy;
 			if (right < left) { var t = left; left = right; right = t; }
 			if (bottom < top) { var t = top; top = bottom; bottom = t; }
+			if (fRight < fLeft) { var t = fLeft; fLeft = fRight; fRight = t; }
+			fContactY = Math.max(top, Math.min(bottom, fContactY));
 			return {
 				left: left,
 				top: top,
 				right: right,
 				bottom: bottom,
 				width: Math.max(1.0, right - left),
-				height: Math.max(1.0, bottom - top)
+				height: Math.max(1.0, bottom - top),
+				footCenterX: (fLeft + fRight) * 0.5,
+				footWidth: Math.max(1.0, fRight - fLeft),
+				footContactY: fContactY
 			};
 		}
 
 		var w = Math.max(1.0, ch.width);
 		var h = Math.max(1.0, ch.height);
-		return {left: 0, top: 0, right: w, bottom: h, width: w, height: h};
+		return {left: 0, top: 0, right: w, bottom: h, width: w, height: h, footCenterX: w * 0.5, footWidth: w, footContactY: h};
 	}
 
 	public static function positionGrounded(

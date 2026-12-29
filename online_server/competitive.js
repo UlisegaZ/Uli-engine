@@ -896,7 +896,7 @@ function resimulateReplay(canonicalObj, replay) {
     return { ok: false, verdict: 'rejected_inputs', reasons: ['too_many_inputs'], flags, simulated: null };
   }
 
-  const songLenMs = Math.max(1000, Number(replay.length_ms || replay.lengthMs || canonicalObj.lengthMs) || 1000);
+  const songLenMs = Math.max(1000, Number(replay.length_ms || replay.lengthMs) || 0, Number(canonicalObj.lengthMs) || 0);
   const notes = [];
   const densityTimes = [];
   const rawSideNotes = [];
@@ -950,6 +950,8 @@ function resimulateReplay(canonicalObj, replay) {
   if (monotonicViolations > 20) {
     flags.push('non_monotonic_inputs');
   }
+  // Ensure presses are processed chronologically (matches engine timing even if audio clock snapped slightly)
+  presses.sort((a, b) => a.t - b.t || a.lane - b.lane);
 
   // Bot/macro heuristic: near-zero variance across many inter-press deltas
   if (pressDeltas.length >= 25) {
@@ -960,7 +962,10 @@ function resimulateReplay(canonicalObj, replay) {
     }
   }
 
-  // Simulate judgements in chronological order
+  // Simulate judgements in chronological order matching Psych Engine PlayState.keyPressed + canBeHit + sortHitNotes:
+  // - Hit eligibility uses raw (nt.t - p.t) within (-safeZoneMs, +safeZoneMs) WITHOUT ratingOffset
+  // - Overlapping same-lane candidates pick the EARLIEST unhit note (not closest), killing <1ms duplicates
+  // - Judgement tier (Sick/Good/Bad/Shit) applies ratingOffset after selection
   let sicks = 0;
   let goods = 0;
   let bads = 0;
@@ -974,10 +979,11 @@ function resimulateReplay(canonicalObj, replay) {
   let noteCursor = 0;
   let hitDiffs = [];
   let signedDiffs = [];
+  const winEps = 0.01;
 
   for (const p of presses) {
-    // Expire past unhit notes
-    while (noteCursor < notes.length && notes[noteCursor].t < p.t - safeZoneMs) {
+    // Expire past unhit notes outside the late hit window (no ratingOffset, matching Note.canBeHit)
+    while (noteCursor < notes.length && notes[noteCursor].t <= p.t - safeZoneMs - winEps) {
       if (!notes[noteCursor].hit && !notes[noteCursor].missed) {
         notes[noteCursor].missed = true;
         misses++;
@@ -987,24 +993,34 @@ function resimulateReplay(canonicalObj, replay) {
       noteCursor++;
     }
 
-    // Find closest unhit note in this lane within safeZoneMs
+    // Pick earliest unhit note in this lane within (-safeZoneMs, +safeZoneMs)
     let bestIdx = -1;
-    let bestAbs = Infinity;
     for (let i = noteCursor; i < notes.length; i++) {
       const nt = notes[i];
-      if (nt.t > p.t + safeZoneMs) break;
+      if (nt.t >= p.t + safeZoneMs + winEps) break;
       if (nt.hit || nt.missed || nt.lane !== p.lane) continue;
-      const diff = Math.abs(nt.t - p.t + ratingOffset);
-      if (diff <= safeZoneMs && diff < bestAbs) {
-        bestAbs = diff;
+      const rawDiff = nt.t - p.t;
+      if (rawDiff > -safeZoneMs - winEps && rawDiff < safeZoneMs + winEps) {
         bestIdx = i;
+        break;
       }
     }
 
     if (bestIdx >= 0) {
-      notes[bestIdx].hit = true;
-      const scaledDiff = bestAbs / playbackRate;
-      const signedErr = (notes[bestIdx].t - p.t + ratingOffset) / playbackRate;
+      const hitNote = notes[bestIdx];
+      hitNote.hit = true;
+      // Match PlayState.hx: kill <1ms duplicate stacked note on the same lane
+      for (let j = bestIdx + 1; j < notes.length; j++) {
+        const dup = notes[j];
+        if (dup.t - hitNote.t >= 1.0) break;
+        if (!dup.hit && !dup.missed && dup.lane === p.lane) {
+          dup.hit = true;
+          break;
+        }
+      }
+      const absDiff = Math.abs(hitNote.t - p.t + ratingOffset);
+      const scaledDiff = absDiff / playbackRate;
+      const signedErr = (hitNote.t - p.t + ratingOffset) / playbackRate;
       hitDiffs.push(scaledDiff);
       signedDiffs.push(signedErr);
       let mod = 0;

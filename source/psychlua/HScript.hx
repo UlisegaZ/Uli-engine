@@ -2092,6 +2092,7 @@ class HScript extends Iris
 				ci.parentInstance = null;
 				ci.ownerScript = null;
 				ci._activeScriptEvent = null;
+				ci._isDestroyed = true;
 			}
 			try { if (interp.variables != null) interp.variables.clear(); } catch (_:Dynamic) {}
 			try { @:privateAccess if (interp.locals != null) interp.locals.clear(); } catch (_:Dynamic) {}
@@ -2333,6 +2334,7 @@ class CustomInterp extends crowplexus.hscript.Interp
 	}
 
 	public var _inManagedCall:Int = 0;
+	public var _isDestroyed:Bool = false;
 
 	override function execute(expr:crowplexus.hscript.Expr):Dynamic {
 		_blockDepth = 0;
@@ -2348,6 +2350,8 @@ class CustomInterp extends crowplexus.hscript.Interp
 	}
 
 	override function exprReturn(e:crowplexus.hscript.Expr):Dynamic {
+		if (_isDestroyed)
+			return null;
 		if (_inManagedCall > 0 || _exprDepth > 0)
 			return super.exprReturn(e);
 

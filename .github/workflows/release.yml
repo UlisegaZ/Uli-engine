@@ -18,6 +18,16 @@ on:
         required: false
         type: boolean
         default: true
+      build_macos:
+        description: 'Compile macOS Beta (.zip) after primary platforms'
+        required: false
+        type: boolean
+        default: true
+      build_ios:
+        description: 'Compile iOS Beta Unsigned IPA (.ipa) after primary platforms'
+        required: false
+        type: boolean
+        default: true
       create_draft:
         description: 'Upload finished files as a Draft Release on this repo'
         required: false
@@ -442,3 +452,225 @@ jobs:
           fi
           gh release upload "$TAG" release-files/* --repo "$REPO" --clobber
           echo "Uploaded to draft release ${TAG} on ${REPO}"
+
+  # Priority tier 2 (Beta): macOS and iOS wait until Windows, Android, and Linux finish.
+  build-macos:
+    if: always() && inputs.build_macos
+    needs: [meta, build-windows, build-android, build-linux]
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Setup Haxe & Neko (macOS arm64)
+        shell: bash
+        run: |
+          brew install neko
+          curl -fsSL https://github.com/HaxeFoundation/haxe/releases/download/4.3.6/haxe-4.3.6-osx.tar.gz -o /tmp/haxe.tar.gz
+          mkdir -p "$HOME/.haxe"
+          tar -xzf /tmp/haxe.tar.gz -C "$HOME/.haxe" --strip-components=1
+          rm -f /tmp/haxe.tar.gz
+          if "$HOME/.haxe/haxe" --version >/dev/null 2>&1; then
+            echo "$HOME/.haxe" >> "$GITHUB_PATH"
+            echo "HAXE_STD_PATH=$HOME/.haxe/std" >> "$GITHUB_ENV"
+            "$HOME/.haxe/haxe" --version
+          else
+            echo "Falling back to Homebrew haxe (native arm64)"
+            brew install haxe
+            haxe --version
+          fi
+      - name: Cache haxelib
+        uses: actions/cache@v6
+        with:
+          path: ~/.haxelib_repo
+          key: haxelib-mac-${{ env.HAXE_VERSION }}-v1
+      - name: Cache macOS hxcpp objects
+        uses: actions/cache@v6
+        with:
+          path: export/release/macos/obj
+          key: hxcpp-mac-${{ hashFiles('Project.xml') }}-${{ github.sha }}
+          restore-keys: |
+            hxcpp-mac-${{ hashFiles('Project.xml') }}-
+            hxcpp-mac-
+      - name: Install pinned haxelibs
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.haxelib_repo"
+          haxelib setup "$HOME/.haxelib_repo"
+          haxelib install lime 8.1.2 --quiet --always
+          haxelib install openfl 9.3.3 --quiet --always
+          haxelib install hxcpp 4.3.2 --quiet --always
+          haxelib install flixel 5.6.1 --quiet --always
+          haxelib install flixel-addons 3.2.2 --quiet --always
+          haxelib install flixel-ui 2.6.5 --quiet --always
+          haxelib install hscript-iris 1.1.3 --quiet --always
+          haxelib install hxdiscord_rpc 1.2.4 --quiet --always
+          haxelib install hxvlc 2.0.1 --skip-dependencies --quiet --always
+          haxelib install tjson 1.4.0 --quiet --always
+          haxelib git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e --quiet --always
+          haxelib git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90 --quiet --always
+          haxelib git grig.audio https://gitlab.com/haxe-grig/grig.audio.git 57f5d47f2533fd0c3dcd025a86cb86c0dfa0b6d2 --quiet --always
+          LJ_DIR="$HOME/.haxelib_repo/linc_luajit/git"
+          mkdir -p "$HOME/.haxelib_repo/linc_luajit"
+          rm -rf "$LJ_DIR"
+          git clone https://github.com/superpowers04/linc_luajit.git "$LJ_DIR"
+          git -C "$LJ_DIR" checkout 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7
+          haxelib dev linc_luajit "$LJ_DIR"
+          haxelib set lime 8.1.2 --always
+          haxelib set openfl 9.3.3 --always
+          haxelib set hxcpp 4.3.2 --always
+          haxelib list
+      - name: Compile & package macOS Beta (.zip)
+        shell: bash
+        run: |
+          THREADS="$(sysctl -n hw.ncpu)"
+          export HXCPP_COMPILE_THREADS="$THREADS"
+          haxelib run lime build mac -release -DFULL_ASSETS "-DHXCPP_COMPILE_THREADS=${THREADS}"
+          APP="$(find export/release -maxdepth 4 -name 'UliEngine.app' | head -n 1)"
+          if [ -z "$APP" ]; then
+            echo "ERROR: UliEngine.app not found!" >&2
+            exit 1
+          fi
+          mkdir -p dist/macos
+          ditto -c -k --keepParent "$APP" dist/macos/UliEngine-macos-beta.zip
+          ls -lh dist/macos/UliEngine-macos-beta.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-macos-beta
+          path: dist/macos/*
+          if-no-files-found: error
+          retention-days: 7
+
+  build-ios:
+    if: always() && inputs.build_ios
+    needs: [meta, build-windows, build-android, build-linux]
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Setup Haxe & Neko (macOS arm64)
+        shell: bash
+        run: |
+          brew install neko
+          curl -fsSL https://github.com/HaxeFoundation/haxe/releases/download/4.3.6/haxe-4.3.6-osx.tar.gz -o /tmp/haxe.tar.gz
+          mkdir -p "$HOME/.haxe"
+          tar -xzf /tmp/haxe.tar.gz -C "$HOME/.haxe" --strip-components=1
+          rm -f /tmp/haxe.tar.gz
+          if "$HOME/.haxe/haxe" --version >/dev/null 2>&1; then
+            echo "$HOME/.haxe" >> "$GITHUB_PATH"
+            echo "HAXE_STD_PATH=$HOME/.haxe/std" >> "$GITHUB_ENV"
+            "$HOME/.haxe/haxe" --version
+          else
+            echo "Falling back to Homebrew haxe (native arm64)"
+            brew install haxe
+            haxe --version
+          fi
+      - name: Cache haxelib
+        uses: actions/cache@v6
+        with:
+          path: ~/.haxelib_repo
+          key: haxelib-mac-${{ env.HAXE_VERSION }}-v1
+      - name: Cache iOS hxcpp objects
+        uses: actions/cache@v6
+        with:
+          path: export/release/ios/obj
+          key: hxcpp-ios-${{ hashFiles('Project.xml') }}-${{ github.sha }}
+          restore-keys: |
+            hxcpp-ios-${{ hashFiles('Project.xml') }}-
+            hxcpp-ios-
+      - name: Install pinned haxelibs
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.haxelib_repo"
+          haxelib setup "$HOME/.haxelib_repo"
+          haxelib install lime 8.1.2 --quiet --always
+          haxelib install openfl 9.3.3 --quiet --always
+          haxelib install hxcpp 4.3.2 --quiet --always
+          haxelib install flixel 5.6.1 --quiet --always
+          haxelib install flixel-addons 3.2.2 --quiet --always
+          haxelib install flixel-ui 2.6.5 --quiet --always
+          haxelib install hscript-iris 1.1.3 --quiet --always
+          haxelib install hxdiscord_rpc 1.2.4 --quiet --always
+          haxelib install hxvlc 2.0.1 --skip-dependencies --quiet --always
+          haxelib install tjson 1.4.0 --quiet --always
+          haxelib git flxanimate https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e --quiet --always
+          haxelib git funkin.vis https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90 --quiet --always
+          haxelib git grig.audio https://gitlab.com/haxe-grig/grig.audio.git 57f5d47f2533fd0c3dcd025a86cb86c0dfa0b6d2 --quiet --always
+          LJ_DIR="$HOME/.haxelib_repo/linc_luajit/git"
+          mkdir -p "$HOME/.haxelib_repo/linc_luajit"
+          rm -rf "$LJ_DIR"
+          git clone https://github.com/superpowers04/linc_luajit.git "$LJ_DIR"
+          git -C "$LJ_DIR" checkout 1906c4a96f6bb6df66562b3f24c62f4c5bba14a7
+          haxelib dev linc_luajit "$LJ_DIR"
+          haxelib set lime 8.1.2 --always
+          haxelib set openfl 9.3.3 --always
+          haxelib set hxcpp 4.3.2 --always
+          haxelib list
+      - name: Generate Xcode project & compile unsigned iOS Beta (.ipa)
+        shell: bash
+        run: |
+          THREADS="$(sysctl -n hw.ncpu)"
+          export HXCPP_COMPILE_THREADS="$THREADS"
+          haxelib run lime update ios -release -DFULL_ASSETS -arm64
+          xcodebuild \
+            -project export/release/ios/UliEngine.xcodeproj \
+            -scheme UliEngine \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath export/release/ios/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            HXCPP_COMPILE_THREADS="$THREADS" \
+            build
+          APP="$(find export/release/ios/DerivedData -maxdepth 5 -name 'UliEngine.app' | head -n 1)"
+          if [ -z "$APP" ]; then
+            echo "ERROR: iOS UliEngine.app not found!" >&2
+            exit 1
+          fi
+          mkdir -p staging_ios/Payload dist/ios
+          cp -R "$APP" staging_ios/Payload/
+          (cd staging_ios && zip -r -y "$GITHUB_WORKSPACE/dist/ios/UliEngine-iOS-beta-unsigned.ipa" Payload)
+          ls -lh dist/ios/UliEngine-iOS-beta-unsigned.ipa
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-ios-beta
+          path: dist/ios/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-apple-beta:
+    if: always() && inputs.create_draft && (needs.build-macos.result == 'success' || needs.build-ios.result == 'success')
+    needs: [meta, build-macos, build-ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-apple-files
+          merge-multiple: true
+      - name: Upload Apple beta assets to Draft Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -lh release-apple-files/
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            IS_DRAFT="$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq '.isDraft')"
+            if [ "$IS_DRAFT" != "true" ]; then
+              TAG="${TAG}-ci"
+              if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+                gh release create "$TAG" --repo "$REPO" --draft --title "Uli Engine ${TAG}" --notes "Draft build generated by GitHub Actions (${{ github.sha }})."
+              fi
+            fi
+          else
+            gh release create "$TAG" --repo "$REPO" --draft --title "Uli Engine ${TAG}" --notes "Draft build generated by GitHub Actions (${{ github.sha }})."
+          fi
+          gh release upload "$TAG" release-apple-files/* --repo "$REPO" --clobber
+          echo "Uploaded Apple beta assets to draft release ${TAG} on ${REPO}"

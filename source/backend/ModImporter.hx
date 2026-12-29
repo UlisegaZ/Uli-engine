@@ -891,6 +891,78 @@ class ModImporter
 				}
 			}
 
+			// Deep-wrapper fallback: handle archives nested 2-4 folders deep (e.g. Wrapper/ModFolder/pack.json
+			// or Wrapper/Inner/mods/ModFolder/pack.json) without matching inside asset folders like images/.
+			if (bestScore == 0)
+			{
+				for (depth in 2...5)
+				{
+					var deepDirs:Map<String, {parentPrefix:String, folderName:String, files:Array<ArchiveEntryInfo>}> = new Map();
+					for (e in fileEntries)
+					{
+						var ps:Array<String> = e.normPath.split('/');
+						if (ps.length < depth + 1) continue;
+						if (ps[depth - 1].toLowerCase() == 'mods') continue;
+						var skip = false;
+						for (di in 0...depth)
+						{
+							if (MOD_MARKERS.contains(ps[di].toLowerCase()))
+							{
+								skip = true;
+								break;
+							}
+						}
+						if (skip) continue;
+						var prefParts = ps.slice(0, depth);
+						var pref = prefParts.join('/') + '/';
+						if (!deepDirs.exists(pref))
+						{
+							var par = (depth > 1) ? (ps.slice(0, depth - 1).join('/') + '/') : '';
+							deepDirs.set(pref, {parentPrefix: par, folderName: ps[depth - 1], files: []});
+						}
+						deepDirs.get(pref).files.push(e);
+					}
+					var depthBestScore = 0;
+					var depthBestPref = '';
+					var depthBestFolder = '';
+					var depthBestParent = '';
+					var depthCands:Array<{parentPrefix:String, stripPrefix:String, folderName:String, score:Int}> = [];
+					for (pref => infoD in deepDirs)
+					{
+						var sc:Int = scoreSubtree(infoD.files, depth);
+						if (sc <= 0) continue;
+						depthCands.push({parentPrefix: infoD.parentPrefix, stripPrefix: pref, folderName: infoD.folderName, score: sc});
+						if (sc > depthBestScore)
+						{
+							depthBestScore = sc;
+							depthBestPref = pref;
+							depthBestFolder = infoD.folderName;
+							depthBestParent = infoD.parentPrefix;
+						}
+					}
+					if (depthBestScore > 0)
+					{
+						bestScore = depthBestScore;
+						bestPrefix = depthBestPref;
+						bestFolder = depthBestFolder;
+						bestParentPrefix = depthBestParent;
+						var isModsParent = depthBestParent.toLowerCase().endsWith('/mods/');
+						if (isModsParent)
+						{
+							bestLayout = 'nested_mods';
+							for (c in depthCands)
+								if (c.parentPrefix == depthBestParent && c.score >= 3)
+									detectedNestedMods.push(c);
+						}
+						else
+						{
+							bestLayout = 'folder';
+						}
+						break;
+					}
+				}
+			}
+
 			if (bestScore > 0)
 			{
 				layout = bestLayout;

@@ -140,19 +140,27 @@ class CompetitiveRecorder
 		}
 		#end
 
-		// Extract non-sustain player note times for v4 songDensity
+		// Extract non-sustain player note times for v4 songDensity & floor lengthMs to canonical chart end
 		var parsed:Dynamic = try Json.parse(canonicalJson) catch (_:Dynamic) null;
-		if (parsed != null && Std.isOfType(parsed.notes, Array))
+		if (parsed != null)
 		{
-			var targetSide = opponentMode ? 0 : 1;
-			for (n in (cast parsed.notes : Array<Dynamic>))
+			if (parsed.lengthMs != null)
 			{
-				if (n == null || !Std.isOfType(n, Array)) continue;
-				var arr:Array<Dynamic> = cast n;
-				if (arr.length < 5) continue;
-				var side = Std.int(arr[4]);
-				if (side != targetSide) continue;
-				playerNoteTimes.push(Std.parseFloat(Std.string(arr[0])));
+				var cLen = Std.int(parsed.lengthMs);
+				if (cLen > lengthMs) lengthMs = cLen;
+			}
+			if (Std.isOfType(parsed.notes, Array))
+			{
+				var targetSide = opponentMode ? 0 : 1;
+				for (n in (cast parsed.notes : Array<Dynamic>))
+				{
+					if (n == null || !Std.isOfType(n, Array)) continue;
+					var arr:Array<Dynamic> = cast n;
+					if (arr.length < 5) continue;
+					var side = Std.int(arr[4]);
+					if (side != targetSide) continue;
+					playerNoteTimes.push(Std.parseFloat(Std.string(arr[0])));
+				}
 			}
 		}
 	}
@@ -185,6 +193,19 @@ class CompetitiveRecorder
 		if (states.PlayState.chartingMode) return null;
 		var accRatio = Math.isNaN(accuracyRatio) ? 0.0 : Math.max(0.0, Math.min(1.0, accuracyRatio));
 		var accPct = Math.floor(accRatio * 10000) / 100;
+		var canonicalObj:Dynamic = try Json.parse(canonicalJson) catch (_:Dynamic) null;
+		var canonLen:Int = (canonicalObj != null && canonicalObj.lengthMs != null) ? Std.int(canonicalObj.lengthMs) : 0;
+		if (canonLen > lengthMs) lengthMs = canonLen;
+		var maxEvMs:Int = 0;
+		for (ev in inputs)
+		{
+			if (ev != null && ev.length >= 1)
+			{
+				var et = Std.int(Math.ceil(Std.parseFloat(Std.string(ev[0]))));
+				if (et > maxEvMs) maxEvMs = et;
+			}
+		}
+		if (maxEvMs > lengthMs) lengthMs = maxEvMs;
 		var density = FunkinPoints.calcSongDensity(playerNoteTimes, lengthMs, playbackRate);
 		var estFP = FunkinPoints.calcFP(accRatio, misses, density, notesHitWeighted, maxCombo);
 
@@ -200,7 +221,6 @@ class CompetitiveRecorder
 			healthloss: isOnlineMatchPlay ? 1.0 : ClientPrefs.getGameplaySetting('healthloss')
 		};
 
-		var canonicalObj:Dynamic = try Json.parse(canonicalJson) catch (_:Dynamic) null;
 		var baseChartKeys:Int = (canonicalObj != null && canonicalObj.keys != null) ? Std.int(canonicalObj.keys) : keys;
 		var validMods = FunkinPoints.areModifiersValidForFP(
 			overchart,

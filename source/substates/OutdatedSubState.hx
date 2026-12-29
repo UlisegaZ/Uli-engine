@@ -182,9 +182,6 @@ class OutdatedSubState extends MusicBeatSubstate
 			: (info.isHotfixSameTag
 				? tr('updater_badge_hotfix', 'HOTFIX UPDATE')
 				: tr('updater_badge_update', 'UPDATE'));
-		#if android
-		badgeTxt = badgeTxt + ' - ' + (UpdateChecker.IS_FULL_EDITION ? 'FULL' : 'LITE');
-		#end
 		var badgeCol:Int = (info.isAssetRepair || info.isHotfixSameTag) ? OnlineUiKit.ACCENT_AMBER_TXT : OnlineUiKit.ACCENT_BLUE_TXT;
 		idleInfoGroup.add(MiuixUI.makeText(innerX, cy + 26, innerW, badgeTxt, 12, badgeCol, true, LEFT, overlayCam));
 

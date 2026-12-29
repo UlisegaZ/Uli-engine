@@ -101,12 +101,13 @@ class DebugTrace
 	static function writeRaw(line:String)
 	{
 		#if sys
+		var urgentFlush:Bool = (line.indexOf('[T:ERR:') >= 0 || line.indexOf('[T:CRASH') >= 0 || line.indexOf('[T:FATAL') >= 0 || line.indexOf('[T:BOOT') >= 0 || line.indexOf('[T:STATE') >= 0 || line.indexOf('[T:LD:READY') >= 0);
 		if (echoConsole)
 		{
 			try
 			{
 				Sys.println(line);
-				Sys.stdout().flush();
+				if (urgentFlush) Sys.stdout().flush();
 			}
 			catch (_:Dynamic) {}
 		}
@@ -115,7 +116,7 @@ class DebugTrace
 			try
 			{
 				_fileOut.writeString(line + '\n');
-				_fileOut.flush();
+				if (urgentFlush) _fileOut.flush();
 			}
 			catch (_:Dynamic) {}
 		}

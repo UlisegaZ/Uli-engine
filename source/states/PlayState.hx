@@ -434,6 +434,8 @@ class PlayState extends MusicBeatState
 	var _replayHeldLanes:Array<Bool> = [];
 	var _replayPendingRelease:Array<Bool> = [];
 	var _replayGhostTap:Bool = true;
+	var _replayRatingOffset:Float = 0.0;
+	var _replaySafeFrames:Null<Float> = null;
 	var _replayBadgeTxt:FlxText = null;
 	var _replayBadgeBG:FlxSprite = null;
 
@@ -1362,6 +1364,7 @@ class PlayState extends MusicBeatState
 
 	public static inline function isEffectiveMiddleScroll():Bool
 	{
+		if (online.LocalCoopManager.isActiveInMatch()) return false;
 		return (!isVSliceActive() && ClientPrefs.data.middleScroll) || isBlazinForcedMiddleScroll();
 	}
 
@@ -1740,6 +1743,8 @@ class PlayState extends MusicBeatState
 		_replayHeldLanes = [];
 		_replayPendingRelease = [];
 		_replayGhostTap = true;
+		_replayRatingOffset = 0.0;
+		_replaySafeFrames = null;
 		online.competitive.CompetitiveReplay.activePlayer = null;
 		if (!isOnlineMatch() && !chartingMode && online.competitive.CompetitiveReplay.pendingPlayMode && online.competitive.CompetitiveReplay.activeReplayData != null)
 		{
@@ -1747,6 +1752,16 @@ class PlayState extends MusicBeatState
 			online.competitive.CompetitiveReplay.pendingPlayMode = false;
 			var repData:Dynamic = online.competitive.CompetitiveReplay.activeReplayData;
 			_replayGhostTap = (repData.ghost_tapping != false);
+			if (repData.rating_offset != null)
+			{
+				var rOff = Std.parseFloat(Std.string(repData.rating_offset));
+				if (Math.isFinite(rOff)) _replayRatingOffset = Math.max(-200.0, Math.min(200.0, rOff));
+			}
+			if (repData.safe_frames != null)
+			{
+				var rSf = Std.parseFloat(Std.string(repData.safe_frames));
+				if (Math.isFinite(rSf)) _replaySafeFrames = Math.max(2.0, Math.min(10.0, rSf));
+			}
 			online.competitive.CompetitiveReplay.activePlayer = new online.competitive.CompetitiveReplay.CompetitiveReplayPlayer(repData, ClientPrefs.data.noteOffset);
 			if (repData.gameplay_modifiers != null && repData.gameplay_modifiers.songspeed != null)
 			{
@@ -3024,7 +3039,7 @@ class PlayState extends MusicBeatState
 					if (sys.FileSystem.exists(candInst)) compInstPath = candInst;
 				}
 				#end
-				var compLenMs = (FlxG.sound.music != null && FlxG.sound.music.length > 0) ? Std.int(FlxG.sound.music.length) : Std.int(songLength);
+				var compLenMs = Std.int(Math.max(songLength, computeChartDurationMs()));
 				var compOnline = isOnlineMatch();
 				var compOppMode = compOnline ? !onlinePlaysAsBF() : (ClientPrefs.getGameplaySetting('opponentplay') == true);
 				var compMirrorUrl = compOnline ? online.OnlineManager.currentMatchMirrorUrl : '';
@@ -4937,6 +4952,12 @@ class PlayState extends MusicBeatState
 			var vLen:Float = (vocals != null && vocals.length >= 1500) ? vocals.length : ((opponentVocals != null && opponentVocals.length >= 1500) ? opponentVocals.length : 0.0);
 			songLength = vLen >= 1500 ? vLen : computeChartDurationMs();
 		}
+		if (online.competitive.CompetitiveReplay.activeRecorder != null)
+		{
+			var realCompLen = Std.int(Math.max(songLength, computeChartDurationMs()));
+			if (realCompLen > online.competitive.CompetitiveReplay.activeRecorder.lengthMs)
+				online.competitive.CompetitiveReplay.activeRecorder.lengthMs = realCompLen;
+		}
 
 		if (isOnlineMatch())
 		{
@@ -5881,6 +5902,10 @@ class PlayState extends MusicBeatState
 
 	function resetPlayStateForVSliceRestart()
 	{
+		// cancel all orphaned Lua/HScript/runHaxeCode timers & tweens before tearing scripts down
+		FlxTimer.globalManager.clear();
+		FlxTween.globalManager.clear();
+
 		#if LUA_ALLOWED
 		if (luaArray != null)
 		{
@@ -7640,6 +7665,15 @@ class PlayState extends MusicBeatState
 				var dy:Float = origFeetY - targetFeetY;
 				if (Math.isFinite(dx) && Math.abs(dx) < 4000) target.x += dx;
 				if (Math.isFinite(dy) && Math.abs(dy) < 4000) target.y += dy;
+				// Sync positionArray to the aligned offset inside grp so stage-swap Lua scripts
+				// (e.g. Change The Stage.lua reading positionArray) keep the skin on the official character's spot & camera
+				if (target.positionArray == null || target.positionArray.length < 2)
+					target.positionArray = [target.x - grp.x, target.y - grp.y];
+				else
+				{
+					target.positionArray[0] = target.x - grp.x;
+					target.positionArray[1] = target.y - grp.y;
+				}
 
 				var origCamX:Float = (origChar.cameraPosition != null && origChar.cameraPosition.length > 0 && Math.isFinite(origChar.cameraPosition[0])) ? origChar.cameraPosition[0] : 0.0;
 				var origCamY:Float = (origChar.cameraPosition != null && origChar.cameraPosition.length > 1 && Math.isFinite(origChar.cameraPosition[1])) ? origChar.cameraPosition[1] : 0.0;
@@ -10788,7 +10822,13 @@ class PlayState extends MusicBeatState
 								daNote.canBeHit = (p2Diff > -(Conductor.safeZoneOffset * daNote.lateHitMult)
 									&& p2Diff < (Conductor.safeZoneOffset * daNote.earlyHitMult));
 								if (p2Diff < -(Conductor.safeZoneOffset * daNote.lateHitMult) && !daNote.wasGoodHit)
+								{
 									daNote.tooLate = true;
+									if (daNote.isSustainNote)
+										daNote.alpha = 0.35;
+									else if (daNote.vsliceTrail != null && daNote.vsliceTrail.alive && !daNote.vsliceTrail.hitNote)
+										daNote.vsliceTrail.missedNote = true;
+								}
 							}
 							else if (onlineRemoteOppNow)
 							{
@@ -13234,7 +13274,7 @@ public var transitioning = false;
 			if (vsSt != null && vsSt.holdCoverDisabled == true) return;
 		}
 		var isLocalHold:Bool = (trail.parentNote != null) ? isLocalNote(trail.parentNote) : isPlayer;
-		if (!isLocalHold && (!trail.targetStrum.visible || isVSliceMobile())) return;
+		if (!isLocalHold && !isLocalCoopActive() && (!trail.targetStrum.visible || isVSliceMobile())) return;
 
 		if (trail.cover != null && trail.cover.alive)
 			trail.cover.kill();
@@ -13438,10 +13478,28 @@ public var transitioning = false;
 			trail.setScrollSpeed(effSpeed);
 
 			// detect player releasing key mid-hold: stop the hold-cover spark, but never make the sustain disappear
-			if (isMineTrail && !cpuControlled && trail.hitNote && !trail.missedNote && songPos > trail.strumTime)
+			var isLocalP2Trail:Bool = (!isMineTrail && isLocalCoopActive());
+			if (((isMineTrail && !cpuControlled) || isLocalP2Trail) && trail.hitNote && !trail.missedNote && songPos > trail.strumTime)
 			{
-				var keyName:String = (trail.noteDirection >= 0 && trail.noteDirection < keysArray.length) ? keysArray[trail.noteDirection] : null;
-				var held:Bool = (keyName != null && controls.pressed(keyName));
+				var held:Bool = false;
+				if (isLocalP2Trail)
+				{
+					held = online.LocalCoopManager.isP2Pressed(trail.noteDirection);
+				}
+				else if (isLocalCoopActive())
+				{
+					var p1Pad:Int = online.LocalCoopManager.p1Device;
+					var keyName:String = (trail.noteDirection >= 0 && trail.noteDirection < keysArray.length) ? keysArray[trail.noteDirection] : null;
+					if (online.LocalCoopManager.isDeviceGamepad(p1Pad))
+						held = online.LocalCoopManager.isGamepadPressed(p1Pad, trail.noteDirection);
+					else if (keyName != null)
+						held = online.LocalCoopManager.isP1KeyboardPressed(keyName);
+				}
+				else
+				{
+					var keyName:String = (trail.noteDirection >= 0 && trail.noteDirection < keysArray.length) ? keysArray[trail.noteDirection] : null;
+					held = (keyName != null && controls.pressed(keyName));
+				}
 				if (!held)
 				{
 					trail.missedNote = true;
@@ -13463,7 +13521,7 @@ public var transitioning = false;
 				{
 					if (trail.cover != null)
 					{
-						if (isMineTrail)
+						if (isMineTrail || isLocalP2Trail)
 							trail.cover.playEnd();
 						else
 							trail.cover.kill();
@@ -13922,7 +13980,8 @@ public var transitioning = false;
 
 	private function popUpScore(note:Note = null)
 	{
-		var noteDiff = Math.abs(note.strumTime - Conductor.songPosition + ClientPrefs.data.ratingOffset);
+		var effRatingOff:Float = _isWatchingReplay ? _replayRatingOffset : ClientPrefs.data.ratingOffset;
+		var noteDiff = Math.abs(note.strumTime - Conductor.songPosition + effRatingOff);
 		vocals.volume = 1;
 
 		if (!ClientPrefs.data.comboStacking && comboGroup != null && comboGroup.members.length > 0)
@@ -14181,13 +14240,15 @@ public var transitioning = false;
 		// obtain notes that the player can hit (no-alloc scratch pass; sort only when 2+ candidates overlap)
 		var plrInputNotes:Array<Note> = _hitNotesScratch;
 		plrInputNotes.resize(0);
-		var evalSafeWin:Float = Conductor.safeZoneOffset;
+		var evalSafeWin:Float = (_isWatchingReplay && _replaySafeFrames != null)
+			? ((_replaySafeFrames / 60.0) * 1000.0 * playbackRate)
+			: Conductor.safeZoneOffset;
 		for (n in notes.members)
 		{
 			if (n == null || n.isSustainNote || n.noteData != key || strumsBlocked[key]
 				|| !isLocalNote(n) || n.tooLate || n.wasGoodHit || n.blockHit) continue;
 			var hittable = (overrideHitTime != null)
-				? (Math.abs(n.strumTime - overrideHitTime) <= evalSafeWin)
+				? ((n.strumTime - overrideHitTime) > -(evalSafeWin * n.lateHitMult) - 0.01 && (n.strumTime - overrideHitTime) < (evalSafeWin * n.earlyHitMult) + 0.01)
 				: n.canBeHit;
 			if (hittable)
 				plrInputNotes.push(n);
@@ -14389,7 +14450,7 @@ public var transitioning = false;
 				if((releaseArray[i] && (p1UsesPad || allowPadCtrlMode || (hasTouchHitbox && mobile.TouchHitbox.current.isJustReleased(keysArray[i])))) || strumsBlocked[i] == true)
 					keyReleased(i);
 
-		if (localCoopNow)
+		if (localCoopNow && !_isWatchingReplay)
 			updateLocalCoopP2Input();
 	}
 
@@ -14405,7 +14466,10 @@ public var transitioning = false;
 			var spr = p2Strums.members[note.noteData];
 			if (spr != null)
 			{
-				spr.playAnim('confirm', true);
+				if (note.isSustainNote)
+					spr.holdConfirm();
+				else
+					spr.playAnim('confirm', true);
 				spr.resetAnim = 0;
 			}
 		}
@@ -14444,7 +14508,14 @@ public var transitioning = false;
 			online.LocalCoopManager.p2Combo++;
 			online.LocalCoopManager.p2TotalNotesHit += ratingWeight;
 			online.LocalCoopManager.p2TotalPlayed++;
+			if (vsliceSustains && note.vsliceTrail != null && note.vsliceTrail.alive)
+				onVSliceHoldStart(note.vsliceTrail, false);
 			invalidateNote(note);
+		}
+		else if (vsliceSustains && note.parent != null && note.parent.vsliceTrail != null && note.parent.vsliceTrail.alive)
+		{
+			if (!note.parent.vsliceTrail.hitNote || note.parent.vsliceTrail.missedNote)
+				onVSliceHoldStart(note.parent.vsliceTrail, false);
 		}
 		refreshOnlineOppHud(false);
 	}
@@ -14452,6 +14523,8 @@ public var transitioning = false;
 	function localCoopP2NoteMiss(note:Note)
 	{
 		if (note == null || note.isSustainNote) return;
+		if (note.vsliceTrail != null && note.vsliceTrail.alive && !note.vsliceTrail.hitNote)
+			note.vsliceTrail.missedNote = true;
 		online.LocalCoopManager.p2Score -= 10;
 		online.LocalCoopManager.p2Misses++;
 		online.LocalCoopManager.p2Combo = 0;
@@ -14526,7 +14599,7 @@ public var transitioning = false;
 			{
 				for (n in notes.members)
 				{
-					if (n == null || !n.exists || !n.isSustainNote || isLocalNote(n)) continue;
+					if (n == null || !n.exists || !n.isSustainNote || isLocalNote(n) || n.hitCausesMiss) continue;
 					if (n.noteData != lane || n.wasGoodHit || n.tooLate || n.blockHit) continue;
 					var diff:Float = n.strumTime - Conductor.songPosition;
 					var hittable = n.canBeHit || (diff > -(Conductor.safeZoneOffset * n.lateHitMult) && diff < (Conductor.safeZoneOffset * n.earlyHitMult));

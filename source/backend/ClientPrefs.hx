@@ -548,11 +548,12 @@ class ClientPrefs {
 
 	static final SHADER_QUALITY_TIERS:Array<String> = ['High', 'Balanced', 'Low', 'Ultra Low', 'Minimum'];
 	static var _autoSqActiveTier:Int = -1;
-	static var _autoSqEmaFps:Float = 0.0;
+	static var _autoSqEmaDt:Float = 0.0;
 	static var _autoSqAccumTime:Float = 0.0;
 	static var _autoSqLowTimer:Float = 0.0;
 	static var _autoSqHighTimer:Float = 0.0;
 	static var _autoSqCooldown:Float = 0.0;
+	static var _autoSqSawShader:Bool = false;
 	static var _autoSqWasInPlay:Bool = false;
 
 	static inline function shaderQualityToMaxHeight(q:String):Int
@@ -599,13 +600,15 @@ class ClientPrefs {
 		if (_autoSqActiveTier != -1 || _autoSqWasInPlay)
 		{
 			_autoSqActiveTier = -1;
-			_autoSqEmaFps = 0.0;
+			_autoSqEmaDt = 0.0;
 			_autoSqAccumTime = 0.0;
 			_autoSqLowTimer = 0.0;
 			_autoSqHighTimer = 0.0;
 			_autoSqCooldown = 0.0;
+			_autoSqSawShader = false;
 			_autoSqWasInPlay = false;
 			#if lime
+			openfl.display.DisplayObjectRenderer.uliShaderRenderedThisFrame = false;
 			var q:String = (data != null && data.shaderQuality != null) ? data.shaderQuality : 'Balanced';
 			var autoStartH:Int = #if android 720 #else 0 #end;
 			openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = (data != null && data.autoShaderQuality) ? autoStartH : shaderQualityToMaxHeight(q);
@@ -640,26 +643,43 @@ class ClientPrefs {
 			_autoSqWasInPlay = true;
 			_autoSqActiveTier = #if android 1 #else 0 #end;
 			openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = shaderQualityToMaxHeight(SHADER_QUALITY_TIERS[_autoSqActiveTier]);
-			_autoSqEmaFps = 0.0;
+			openfl.display.DisplayObjectRenderer.uliShaderRenderedThisFrame = false;
+			_autoSqEmaDt = 0.0;
 			_autoSqAccumTime = 0.0;
 			_autoSqLowTimer = 0.0;
 			_autoSqHighTimer = 0.0;
 			_autoSqCooldown = 0.6;
+			_autoSqSawShader = false;
 		}
 
-		// Clamp severe lag spikes to 250ms (4 FPS) instead of discarding them so heavy shader lag drives quality down immediately.
+		// Clamp severe lag spikes to 250ms (4 FPS) and smooth frametime with a frame-rate-independent EMA (tau = 0.12s).
 		var sampleDt:Float = (rawDt > 0.25) ? 0.25 : rawDt;
-		var instFps:Float = 1.0 / sampleDt;
-		if (instFps > 240.0) instFps = 240.0;
-		_autoSqEmaFps = (_autoSqEmaFps <= 0.0) ? instFps : (_autoSqEmaFps * 0.78 + instFps * 0.22);
+		var emaAlpha:Float = 1.0 - Math.exp(-sampleDt / 0.12);
+		_autoSqEmaDt = (_autoSqEmaDt <= 0.0) ? sampleDt : (_autoSqEmaDt * (1.0 - emaAlpha) + sampleDt * emaAlpha);
+		if (openfl.display.DisplayObjectRenderer.uliShaderRenderedThisFrame)
+		{
+			_autoSqSawShader = true;
+			openfl.display.DisplayObjectRenderer.uliShaderRenderedThisFrame = false;
+		}
 		_autoSqAccumTime += sampleDt;
 		if (_autoSqAccumTime < 0.15) return;
 		var stepDt:Float = _autoSqAccumTime;
 		_autoSqAccumTime = 0.0;
+		var sawShader:Bool = _autoSqSawShader;
+		_autoSqSawShader = false;
 
 		if (_autoSqCooldown > 0.0)
 		{
-			_autoSqCooldown -= stepDt;
+			_autoSqCooldown = Math.max(0.0, _autoSqCooldown - stepDt);
+			_autoSqLowTimer = 0.0;
+			_autoSqHighTimer = 0.0;
+			return;
+		}
+
+		if (!sawShader)
+		{
+			_autoSqLowTimer = 0.0;
+			_autoSqHighTimer = 0.0;
 			return;
 		}
 
@@ -671,62 +691,65 @@ class ClientPrefs {
 		}
 
 		var targetFps:Float = data.unlockFramerate ? 60.0 : Math.min(60.0, Math.max(30.0, data.framerate));
+		var targetDt:Float = 1.0 / targetFps;
 		var curIdx:Int = _autoSqActiveTier;
 		var maxTier:Int = SHADER_QUALITY_TIERS.length - 1;
-		if (_autoSqEmaFps < targetFps * 0.60 && curIdx < maxTier)
+		var emaFps:Float = (_autoSqEmaDt > 0.0) ? (1.0 / _autoSqEmaDt) : targetFps;
+		var delta:Int = 0;
+		var nextCooldown:Float = 0.0;
+		var fastDrop:Bool = false;
+
+		if (_autoSqEmaDt > targetDt / 0.60 && curIdx < maxTier)
 		{
-			// Severe FPS drop (<36 FPS on 60 FPS target): drop up to 2 tiers quickly so gameplay recovers fast
+			// Severe frametime spike (<36 FPS on 60 FPS target): drop up to 2 tiers quickly so gameplay recovers fast
 			_autoSqHighTimer = 0.0;
 			_autoSqLowTimer += stepDt;
 			if (_autoSqLowTimer >= 0.45)
 			{
-				var prevQ = SHADER_QUALITY_TIERS[curIdx];
-				curIdx = Std.int(Math.min(maxTier, curIdx + 2));
-				_autoSqActiveTier = curIdx;
-				_autoSqLowTimer = 0.0;
-				_autoSqCooldown = 0.75;
-				var nextQ = SHADER_QUALITY_TIERS[curIdx];
-				openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = shaderQualityToMaxHeight(nextQ);
-				backend.DebugTrace.code('GFX:AUTO_SQ', '$prevQ -> $nextQ (fast fps=${Math.round(_autoSqEmaFps)} target=${Math.round(targetFps)})');
+				delta = 2;
+				nextCooldown = 0.75;
+				fastDrop = true;
 			}
 		}
-		else if (_autoSqEmaFps < targetFps * 0.85 && curIdx < maxTier)
+		else if (_autoSqEmaDt > targetDt / 0.85 && curIdx < maxTier)
 		{
-			// Moderate FPS drop (<51 FPS on 60 FPS target): step down 1 tier
+			// Moderate frametime spike (<51 FPS on 60 FPS target): step down 1 tier
 			_autoSqHighTimer = 0.0;
 			_autoSqLowTimer += stepDt;
 			if (_autoSqLowTimer >= 0.85)
 			{
-				var prevQ = SHADER_QUALITY_TIERS[curIdx];
-				curIdx++;
-				_autoSqActiveTier = curIdx;
-				_autoSqLowTimer = 0.0;
-				_autoSqCooldown = 1.1;
-				var nextQ = SHADER_QUALITY_TIERS[curIdx];
-				openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = shaderQualityToMaxHeight(nextQ);
-				backend.DebugTrace.code('GFX:AUTO_SQ', '$prevQ -> $nextQ (fps=${Math.round(_autoSqEmaFps)} target=${Math.round(targetFps)})');
+				delta = 1;
+				nextCooldown = 1.1;
 			}
 		}
-		else if (_autoSqEmaFps >= targetFps * 0.96 && curIdx > ceilingIdx)
+		else if (_autoSqEmaDt <= targetDt / 0.96 && curIdx > ceilingIdx)
 		{
 			_autoSqLowTimer = 0.0;
 			_autoSqHighTimer += stepDt;
 			if (_autoSqHighTimer >= 4.5)
 			{
-				var prevQ = SHADER_QUALITY_TIERS[curIdx];
-				curIdx--;
-				_autoSqActiveTier = curIdx;
-				_autoSqHighTimer = 0.0;
-				_autoSqCooldown = 4.0;
-				var nextQ = SHADER_QUALITY_TIERS[curIdx];
-				openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = shaderQualityToMaxHeight(nextQ);
-				backend.DebugTrace.code('GFX:AUTO_SQ', '$prevQ -> $nextQ (fps=${Math.round(_autoSqEmaFps)} target=${Math.round(targetFps)})');
+				delta = -1;
+				nextCooldown = 4.0;
 			}
 		}
 		else
 		{
 			_autoSqLowTimer = 0.0;
 			_autoSqHighTimer = 0.0;
+		}
+
+		if (delta != 0)
+		{
+			var prevQ = SHADER_QUALITY_TIERS[curIdx];
+			var nextIdx:Int = Std.int(Math.min(maxTier, Math.max(ceilingIdx, curIdx + delta)));
+			_autoSqActiveTier = nextIdx;
+			_autoSqLowTimer = 0.0;
+			_autoSqHighTimer = 0.0;
+			_autoSqCooldown = nextCooldown;
+			var nextQ = SHADER_QUALITY_TIERS[nextIdx];
+			openfl.display.DisplayObjectRenderer.uliShaderMaxHeight = shaderQualityToMaxHeight(nextQ);
+			var tag = fastDrop ? 'fast fps=' : 'fps=';
+			backend.DebugTrace.code('GFX:AUTO_SQ', '$prevQ -> $nextQ ($tag${Math.round(emaFps)} dt=${Math.round(_autoSqEmaDt * 1000)}ms target=${Math.round(targetFps)})');
 		}
 		#end
 	}

@@ -69,6 +69,7 @@ class DisplayObjectRenderer extends EventDispatcher
 	public static var uliShaderMaxHeight:Int = 720;
 	public static var uliRenderMaxHeight:Int = 0;
 	public static var uliLowRamMobile:Bool = false;
+	public static var uliShaderRenderedThisFrame:Bool = false;
 
 	@:noCompletion private static var __cachedMaxTexSize:Int = 0;
 
@@ -938,6 +939,7 @@ class DisplayObjectRenderer extends EventDispatcher
 									{
 										shader = filter.__initShader(childRenderer, i, filter.__preserveObject ? bitmap3 : null);
 										if (shader == null) continue;
+										uliShaderRenderedThisFrame = true;
 										childRenderer.__setBlendMode(filter.__shaderBlendMode);
 										childRenderer.__setRenderTarget(bitmap2);
 										childRenderer.__renderFilterPass(bitmap, shader, filter.__smooth);

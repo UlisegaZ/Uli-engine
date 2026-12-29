@@ -310,6 +310,8 @@ class OnlineEmoteWheel extends FlxGroup
 	var titleSpr:FlxSprite;
 	var wheelSpr:FlxSprite;
 	var wheelBmp:BitmapData = null;
+	var _blurBackdrop:BitmapData = null;
+	var _blurSig:Int = 0;
 	var labelsGroup:FlxGroup;
 	var hubTagBg:FlxSprite;
 	var hubTagTxt:FlxText;
@@ -332,7 +334,7 @@ class OnlineEmoteWheel extends FlxGroup
 		_cx = Math.floor(FlxG.width * 0.5);
 		_cy = Math.floor(FlxG.height * 0.48);
 
-		dimBg = new FlxSprite(0, 0).makeGraphic(FlxG.width, FlxG.height, 0x44000000);
+		dimBg = new FlxSprite(0, 0).makeGraphic(FlxG.width, FlxG.height, 0x1E000000);
 		dimBg.scrollFactor.set();
 		dimBg.cameras = [cam];
 		add(dimBg);
@@ -394,6 +396,13 @@ class OnlineEmoteWheel extends FlxGroup
 		hintTxt.borderColor = 0xFF060810;
 		hintTxt.borderSize = 1.5;
 		add(hintTxt);
+	}
+
+	public function setBackdrop(bd:BitmapData)
+	{
+		_blurBackdrop = bd;
+		_blurSig++;
+		_drawnSig = '';
 	}
 
 	public function openForCharacter(ch:Character)
@@ -553,11 +562,9 @@ class OnlineEmoteWheel extends FlxGroup
 		g.endFill();
 	}
 
-	function drawWedge(g:openfl.display.Graphics, cx:Float, cy:Float, rIn:Float, rOut:Float, a0:Float, a1:Float, fillCol:Int, fillAlpha:Float, strokeW:Float, strokeCol:Int, strokeAlpha:Float = 0.85)
+	function traceWedgePath(g:openfl.display.Graphics, cx:Float, cy:Float, rIn:Float, rOut:Float, a0:Float, a1:Float)
 	{
 		var steps = 18;
-		g.lineStyle(strokeW, strokeCol, strokeAlpha, false, LineScaleMode.NORMAL, CapsStyle.ROUND, JointStyle.ROUND);
-		g.beginFill(fillCol, fillAlpha);
 		for (i in 0...steps + 1)
 		{
 			var a:Float = a0 + (a1 - a0) * (i / steps);
@@ -573,14 +580,50 @@ class OnlineEmoteWheel extends FlxGroup
 			j--;
 		}
 		g.lineTo(cx + Math.cos(a0) * rOut, cy + Math.sin(a0) * rOut);
+	}
+
+	function makeBackdropMatrix(drawX:Float, drawY:Float):openfl.geom.Matrix
+	{
+		var sx = _blurBackdrop.width / Math.max(1.0, FlxG.width);
+		var sy = _blurBackdrop.height / Math.max(1.0, FlxG.height);
+		var mat = new openfl.geom.Matrix();
+		mat.translate(-drawX * sx, -drawY * sy);
+		mat.scale(1.0 / sx, 1.0 / sy);
+		return mat;
+	}
+
+	function drawWedge(g:openfl.display.Graphics, cx:Float, cy:Float, rIn:Float, rOut:Float, a0:Float, a1:Float, fillCol:Int, fillAlpha:Float, strokeW:Float, strokeCol:Int, strokeAlpha:Float = 0.85, sheenAlpha:Float = 0.14)
+	{
+		var mid = CANVAS_SIZE * 0.5;
+		var hasBd = (_blurBackdrop != null && _blurBackdrop.width > 0 && _blurBackdrop.height > 0);
+		if (hasBd)
+		{
+			g.lineStyle(0, 0, 0);
+			g.beginBitmapFill(_blurBackdrop, makeBackdropMatrix(_cx - mid, _cy - mid), false, true);
+			traceWedgePath(g, cx, cy, rIn, rOut, a0, a1);
+			g.endFill();
+		}
+		g.lineStyle(0, 0, 0);
+		g.beginFill(fillCol, fillAlpha);
+		traceWedgePath(g, cx, cy, rIn, rOut, a0, a1);
 		g.endFill();
+		if (sheenAlpha > 0.005)
+		{
+			var gm = new openfl.geom.Matrix();
+			gm.createGradientBox(rOut * 2.0, rOut * 2.0, Math.PI * 0.5, cx - rOut, cy - rOut);
+			g.beginGradientFill(openfl.display.GradientType.LINEAR, [0xFFFFFF, 0xFFFFFF, 0x000000], [sheenAlpha, sheenAlpha * 0.14, 0.04], [0, 118, 255], gm);
+			traceWedgePath(g, cx, cy, rIn, rOut, a0, a1);
+			g.endFill();
+		}
+		g.lineStyle(strokeW, strokeCol, strokeAlpha, false, LineScaleMode.NORMAL, CapsStyle.ROUND, JointStyle.ROUND);
+		traceWedgePath(g, cx, cy, rIn, rOut, a0, a1);
 	}
 
 	function redrawWheel()
 	{
 		var slice = getPageSlice();
 		var count:Int = slice.length;
-		var sig = '$page|$count|$hoveredSlot|${emotes.length}';
+		var sig = '$page|$count|$hoveredSlot|${emotes.length}|$_blurSig';
 		if (sig == _drawnSig) return;
 		_drawnSig = sig;
 
@@ -594,10 +637,10 @@ class OnlineEmoteWheel extends FlxGroup
 		var g = shp.graphics;
 		var mid = CANVAS_SIZE * 0.5;
 
-		// translucent smoked-glass radial wheel (& see-through over live gameplay/lobby)
+		// Miuix frosted translucent glass radial wheel (sampled from cached stage blur when available)
 		if (count == 0)
 		{
-			drawWedge(g, mid, mid, INNER_R + 4, OUTER_R, 0, Math.PI * 2, 0x242424, 0.72, 1.4, 0xFFFFFF, 0.16);
+			drawWedge(g, mid, mid, INNER_R + 4, OUTER_R, 0, Math.PI * 2, 0x111827, 0.36, 1.2, 0xFFFFFF, 0.28, 0.12);
 		}
 		else
 		{
@@ -615,11 +658,11 @@ class OnlineEmoteWheel extends FlxGroup
 				var wx:Float = mid + Math.cos(aCenter) * push;
 				var wy:Float = mid + Math.sin(aCenter) * push;
 
-				var fillCol:Int = hasItem ? (isHov ? (OnlineUiKit.ACCENT_BLUE & 0xFFFFFF) : 0x242424) : 0x303030;
-				var fillAlp:Float = hasItem ? (isHov ? 0.85 : 0.72) : 0.36;
-				var borderCol:Int = isHov ? 0xFFFFFF : 0xFFFFFF;
-				var borderAlp:Float = isHov ? 0.65 : (hasItem ? 0.16 : 0.08);
-				drawWedge(g, wx, wy, INNER_R + 5, OUTER_R, a0, a1, fillCol, fillAlp, isHov ? 2.0 : 1.2, borderCol, borderAlp);
+				var fillCol:Int = hasItem ? (isHov ? (OnlineUiKit.ACCENT_BLUE & 0xFFFFFF) : 0x111827) : 0x111827;
+				var fillAlp:Float = hasItem ? (isHov ? 0.62 : 0.36) : 0.16;
+				var borderAlp:Float = isHov ? 0.78 : (hasItem ? 0.28 : 0.12);
+				var sheen:Float = isHov ? 0.20 : (hasItem ? 0.12 : 0.05);
+				drawWedge(g, wx, wy, INNER_R + 5, OUTER_R, a0, a1, fillCol, fillAlp, isHov ? 1.8 : 1.2, 0xFFFFFF, borderAlp, sheen);
 
 				if (hasItem)
 				{
@@ -628,30 +671,50 @@ class OnlineEmoteWheel extends FlxGroup
 					var sy:Float = _cy + (wy - mid) + Math.sin(aCenter) * labelR;
 					var lbl = MiuixUI.makeText(sx - 58, sy - 9, 116, slice[i].label, 13, 0xFFFFFFFF, true, CENTER, cam);
 					lbl.borderStyle = FlxTextBorderStyle.OUTLINE;
-					lbl.borderColor = 0x99000000;
-					lbl.borderSize = 1.4;
+					lbl.borderColor = 0xAA000000;
+					lbl.borderSize = 1.5;
 					labelsGroup.add(lbl);
 
 					var numR:Float = INNER_R + 22;
 					var nx:Float = _cx + (wx - mid) + Math.cos(aCenter) * numR;
 					var ny:Float = _cy + (wy - mid) + Math.sin(aCenter) * numR;
-					var nTxt = MiuixUI.makeText(nx - 10, ny - 7, 20, Std.string(i + 1), 10, isHov ? 0xFFFFFFFF : 0xFFB0B0B0, true, CENTER, cam);
+					var nTxt = MiuixUI.makeText(nx - 10, ny - 7, 20, Std.string(i + 1), 10, isHov ? 0xFFFFFFFF : 0xFFD0D8E8, true, CENTER, cam);
 					nTxt.borderStyle = FlxTextBorderStyle.OUTLINE;
-					nTxt.borderColor = 0x99000000;
-					nTxt.borderSize = 1.0;
+					nTxt.borderColor = 0xAA000000;
+					nTxt.borderSize = 1.1;
 					labelsGroup.add(nTxt);
 				}
 			}
 		}
 
-		// clean translucent neutral center hub
-		g.lineStyle(1.4, 0xFFFFFF, 0.22);
-		g.beginFill(0x242424, 0.86);
+		// frosted translucent Miuix center hub
+		if (_blurBackdrop != null && _blurBackdrop.width > 0 && _blurBackdrop.height > 0)
+		{
+			g.lineStyle(0, 0, 0);
+			g.beginBitmapFill(_blurBackdrop, makeBackdropMatrix(_cx - mid, _cy - mid), false, true);
+			g.drawCircle(mid, mid, INNER_R - 1);
+			g.endFill();
+		}
+		g.lineStyle(0, 0, 0);
+		g.beginFill(0x111827, 0.42);
 		g.drawCircle(mid, mid, INNER_R - 1);
 		g.endFill();
+		var hubGrad = new openfl.geom.Matrix();
+		hubGrad.createGradientBox(INNER_R * 2.0, INNER_R * 2.0, Math.PI * 0.5, mid - INNER_R, mid - INNER_R);
+		g.beginGradientFill(openfl.display.GradientType.LINEAR, [0xFFFFFF, 0xFFFFFF, 0x000000], [0.15, 0.02, 0.05], [0, 120, 255], hubGrad);
+		g.drawCircle(mid, mid, INNER_R - 1);
+		g.endFill();
+		g.lineStyle(1.3, 0xFFFFFF, 0.32);
+		g.drawCircle(mid, mid, INNER_R - 1);
 
 		if (wheelBmp == null || wheelBmp.width != CANVAS_SIZE || wheelBmp.height != CANVAS_SIZE)
 		{
+			var staleWheelGfx = FlxG.bitmap.get('__online_emote_wheel_live');
+			if (staleWheelGfx != null && staleWheelGfx.useCount <= 0)
+			{
+				staleWheelGfx.persist = false;
+				try { Paths.destroyGraphic(staleWheelGfx); } catch (_:Dynamic) {}
+			}
 			if (wheelBmp != null) try { wheelBmp.dispose(); } catch (_:Dynamic) {}
 			wheelBmp = new BitmapData(CANVAS_SIZE, CANVAS_SIZE, true, 0x00000000);
 			wheelBmp.draw(shp, null, null, null, null, true);
@@ -806,11 +869,28 @@ class OnlineEmoteWheel extends FlxGroup
 	override public function destroy()
 	{
 		if (activeInstance == this) activeInstance = null;
-		if (wheelBmp != null)
-		{
-			try { wheelBmp.dispose(); } catch (_:Dynamic) {}
-			wheelBmp = null;
-		}
+		_blurBackdrop = null;
+		var bmpToDispose = wheelBmp;
+		wheelBmp = null;
 		super.destroy();
+		var wheelGfx = FlxG.bitmap.get('__online_emote_wheel_live');
+		if (wheelGfx != null)
+		{
+			var sameBmp = (bmpToDispose != null && wheelGfx.bitmap == bmpToDispose);
+			if (wheelGfx.useCount <= 0)
+			{
+				wheelGfx.persist = false;
+				try { Paths.destroyGraphic(wheelGfx); } catch (_:Dynamic) {}
+				if (sameBmp) bmpToDispose = null;
+			}
+			else if (sameBmp)
+			{
+				bmpToDispose = null;
+			}
+		}
+		if (bmpToDispose != null)
+		{
+			try { bmpToDispose.dispose(); } catch (_:Dynamic) {}
+		}
 	}
 }

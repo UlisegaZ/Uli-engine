@@ -205,13 +205,25 @@ class CompetitiveClient
 			}
 
 			var token = getAuthToken();
+			var plat = #if android 'Android' #elseif windows 'Windows' #elseif linux 'Linux' #elseif mac 'macOS' #else 'Desktop' #end;
+			var ver = states.MainMenuState.ulisegasVersion;
+			var commitShort = (backend.UpdateChecker.BUILD_GIT_HASH != null && backend.UpdateChecker.BUILD_GIT_HASH.length >= 7)
+				? backend.UpdateChecker.BUILD_GIT_HASH.substr(0, 7).toLowerCase()
+				: '';
+			var srcHash = backend.UpdateChecker.ONLINE_INTEGRITY_HASH != null ? backend.UpdateChecker.ONLINE_INTEGRITY_HASH : '';
+			var clientSig = online.OnlineServerExt.computeClientSig(ver, commitShort, srcHash, plat);
 			var bodyBytes = bodyJson != null ? Bytes.ofString(bodyJson) : null;
 			var inm = (ifNoneMatch != null) ? ifNoneMatch.trim() : '';
 			var req = '$method ${parsed.path} HTTP/1.1\r\n'
 				+ 'Host: ${parsed.host}\r\n'
-				+ 'User-Agent: UliEngine/5.4\r\n'
+				+ 'User-Agent: UliEngine/$ver\r\n'
 				+ 'Accept: application/json\r\n'
 				+ 'Accept-Encoding: identity\r\n'
+				+ 'x-uli-version: $ver\r\n'
+				+ 'x-uli-platform: $plat\r\n'
+				+ (commitShort.length > 0 ? ('x-uli-commit: ' + commitShort + '\r\n') : '')
+				+ (srcHash.length > 0 ? ('x-uli-hash: ' + srcHash + '\r\n') : '')
+				+ (clientSig.length > 0 ? ('x-uli-sig: ' + clientSig + '\r\n') : '')
 				+ (inm.length > 0 ? ('If-None-Match: ' + inm + '\r\n') : '')
 				+ (token.length > 0 ? ('x-uli-token: ' + token + '\r\n') : '')
 				+ (bodyBytes != null ? ('Content-Type: application/json\r\nContent-Length: ${bodyBytes.length}\r\n') : '')

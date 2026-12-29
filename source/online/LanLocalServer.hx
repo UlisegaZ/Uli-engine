@@ -945,6 +945,21 @@ class LanLocalServer
 			case 'setVoiceConsent':
 				c.voiceEnabled = (msg.accepted == true);
 
+			case 'voiceSpeak':
+				var room = _rooms.get(c.roomId);
+				if (room != null && room.members.exists(c.id))
+				{
+					var rawLvl:Float = (msg.level != null) ? Std.parseFloat(Std.string(msg.level)) : 0.0;
+					var lvl:Float = (!Math.isNaN(rawLvl) && Math.isFinite(rawLvl) && rawLvl > 0.0) ? Math.min(1.0, Math.round(rawLvl * 100) / 100.0) : 0.0;
+					for (mid in room.members.keys())
+					{
+						if (mid == c.id) continue;
+						var peer = _clients.get(mid);
+						if (peer != null && !peer.closed && peer.upgraded)
+							sendJson(peer, {t: 'voiceSpeak', from: c.id, level: lvl});
+					}
+				}
+
 			case 'voiceOffer':
 				var room = _rooms.get(c.roomId);
 				if (room != null && room.members.exists(c.id) && Std.isOfType(msg.endpoints, Array))

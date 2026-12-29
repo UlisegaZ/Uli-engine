@@ -7,13 +7,10 @@ import backend.WidescreenUtil;
 import flixel.FlxCamera;
 import flixel.FlxG;
 import flixel.FlxSprite;
+import flixel.effects.FlxFlicker;
 import flixel.graphics.FlxGraphic;
-import flixel.graphics.frames.FlxBitmapFont;
-import flixel.group.FlxGroup.FlxTypedGroup;
-import flixel.group.FlxSpriteGroup.FlxTypedSpriteGroup;
-import flixel.math.FlxPoint;
+import flixel.math.FlxMath;
 import flixel.sound.FlxSound;
-import flixel.text.FlxBitmapText;
 import flixel.text.FlxText;
 import flixel.tweens.FlxEase;
 import flixel.tweens.FlxTween;
@@ -24,7 +21,10 @@ import objects.HealthIcon;
 import online.OnlineAvatarManager;
 import online.OnlineCharPreviewUtil;
 import online.OnlineManager;
+import online.OnlineUiKit;
 import openfl.display.BitmapData;
+import openfl.display.BlendMode;
+import openfl.display.GradientType;
 import openfl.display.Shape;
 import openfl.geom.Matrix;
 
@@ -35,10 +35,19 @@ private typedef ResultStageActor =
 	var playerIdx:Int;
 	var char:Character;
 	var grounded:OnlineCharPreviewUtil.GroundedCharResult;
+	var shadow:FlxSprite;
+	var anchorX:Float;
+	var anchorY:Float;
+	var shadowW:Float;
+	var shadowH:Float;
+	var footRisePx:Float;
+	var lastAnim:String;
 	var isWinner:Bool;
 	var defeated:Bool;
+	var isTie:Bool;
 	var rimShader:VSliceDropShadowShader;
-	var heyHoldTimer:Float;
+	var reacted:Bool;
+	var loopTarget:String;
 }
 
 private typedef ResultAvatarSlot =
@@ -52,40 +61,65 @@ private typedef ResultAvatarSlot =
 	var cy:Float;
 	var size:Int;
 	var borderCol:Int;
-	var borderW:Int;
 	var isPhoto:Bool;
 	var sprite:FlxSprite;
 }
 
-private typedef ResultStandingRowUI =
+private typedef ResultCardHit =
 {
 	var playerIdx:Int;
 	var hitX:Float;
 	var hitY:Float;
 	var hitW:Float;
 	var hitH:Float;
-	var selBg:FlxSprite;
+	var highlightSpr:FlxSprite;
 	var arrowTxt:FlxText;
 }
 
 class OnlineResultsState extends MusicBeatState
 {
-	static final RANK_COLORS:Array<Int> = [0xFFFFE044, 0xFF6EDEFF, 0xFFC98AE5, 0xFFB9BEC8];
+	static final RANK_COLORS:Array<Int> = [0xFFFFE044, 0xFF7BE3FF, 0xFFD08CFF, 0xFFB8C1D1];
+	static inline final RES_IMG_DIR:String = 'online/results/';
 
 	var _data:OnlineMatchResultsData;
+	var camStage:FlxCamera;
 	var camUI:FlxCamera;
 
 	var _stageChars:Array<Character> = [];
 	var _stageActors:Array<ResultStageActor> = [];
 	var _avatarSlots:Array<ResultAvatarSlot> = [];
-	var _standingRows:Array<ResultStandingRowUI> = [];
+	var _cardHits:Array<ResultCardHit> = [];
 	var _timers:Array<FlxTimer> = [];
 	var _ownedGraphics:Array<FlxGraphic> = [];
+	var _stageBlurBmp:BitmapData = null;
 
-	var _tallies:Array<OnlineTallyCounter> = [];
-	var _scoreDisplay:OnlineScoreDisplay = null;
-	var _inspectLbl:FlxText = null;
+	var _dimOverlay:FlxSprite = null;
+	var _spotlightCone:FlxSprite = null;
+	var _spotlightPool:FlxSprite = null;
+	var _calloutGroup:Array<FlxSprite> = [];
+	var _calloutBaseY:Float = 0;
+	var _spotMotes:Array<{spr:FlxSprite, baseX:Float, speedY:Float, phase:Float, ampX:Float, baseA:Float}> = [];
+	var _cardAnimGroups:Array<Array<{spr:FlxSprite, targetY:Float}>> = [];
+	var _rollingNums:Array<{scoreTxt:FlxText, accTxt:FlxText, targetScore:Int, targetAcc:Float, compact:Bool}> = [];
+	var _rollProgress:Float = 0.0;
+	var _rollActive:Bool = false;
+	var _revealDone:Bool = false;
+	var _backGroup:Array<FlxSprite> = [];
+	var _backHitX:Float = 0;
+	var _backHitY:Float = 0;
+	var _backHitW:Float = 0;
+	var _backHitH:Float = 0;
+	var _backBtnSpr:FlxSprite = null;
+	var _judgeSpr:FlxSprite = null;
+	var _judgeTargetX:Float = 0;
+	var _judgeTargetY:Float = 0;
+	var _judgeTargetScale:Float = 0.65;
+
+	var _rankBadgeTxt:FlxText = null;
 	var _rankFpTxt:FlxText = null;
+	var _inspectTitleTxt:FlxText = null;
+	var _inspectStatsTxt:FlxText = null;
+	var _inspectJudgesTxt:FlxText = null;
 	var _gainToast:online.competitive.FreeplayGainToast = null;
 	var _lastRankRev:Int = -1;
 	var _rankPopupDone:Bool = false;
@@ -93,12 +127,20 @@ class OnlineResultsState extends MusicBeatState
 
 	var _resultsIntroMusic:FlxSound = null;
 	var _resultsMusic:FlxSound = null;
+	var _musicOutcome:String = 'complete';
+	var _musicPerfect:Bool = false;
+	var _musicStarted:Bool = false;
 
 	var _lastAvatarVer:Int = -1;
 	var _openTime:Float = 0;
 	var _beatAccum:Float = 0;
 	var _beatCount:Int = 0;
+	var _disableInput:Bool = true;
 	var _exiting:Bool = false;
+	var _camPanOriginX:Float = 0;
+	var _camPanOriginY:Float = 0;
+	var _spotlightX:Float = 0;
+	var _hasSpotlight:Bool = false;
 
 	public function new(?data:OnlineMatchResultsData)
 	{
@@ -115,8 +157,8 @@ class OnlineResultsState extends MusicBeatState
 
 	static function rankColor(idx:Int):Int
 	{
-		if (idx < 0) return 0xFFB9BEC8;
-		return idx < RANK_COLORS.length ? RANK_COLORS[idx] : 0xFFB9BEC8;
+		if (idx < 0) return 0xFFB8C1D1;
+		return idx < RANK_COLORS.length ? RANK_COLORS[idx] : 0xFFB8C1D1;
 	}
 
 	static function formatNumber(n:Int):String
@@ -149,10 +191,10 @@ class OnlineResultsState extends MusicBeatState
 		return '$whole.$tenths%';
 	}
 
-	function makeVcrText(x:Float, y:Float, fieldW:Float, text:String, size:Int, color:Int, align:FlxTextAlign = LEFT, borderSize:Float = 2.5):FlxText
+	function makeText(x:Float, y:Float, fieldW:Float, text:String, size:Int, color:Int, align:FlxTextAlign = LEFT, borderSize:Float = 2.0, ?fontName:String = 'vcr.ttf'):FlxText
 	{
 		var t = new FlxText(x, y, fieldW, text, size);
-		t.setFormat(Paths.font('vcr.ttf'), size, color, align, FlxTextBorderStyle.OUTLINE, 0xFF000000);
+		t.setFormat(Paths.font(fontName), size, color, align, FlxTextBorderStyle.OUTLINE, 0xFF0B0610);
 		t.borderSize = borderSize;
 		t.antialiasing = ClientPrefs.data.antialiasing;
 		t.scrollFactor.set();
@@ -172,9 +214,24 @@ class OnlineResultsState extends MusicBeatState
 		return g;
 	}
 
+	function makeGlassCardSprite(x:Float, y:Float, w:Int, h:Int, radius:Float, tintCol:Int, borderCol:Int, borderW:Float = 1.4, sheenAlpha:Float = 0.16, keyTag:String = 'card'):FlxSprite
+	{
+		var bmp = OnlineUiKit.buildFrostedCardBitmap(
+			_stageBlurBmp,
+			x, y, w, h, radius,
+			tintCol, borderCol, borderW, sheenAlpha, 1.0
+		);
+		var g = makeOwnedGraphic(bmp, 'uli_res_glass_${keyTag}_${w}x${h}');
+		var spr = new FlxSprite(Math.round(x), Math.round(y)).loadGraphic(g);
+		spr.antialiasing = true;
+		spr.scrollFactor.set();
+		spr.cameras = [camUI];
+		return spr;
+	}
+
 	function makeProfilePhotoSprite(cx:Float, cy:Float, size:Int, photoBmp:BitmapData, cacheTag:String, accentCol:Int):FlxSprite
 	{
-		return OnlineAvatarManager.makeSquirclePhotoSprite(cx, cy, size, photoBmp, 'res_' + cacheTag, accentCol, 0xFF0E1220, camUI);
+		return OnlineAvatarManager.makeSquirclePhotoSprite(cx, cy, size, photoBmp, 'res_' + cacheTag, accentCol, 0xFF140B18, camUI);
 	}
 
 	function resolvePlayerAvatarMeta(r:OnlineResultRow):{username:String, hash:String}
@@ -216,129 +273,206 @@ class OnlineResultsState extends MusicBeatState
 		return null;
 	}
 
-	static function sanitizeTardlingTitle(raw:String):String
-	{
-		var allowed = "AaBbCcDdEeFfGgHhiIJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz:1234567890().- ";
-		var src = (raw != null && raw.trim().length > 0) ? raw.trim() : 'Online Match';
-		var out = new StringBuf();
-		for (i in 0...src.length)
-		{
-			var ch = src.charAt(i);
-			if (allowed.indexOf(ch) >= 0) out.add(ch);
-			else if (ch == '_' || ch == '/') out.add(' ');
-		}
-		var res = out.toString().trim();
-		if (res.length > 22) res = res.substr(0, 22).trim();
-		return res.length > 0 ? res : 'Online Match';
-	}
-
-	function buildPhillyErectBackdrop()
+	function buildPsychOnlineStage(floorY:Float)
 	{
 		var prevBypass = Paths.bypassMods;
 		Paths.bypassMods = true;
-		var loadedAny = false;
-		var cover = Math.max(1.0, Math.max(FlxG.width / 1280.0, FlxG.height / 720.0));
-		var extraX = (FlxG.width - 1280.0 * cover) * 0.5;
 
-		// pan philly erect slightly right so the real blue rooftop spotlight pool sits squarely under the right-side characters
-		var layers:Array<{img:String, xOff:Float, yOff:Float, sc:Float}> = [
-			{img: 'philly/erect/sky', xOff: -10.0, yOff: -25.0, sc: 0.88},
-			{img: 'philly/erect/city', xOff: -80.0, yOff: 20.0, sc: 0.80},
-			{img: 'philly/erect/behindTrain', xOff: 0.0, yOff: 55.0, sc: 0.78},
-			{img: 'philly/erect/street', xOff: 0.0, yOff: 62.0, sc: 0.78}
-		];
+		var w = FlxG.width * 1.0;
+		var h = FlxG.height * 1.0;
+		var midX = w * 0.5;
 
-		for (lr in layers)
+		// 1. Dark plum back wall behind curtains spanning wide enough for 20:9 + mouse parallax
+		var wall = new FlxSprite(-360, -240).makeGraphic(Std.int(w + 720), Std.int(h + 480), 0xFF1A0D18);
+		wall.scrollFactor.set(0, 0);
+		wall.cameras = [camStage];
+		add(wall);
+
+		// 2. Stage floor shifted up so the glowing footlight seam sits behind every character's soles
+		var floorGfx = Paths.image(RES_IMG_DIR + 'stageFloor');
+		var fScale = 1.0;
+		var woodEdgeY = floorY - 52.0;
+		if (floorGfx != null)
 		{
-			var gfx:FlxGraphic = null;
-			try
-			{
-				gfx = Paths.image(lr.img, 'week3');
-			}
-			catch (_:Dynamic) {}
-			if (gfx == null) continue;
-			loadedAny = true;
-
-			var spr = new FlxSprite(0, 0).loadGraphic(gfx);
-			spr.antialiasing = ClientPrefs.data.antialiasing;
-			spr.origin.set(0, 0);
-			var sc:Float = lr.sc * cover;
-			spr.scale.set(sc, sc);
-			spr.x = Math.round(lr.xOff * cover + extraX);
-			spr.y = Math.round(lr.yOff * cover);
-			spr.scrollFactor.set();
-			spr.cameras = [camUI];
-			add(spr);
+			var stageFloor = new FlxSprite().loadGraphic(floorGfx);
+			stageFloor.antialiasing = ClientPrefs.data.antialiasing;
+			fScale = Math.max(1.02, (w * 2.35) / Math.max(1.0, stageFloor.frameWidth));
+			stageFloor.scale.set(fScale, fScale);
+			stageFloor.updateHitbox();
+			stageFloor.x = midX - stageFloor.width * 0.5;
+			stageFloor.y = floorY - Math.round(74.0 * fScale);
+			woodEdgeY = stageFloor.y + 40.0 * fScale;
+			stageFloor.scrollFactor.set(1.0, 1.0);
+			stageFloor.cameras = [camStage];
+			add(stageFloor);
 		}
+
+		// 3. Red velvet curtains anchored cleanly behind the back edge of the wooden floor
+		var curGfx = Paths.image(RES_IMG_DIR + 'curtains');
+		if (curGfx != null)
+		{
+			var curtains = new FlxSprite().loadGraphic(curGfx);
+			curtains.antialiasing = ClientPrefs.data.antialiasing;
+			var cScale = Math.max(1.05, (w * 2.05) / Math.max(1.0, curtains.frameWidth));
+			var cHeightNeed = (woodEdgeY + 26.0) / Math.max(1.0, curtains.frameHeight);
+			if (cHeightNeed > cScale) cScale = cHeightNeed;
+			curtains.scale.set(cScale, cScale);
+			curtains.updateHitbox();
+			curtains.x = midX - curtains.width * 0.5;
+			curtains.y = (woodEdgeY + 8.0) - curtains.height;
+			curtains.scrollFactor.set(0.95, 0.85);
+			curtains.cameras = [camStage];
+			add(curtains);
+		}
+
+		// 4. Overhead lighting truss & cables (Psych Online scrollFactor 0.55, 0.7)
+		var lightGfx = Paths.image(RES_IMG_DIR + 'lights');
+		if (lightGfx != null)
+		{
+			var lights = new FlxSprite().loadGraphic(lightGfx);
+			lights.antialiasing = ClientPrefs.data.antialiasing;
+			var lScale = Math.max(0.82, (w * 1.18) / Math.max(1.0, lights.frameWidth));
+			lights.scale.set(lScale, lScale);
+			lights.updateHitbox();
+			lights.x = midX - lights.width * 0.5;
+			lights.y = -28;
+			lights.angle = 1.0;
+			lights.scrollFactor.set(0.55, 0.7);
+			lights.cameras = [camStage];
+			add(lights);
+		}
+
+		Paths.bypassMods = prevBypass;
+	}
+
+	function buildSpotlight(targetX:Float, floorY:Float, tintColor:Int)
+	{
+		_spotlightX = targetX;
+		_hasSpotlight = true;
+
+		var prevBypass = Paths.bypassMods;
+		Paths.bypassMods = true;
+		var spGfx:FlxGraphic = null;
+		try { spGfx = Paths.image('erect/brightLightSmall', 'week1'); } catch (_:Dynamic) {}
 		Paths.bypassMods = prevBypass;
 
-		if (!loadedAny)
+		if (spGfx != null)
 		{
-			var fallback:FlxSprite = null;
-			try
-			{
-				var g = Paths.image('online/results_stage_bg');
-				if (g != null) fallback = new FlxSprite().loadGraphic(g);
-			}
-			catch (_:Dynamic) {}
-			if (fallback == null)
-			{
-				fallback = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, 0xFF0E0C1C);
-			}
-			else
-			{
-				fallback.antialiasing = true;
-				WidescreenUtil.fitCoverBackground(fallback);
-			}
-			fallback.scrollFactor.set();
-			fallback.cameras = [camUI];
-			add(fallback);
+			_spotlightCone = new FlxSprite(0, -10).loadGraphic(spGfx);
+			var spW = Math.max(480.0, spGfx.width * 0.92);
+			_spotlightCone.setGraphicSize(Std.int(spW));
+			_spotlightCone.updateHitbox();
+			_spotlightCone.x = targetX - _spotlightCone.width * 0.5;
+			_spotlightCone.y = Math.min(80.0, floorY - _spotlightCone.height + 70.0);
+			_spotlightCone.color = tintColor;
+			_spotlightCone.blend = BlendMode.ADD;
+			_spotlightCone.antialiasing = true;
+			_spotlightCone.scrollFactor.set(0.95, 0.9);
+			_spotlightCone.alpha = 0.0;
+			_spotlightCone.cameras = [camStage];
+			add(_spotlightCone);
+		}
+
+		// Warm floor pool glow directly beneath the spotlighted character
+		var poolW = 380;
+		var poolH = 74;
+		var pBmp = new BitmapData(poolW, poolH, true, 0x00000000);
+		var pSh = new Shape();
+		var pg = pSh.graphics;
+		var pm = new Matrix();
+		pm.createGradientBox(poolW, poolH, 0, 0, 0);
+		pg.beginGradientFill(
+			GradientType.RADIAL,
+			[0xFFFFFFFF, tintColor & 0xFFFFFF, tintColor & 0xFFFFFF],
+			[0.42, 0.18, 0.0],
+			[0, 145, 255],
+			pm
+		);
+		pg.drawEllipse(0, 0, poolW, poolH);
+		pg.endFill();
+		pBmp.draw(pSh, null, null, null, null, true);
+
+		var poolGfx = makeOwnedGraphic(pBmp, 'uli_res_spot_pool');
+		_spotlightPool = new FlxSprite(Math.round(targetX - poolW * 0.5), Math.round(floorY - poolH * 0.52)).loadGraphic(poolGfx);
+		_spotlightPool.blend = BlendMode.ADD;
+		_spotlightPool.antialiasing = true;
+		_spotlightPool.scrollFactor.set(1.0, 1.0);
+		_spotlightPool.alpha = 0.0;
+		_spotlightPool.cameras = [camStage];
+		add(_spotlightPool);
+
+		// Subtle floating golden motes rising through the spotlight beam
+		var moteBmp = new BitmapData(10, 10, true, 0x00000000);
+		var mSh = new Shape();
+		var mm = new Matrix();
+		mm.createGradientBox(10, 10, 0, 0, 0);
+		mSh.graphics.beginGradientFill(GradientType.RADIAL, [0xFFFFFFFF, tintColor & 0xFFFFFF], [0.9, 0.0], [0, 255], mm);
+		mSh.graphics.drawCircle(5, 5, 5);
+		mSh.graphics.endFill();
+		moteBmp.draw(mSh, null, null, null, null, true);
+		var moteGfx = makeOwnedGraphic(moteBmp, 'uli_res_mote');
+		for (i in 0...14)
+		{
+			var bx = targetX + FlxG.random.float(-135, 135);
+			var by = FlxG.random.float(60, floorY - 18);
+			var sc = FlxG.random.float(0.35, 1.05);
+			var ms = new FlxSprite(bx, by).loadGraphic(moteGfx);
+			ms.scale.set(sc, sc);
+			ms.blend = BlendMode.ADD;
+			ms.scrollFactor.set(0.92, 0.85);
+			ms.alpha = 0.0;
+			ms.cameras = [camStage];
+			add(ms);
+			_spotMotes.push({
+				spr: ms,
+				baseX: bx,
+				speedY: FlxG.random.float(14, 30),
+				phase: FlxG.random.float(0, Math.PI * 2),
+				ampX: FlxG.random.float(8, 20),
+				baseA: FlxG.random.float(0.24, 0.62)
+			});
 		}
 	}
 
-	function buildLeftFadeOverlay():FlxSprite
+	function triggerSpotlightFlicker()
 	{
-		var fadeW = 560;
-		var bmp = new BitmapData(fadeW, 1, true, 0x00000000);
-		for (x in 0...fadeW)
-		{
-			var t:Float = x <= 390 ? 0.0 : (x - 390.0) / 170.0;
-			var a = Std.int(Math.round(195.0 * (1.0 - Math.max(0.0, Math.min(1.0, t)))));
-			bmp.setPixel32(x, 0, (a << 24) | 0x080610);
-		}
-		var g = makeOwnedGraphic(bmp, 'uli_res_leftfade');
-		var spr = new FlxSprite(0, 0).loadGraphic(g);
-		spr.origin.set(0, 0);
-		spr.scale.set(1.0, FlxG.height);
-		spr.scrollFactor.set();
-		spr.cameras = [camUI];
-		return spr;
+		if (_exiting || !_hasSpotlight || !ClientPrefs.data.flashing) return;
+		if (_spotlightCone != null && _spotlightCone.exists)
+			FlxFlicker.flicker(_spotlightCone, 0.22, 0.055, true);
+		scheduleTimer(FlxG.random.float(3.5, 9.0), function(_) {
+			if (!_exiting) triggerSpotlightFlicker();
+		});
 	}
 
-	function makeGroundShadow(cx:Float, footY:Float, targetH:Float):FlxSprite
+	function makeGroundShadow(cx:Float, footY:Float, charW:Float, charH:Float, isFloatingSeat:Bool = false, ?riseOverride:Float = -1.0):FlxSprite
 	{
-		var sw = Std.int(Math.max(60, Math.round(targetH * 0.68)));
-		var shH = 22;
+		// Soft radial contact shadow tucked cleanly up under skewed shoes so heels never float above the oval
+		var sw = Std.int(Math.max(52, Math.round(charW * 0.88)));
+		var shH = Std.int(Math.max(18, Math.round(charH * 0.14)));
 		var bmp = new BitmapData(sw, shH, true, 0x00000000);
 		var sh = new Shape();
-		sh.graphics.beginFill(0x000000, 0.58);
-		sh.graphics.drawEllipse(1, 1, sw - 2, shH - 2);
-		sh.graphics.endFill();
-		var inW = sw * 0.72;
-		var inH = shH * 0.48;
-		sh.graphics.beginFill(0x000000, 0.80);
-		sh.graphics.drawEllipse((sw - inW) * 0.5, (shH - inH) * 0.5, inW, inH);
+		var mat = new Matrix();
+		mat.createGradientBox(sw, shH, 0, 0, 0);
+		sh.graphics.beginGradientFill(
+			GradientType.RADIAL,
+			[0x0C0308, 0x14050C, 0x14050C],
+			[0.78, 0.44, 0.0],
+			[0, 148, 255],
+			mat
+		);
+		sh.graphics.drawEllipse(0, 0, sw, shH);
 		sh.graphics.endFill();
 		bmp.draw(sh, null, null, null, null, true);
-		var g = makeOwnedGraphic(bmp, 'uli_res_sh_${sw}_${Std.int(cx)}');
-		var spr = new FlxSprite(Math.round(cx - sw * 0.5), Math.round(footY - shH * 0.52)).loadGraphic(g);
+		var risePx:Float = (riseOverride >= 0.0) ? riseOverride : (isFloatingSeat ? Math.max(6.0, charH * 0.032) : Math.max(8.0, charH * 0.068));
+		var g = makeOwnedGraphic(bmp, 'uli_res_sh_${sw}x${shH}_${Std.int(cx)}');
+		var spr = new FlxSprite(Math.round(cx - sw * 0.5), Math.round((footY - risePx) - shH * 0.5)).loadGraphic(g);
 		spr.antialiasing = true;
-		spr.scrollFactor.set();
-		spr.cameras = [camUI];
+		spr.scrollFactor.set(1.0, 1.0);
+		spr.cameras = [camStage];
 		return spr;
 	}
 
-	function spawnStageCharacter(playerIdx:Int, skinName:String, dataIsBf:Bool, faceIsBf:Bool, centerX:Float, floorY:Float, maxW:Float, maxH:Float, isWinner:Bool, isDefeated:Bool):ResultStageActor
+	function spawnStageCharacter(playerIdx:Int, skinName:String, dataIsBf:Bool, faceIsBf:Bool, centerX:Float, floorY:Float, maxW:Float, maxH:Float, isWinner:Bool, isDefeated:Bool, isTie:Bool):ResultStageActor
 	{
 		var targetChar:String = (skinName != null && skinName.trim().length > 0) ? skinName.trim() : '';
 		if (targetChar.length == 0)
@@ -397,11 +531,10 @@ class OnlineResultsState extends MusicBeatState
 			return null;
 		}
 
-		ch.scrollFactor.set();
-		ch.cameras = [camUI];
-		// always start in normal idle animation
+		ch.scrollFactor.set(1.0, 1.0);
+		ch.cameras = [camStage];
 		ch.dance();
-		var fitH:Float = isDefeated ? maxH * 0.94 : maxH;
+		var fitH:Float = isDefeated ? maxH * 0.92 : maxH;
 		var grounded = OnlineCharPreviewUtil.positionGrounded(ch, centerX, floorY, maxW, fitH, false);
 
 		var rim:VSliceDropShadowShader = null;
@@ -410,21 +543,28 @@ class OnlineResultsState extends MusicBeatState
 			try
 			{
 				rim = new VSliceDropShadowShader();
-				rim.angle = faceIsBf ? 115 : 65;
+				rim.angle = faceIsBf ? 110 : 70;
 				rim.threshold = 0.14;
 				if (isDefeated)
 				{
-					rim.color = 0xFF3A4466;
-					rim.distance = 9;
-					rim.strength = 0.32;
-					rim.setAdjustColor(-36, -16, 4, -65);
+					rim.color = 0xFF423656;
+					rim.distance = 8;
+					rim.strength = 0.30;
+					rim.setAdjustColor(-34, -18, 6, -55);
+				}
+				else if (isWinner)
+				{
+					rim.color = 0xFFFFE57A;
+					rim.distance = 13;
+					rim.strength = 0.88;
+					rim.setAdjustColor(6, -6, 12, 4);
 				}
 				else
 				{
-					rim.color = isWinner ? ((playerIdx == 0) ? 0xFFFFE268 : 0xFF6EDEFF) : 0xFF3E6EFF;
-					rim.distance = 13;
-					rim.strength = isWinner ? 0.85 : 0.58;
-					rim.setAdjustColor(-10, -18, 8, -6);
+					rim.color = 0xFFE9A080;
+					rim.distance = 10;
+					rim.strength = 0.52;
+					rim.setAdjustColor(-6, -12, 6, -8);
 				}
 				rim.attachedSprite = ch;
 				if (ch.frame != null) rim.updateFrameInfo(ch.frame);
@@ -437,24 +577,150 @@ class OnlineResultsState extends MusicBeatState
 		}
 		else
 		{
-			ch.color = isDefeated ? 0xFF7B849E : 0xFFC8D6F5;
-			if (isDefeated) ch.alpha = 0.94;
+			ch.color = isDefeated ? 0xFF8C7E98 : (isWinner ? 0xFFFFF4DC : 0xFFEEDBD0);
+			if (isDefeated) ch.alpha = 0.92;
 		}
 
-		add(makeGroundShadow(centerX, floorY, fitH));
+		// grounded.bounds is already in final scaled screen pixels — do NOT multiply by ch.scale again
+		var b = (grounded != null) ? grounded.bounds : null;
+		var drawnW:Float = (b != null && b.width > 10) ? b.width : Math.max(48.0, ch.width);
+		var drawnH:Float = (b != null && b.height > 10) ? b.height : fitH;
+		var footW:Float = (b != null && b.footWidth > 10) ? b.footWidth : drawnW;
+		var shadowSpanW:Float = Math.min(maxW, Math.max(footW * 1.18, drawnW * 0.72));
+		var shadowSpanH:Float = Math.min(fitH, drawnH);
+		var footCX:Float = (b != null) ? (ch.x + b.footCenterX) : centerX;
+		var footLift:Float = (b != null) ? Math.max(0.0, b.bottom - b.footContactY) : 0.0;
+		var isSeatChar:Bool = (targetChar.toLowerCase().indexOf('gf') >= 0);
+		var risePx:Float = isSeatChar
+			? Math.max(6.0, shadowSpanH * 0.032)
+			: Math.max(8.0, Math.min(shadowSpanH * 0.095, shadowSpanH * 0.048 + footLift * 0.65));
+		var shSpr = makeGroundShadow(footCX, floorY, shadowSpanW, shadowSpanH, isSeatChar, risePx);
+		add(shSpr);
+		var initAnim:String = ch.getAnimationName() != null ? ch.getAnimationName() : '';
 		var actor:ResultStageActor = {
 			playerIdx: playerIdx,
 			char: ch,
 			grounded: grounded,
+			shadow: shSpr,
+			anchorX: centerX,
+			anchorY: floorY,
+			shadowW: shSpr.width,
+			shadowH: shSpr.height,
+			footRisePx: risePx,
+			lastAnim: initAnim,
 			isWinner: isWinner,
 			defeated: isDefeated,
+			isTie: isTie,
 			rimShader: rim,
-			heyHoldTimer: 0
+			reacted: false,
+			loopTarget: ''
 		};
 		_stageChars.push(ch);
 		_stageActors.push(actor);
 		add(ch);
 		return actor;
+	}
+
+	function syncActorGrounding(act:ResultStageActor, forceReground:Bool = false)
+	{
+		if (act == null || act.char == null || !act.char.exists) return;
+		var ch = act.char;
+		var g = act.grounded;
+		var curAnim:String = ch.getAnimationName() != null ? ch.getAnimationName() : '';
+		var animChanged:Bool = forceReground || (curAnim != act.lastAnim);
+
+		if (g != null && !ch.isVSliceChar && !ch.isAnimateAtlas)
+		{
+			var sx = Math.abs(ch.scale.x);
+			var sy = Math.abs(ch.scale.y);
+			if (Math.abs(sx - 1.0) > 0.002 || Math.abs(sy - 1.0) > 0.002 || Math.abs(g.heightScale - 1.0) > 0.002)
+			{
+				var da = curAnim.length > 0 ? ch.animOffsets.get(curAnim) : null;
+				var ax:Float = da != null ? da[0] : g.idleRawX;
+				var ay:Float = da != null ? da[1] : g.idleRawY;
+				ch.offset.set(
+					g.baseOffX + (ax - g.idleRawX) * sx,
+					g.baseOffY + (ay - g.idleRawY) * sy
+				);
+			}
+		}
+		else if (animChanged && ch.isVSliceChar && ch.isAnimateAtlas)
+		{
+			ch.applyVSliceCurrentOffset();
+		}
+
+		if (animChanged)
+		{
+			act.lastAnim = curAnim;
+			var b = OnlineCharPreviewUtil.measureVisualBounds(ch);
+			if (b != null && b.height > 10)
+			{
+				ch.y = Math.round(act.anchorY - b.bottom);
+				if (act.shadow != null && act.shadow.exists)
+				{
+					var fcx:Float = ch.x + b.footCenterX;
+					act.shadow.x = Math.round(fcx - act.shadowW * 0.5);
+					act.shadow.y = Math.round((act.anchorY - act.footRisePx) - act.shadowH * 0.5);
+				}
+			}
+		}
+	}
+
+	function triggerCharacterReaction(act:ResultStageActor)
+	{
+		if (act == null || act.char == null || !act.char.exists) return;
+		var ch = act.char;
+		act.reacted = true;
+		var play:String = null;
+		var loop:String = '';
+
+		if (act.isTie)
+		{
+			if (ch.hasAnimation('tie'))
+			{
+				play = 'tie';
+				if (ch.hasAnimation('tieLoop')) loop = 'tieLoop';
+			}
+			else if (ch.hasAnimation('hurt'))
+			{
+				play = 'hurt';
+			}
+		}
+		else if (act.isWinner)
+		{
+			if (ch.hasAnimation('win'))
+			{
+				play = 'win';
+				if (ch.hasAnimation('winLoop')) loop = 'winLoop';
+			}
+			else if (ch.hasAnimation('hey'))
+			{
+				play = 'hey';
+			}
+		}
+		else if (act.defeated)
+		{
+			if (ch.hasAnimation('lose'))
+			{
+				play = 'lose';
+				if (ch.hasAnimation('loseLoop')) loop = 'loseLoop';
+			}
+			else if (ch.hasAnimation('hurt'))
+			{
+				play = 'hurt';
+			}
+		}
+
+		if (play != null)
+		{
+			act.loopTarget = loop;
+			try { ch.playAnim(play, true); } catch (_:Dynamic) {}
+			syncActorGrounding(act, true);
+		}
+		else
+		{
+			act.reacted = false;
+		}
 	}
 
 	function spawnAvatarIcon(skinName:String, isBf:Bool, cx:Float, cy:Float, boxSize:Int):HealthIcon
@@ -545,7 +811,7 @@ class OnlineResultsState extends MusicBeatState
 				ic = new HealthIcon(iconKey, isBf);
 			}
 			var maxDim = Math.max(1.0, Math.max(ic.frameWidth, ic.frameHeight));
-			var sc = Math.min(0.46, (boxSize + 4.0) / maxDim);
+			var sc = Math.min(0.42, (boxSize + 4.0) / maxDim);
 			ic.autoAdjustOffset = false;
 			ic.scale.set(sc, sc);
 			ic.updateHitbox();
@@ -563,7 +829,7 @@ class OnlineResultsState extends MusicBeatState
 		return ic;
 	}
 
-	function spawnPlayerAvatarSlot(r:OnlineResultRow, cx:Float, cy:Float, size:Int, borderCol:Int, borderW:Int)
+	function spawnPlayerAvatarSlot(r:OnlineResultRow, cx:Float, cy:Float, size:Int, borderCol:Int)
 	{
 		var meta = resolvePlayerAvatarMeta(r);
 		var photoBmp = fetchPlayerPhotoBitmap(r.id, meta.username, meta.hash);
@@ -592,7 +858,6 @@ class OnlineResultsState extends MusicBeatState
 			cy: cy,
 			size: size,
 			borderCol: borderCol,
-			borderW: borderW,
 			isPhoto: isPhoto,
 			sprite: spr
 		});
@@ -622,47 +887,48 @@ class OnlineResultsState extends MusicBeatState
 
 	function startResultsMusic(outcome:String, isPerfectWin:Bool)
 	{
+		if (_musicStarted) return;
+		_musicStarted = true;
+
 		var prevBypass = Paths.bypassMods;
 		Paths.bypassMods = true;
-		var folder:String = switch (outcome)
-		{
-			case 'win': isPerfectWin ? 'resultsPERFECT' : 'resultsEXCELLENT';
-			case 'loss': 'resultsSHIT';
-			default: 'resultsNORMAL';
-		};
-		var introKey = '$folder/$folder-intro';
-		var loopKey = '$folder/$folder';
+		var pauseKey:String = (ClientPrefs.data != null && ClientPrefs.data.pauseMusic != null && ClientPrefs.data.pauseMusic.trim().length > 0)
+			? Paths.formatToSongPath(ClientPrefs.data.pauseMusic)
+			: 'tea-time';
 		var started = false;
 		try
 		{
-			var loopSnd = Paths.music(loopKey);
-			var hasIntro:Bool = Paths.fileExists('music/$introKey.${Paths.SOUND_EXT}', SOUND);
+			// Match Psych Online default results soundtrack: title intro fading into pause music loop
+			var loopSnd = Paths.music(pauseKey);
+			if (loopSnd == null && pauseKey != 'tea-time') loopSnd = Paths.music('tea-time');
 			if (loopSnd != null)
 			{
 				_resultsMusic = new FlxSound().loadEmbedded(loopSnd, true, false);
-				_resultsMusic.volume = 0.65;
+				_resultsMusic.volume = 0.0;
 				FlxG.sound.list.add(_resultsMusic);
+			}
 
-				if (hasIntro)
-				{
-					var introSnd = Paths.music(introKey);
-					if (introSnd != null)
+			var titleSnd = Paths.music('title');
+			if (titleSnd != null)
+			{
+				_resultsIntroMusic = new FlxSound().loadEmbedded(titleSnd, false, false, function() {
+					if (!_exiting && _resultsMusic != null)
 					{
-						_resultsIntroMusic = new FlxSound().loadEmbedded(introSnd, false, false, function() {
-							if (!_exiting && _resultsMusic != null)
-								_resultsMusic.play();
-						});
-						_resultsIntroMusic.volume = 0.65;
-						FlxG.sound.list.add(_resultsIntroMusic);
-						_resultsIntroMusic.play();
-						started = true;
+						_resultsMusic.play();
+						_resultsMusic.fadeIn(5.0, 0.0, 0.70);
 					}
-				}
-				if (!started)
-				{
-					_resultsMusic.play();
-					started = true;
-				}
+				});
+				_resultsIntroMusic.volume = 0.0;
+				FlxG.sound.list.add(_resultsIntroMusic);
+				_resultsIntroMusic.play();
+				_resultsIntroMusic.fadeIn(5.0, 0.0, 0.70);
+				started = true;
+			}
+			else if (_resultsMusic != null)
+			{
+				_resultsMusic.play();
+				_resultsMusic.fadeIn(5.0, 0.0, 0.70);
+				started = true;
 			}
 		}
 		catch (_:Dynamic) {}
@@ -671,14 +937,17 @@ class OnlineResultsState extends MusicBeatState
 			try
 			{
 				if (FlxG.sound.music == null || !FlxG.sound.music.playing)
-					FlxG.sound.playMusic(Paths.music('freakyMenu'), 0.65);
+				{
+					FlxG.sound.playMusic(Paths.music('freakyMenu'), 0.0);
+					FlxG.sound.music.fadeIn(5.0, 0.0, 0.70);
+				}
 			}
 			catch (_:Dynamic) {}
 		}
 		Paths.bypassMods = prevBypass;
 	}
 
-	function selectInspectedPlayer(idx:Int, animate:Bool = true)
+	function selectInspectedPlayer(idx:Int)
 	{
 		var results = (_data != null && _data.results != null) ? _data.results : [];
 		if (results.length == 0) return;
@@ -686,54 +955,329 @@ class OnlineResultsState extends MusicBeatState
 		if (idx >= results.length) idx = 0;
 		_selectedIdx = idx;
 
-		var r = results[idx];
-		var totalNotes:Int = r.sicks + r.goods + r.bads + r.shits + r.misses;
-		var vals:Array<Int> = [totalNotes, r.maxCombo, r.sicks, r.goods, r.bads, r.shits, r.misses];
-
-		for (i in 0..._tallies.length)
+		for (hit in _cardHits)
 		{
-			var counter = _tallies[i];
-			if (counter == null) continue;
-			var target:Int = i < vals.length ? vals[i] : 0;
-			counter.neededNumber = target;
-			FlxTween.cancelTweensOf(counter);
-			if (animate)
-			{
-				counter.visible = true;
-				counter.curNumber = 0;
-				FlxTween.tween(counter, {curNumber: target}, 0.42, {ease: FlxEase.quartOut});
-			}
-			else
-			{
-				counter.curNumber = 0;
-			}
+			var active = (hit.playerIdx == idx);
+			if (hit.highlightSpr != null) hit.highlightSpr.alpha = active ? 1.0 : 0.0;
+			if (hit.arrowTxt != null) hit.arrowTxt.visible = active;
 		}
 
-		if (_scoreDisplay != null)
+		if (_inspectTitleTxt != null && _inspectStatsTxt != null && _inspectJudgesTxt != null)
 		{
-			if (animate) _scoreDisplay.visible = true;
-			_scoreDisplay.setScore(r.score, animate);
-		}
-
-		if (_inspectLbl != null)
-		{
+			var r = results[idx];
 			var disp = OnlineManager.resolveDisplayName(r.id, r.name, r.isAccount, r.displayName);
 			if (r.id == OnlineManager.myId) disp += ' (YOU)';
-			_inspectLbl.text = disp.toUpperCase();
-			_inspectLbl.color = rankColor(idx);
+			_inspectTitleTxt.text = '#${idx + 1}  $disp';
+			_inspectTitleTxt.color = rankColor(idx);
+			_inspectStatsTxt.text = '${formatNumber(r.score)}  -  ${formatAcc(r.accuracy)}  -  Combo ${r.maxCombo}';
+			_inspectJudgesTxt.text = 'S ${r.sicks}   G ${r.goods}   B ${r.bads}   Sh ${r.shits}   M ${r.misses}';
+		}
+	}
+
+	function buildCalloutBanner(outcome:String, isTie:Bool, cx:Float, cy:Float, scaleMul:Float = 1.0)
+	{
+		var prevBypass = Paths.bypassMods;
+		Paths.bypassMods = true;
+		var atlas = Paths.getSparrowAtlas(RES_IMG_DIR + 'onlineJudges');
+		Paths.bypassMods = prevBypass;
+
+		_calloutBaseY = cy;
+		if (atlas != null)
+		{
+			_judgeSpr = new FlxSprite();
+			_judgeSpr.antialiasing = ClientPrefs.data.antialiasing;
+			_judgeSpr.frames = atlas;
+			_judgeSpr.animation.addByPrefix('win', 'weiner', 24, true);
+			_judgeSpr.animation.addByPrefix('lose', 'loser', 24, true);
+			_judgeSpr.animation.addByPrefix('tie', 'tie', 24, true);
+			var animName = isTie ? 'tie' : (outcome == 'loss' ? 'lose' : 'win');
+			var sc = (isTie ? 0.62 : (outcome == 'loss' ? 0.60 : 0.68)) * scaleMul;
+			_judgeTargetScale = sc;
+			_judgeSpr.animation.play(animName, true);
+			_judgeSpr.scale.set(sc * 0.55, sc * 0.55);
+			_judgeSpr.updateHitbox();
+			_judgeSpr.x = cx - _judgeSpr.width * 0.5;
+			_judgeSpr.y = cy;
+			_judgeTargetX = cx;
+			_judgeTargetY = cy;
+			_judgeSpr.alpha = 0.0;
+			_judgeSpr.scrollFactor.set();
+			_judgeSpr.cameras = [camUI];
+			add(_judgeSpr);
+			_calloutGroup.push(_judgeSpr);
+			return;
 		}
 
-		for (row in _standingRows)
+		// Fallback text if atlas missing
+		var lbl = isTie ? 'TIE...' : (outcome == 'loss' ? 'LOSE' : 'WIN!');
+		var col = isTie ? 0xFF8EE2FF : (outcome == 'loss' ? 0xFFFF7A9A : 0xFFFFE45C);
+		var txt = makeText(cx - 200, cy, 400, lbl, 54, col, CENTER, 4.5, 'vcr.ttf');
+		txt.alpha = 0.0;
+		txt.scale.set(0.6, 0.6);
+		add(txt);
+		_calloutGroup.push(txt);
+	}
+
+	function buildDetailedGlassCard(r:OnlineResultRow, idx:Int, x:Float, y:Float, w:Int, h:Int, isBestSolo:Bool)
+	{
+		var col = rankColor(idx);
+		var isMe = (r.id == OnlineManager.myId);
+		var tint = isMe ? 0x8A281A30 : 0x7A18111E;
+		var border = isMe ? ((0xCC << 24) | (col & 0xFFFFFF)) : 0x56FFFFFF;
+		var grp:Array<{spr:FlxSprite, targetY:Float}> = [];
+		inline function track(sp:FlxSprite):FlxSprite
 		{
-			var active = (row.playerIdx == idx);
-			if (row.selBg != null) row.selBg.alpha = active ? 0.16 : 0.0;
-			if (row.arrowTxt != null) row.arrowTxt.visible = active;
+			if (sp != null)
+			{
+				grp.push({spr: sp, targetY: sp.y});
+				sp.y += 30;
+				sp.alpha = 0.0;
+			}
+			return sp;
 		}
+
+		add(track(makeGlassCardSprite(x, y, w, h, 18, tint, border, isMe ? 1.8 : 1.2, 0.16, 'detail_$idx')));
+
+		var hl = makeGlassCardSprite(x, y, w, h, 18, 0x18FFFFFF, (0xEE << 24) | (col & 0xFFFFFF), 2.2, 0.08, 'hl_$idx');
+		hl.alpha = 0.0;
+		add(hl);
+
+		var avSize = 42;
+		spawnPlayerAvatarSlot(r, x + 32, y + 32, avSize, col);
+		if (_avatarSlots.length > 0 && _avatarSlots[_avatarSlots.length - 1].sprite != null)
+			track(_avatarSlots[_avatarSlots.length - 1].sprite);
+
+		var disp = OnlineManager.resolveDisplayName(r.id, r.name, r.isAccount, r.displayName);
+		if (disp.length > 15) disp = disp.substr(0, 14) + '..';
+		var badge = (r.ratingFC == 'Left') ? ' [LEFT]' : (isMe ? ' (YOU)' : '');
+		add(track(makeText(x + 62, y + 12, w - 122, '#${idx + 1} $disp$badge', 18, col, LEFT, 2.2)));
+
+		var sub = (isBestSolo ? 'BEST SOLO - ' : '') + ((r.ratingFC != null && r.ratingFC.length > 0 && r.ratingFC != 'Left') ? r.ratingFC : formatAcc(r.accuracy));
+		add(track(makeText(x + 62, y + 35, w - 122, sub, 13, isBestSolo ? 0xFFFFE044 : 0xFFD9DCE6, LEFT, 1.8)));
+
+		// Right-aligned rolling accuracy
+		var accTxt = makeText(x + w - 92, y + 13, 78, '0.0%', 18, 0xFFFFFFFF, RIGHT, 2.2);
+		add(track(accTxt));
+
+		// Big clean rolling score line
+		var scoreTxt = makeText(x + 18, y + 66, w - 36, '0', 30, 0xFFFFFFFF, LEFT, 3.0);
+		add(track(scoreTxt));
+		add(track(makeText(x + w - 130, y + 74, 112, 'COMBO ${r.maxCombo}', 13, 0xFFD3C9DA, RIGHT, 1.8)));
+
+		_rollingNums.push({scoreTxt: scoreTxt, accTxt: accTxt, targetScore: r.score, targetAcc: r.accuracy, compact: false});
+
+		// Divider
+		var div = new FlxSprite(Math.round(x + 18), Math.round(y + 106)).makeGraphic(w - 36, 1, 0x38FFFFFF);
+		div.scrollFactor.set();
+		div.cameras = [camUI];
+		add(track(div));
+
+		// Compact color-coded judgement columns
+		var cols:Array<{lbl:String, val:Int, c:Int}> = [
+			{lbl: 'SICK', val: r.sicks, c: 0xFF7BE89A},
+			{lbl: 'GOOD', val: r.goods, c: 0xFF60D5FF},
+			{lbl: 'BAD', val: r.bads, c: 0xFFFFCA52},
+			{lbl: 'SHIT', val: r.shits, c: 0xFFFF6E6A},
+			{lbl: 'MISS', val: r.misses, c: 0xFFD08CFF}
+		];
+		var cellW = (w - 36) / cols.length;
+		for (ci in 0...cols.length)
+		{
+			var item = cols[ci];
+			var cx = x + 18 + ci * cellW;
+			add(track(makeText(cx, y + 114, cellW, '${item.val}', 18, item.c, CENTER, 2.0)));
+			add(track(makeText(cx, y + 136, cellW, item.lbl, 11, 0xFFC5BDCC, CENTER, 1.5)));
+		}
+
+		_cardAnimGroups.push(grp);
+		_cardHits.push({
+			playerIdx: idx,
+			hitX: x,
+			hitY: y,
+			hitW: w,
+			hitH: h,
+			highlightSpr: hl,
+			arrowTxt: null
+		});
+	}
+
+	function buildCompactCard(r:OnlineResultRow, idx:Int, x:Float, y:Float, w:Int, h:Int, isBestSolo:Bool)
+	{
+		var col = rankColor(idx);
+		var isMe = (r.id == OnlineManager.myId);
+		var tint = isMe ? 0x8C281A30 : 0x7A17101E;
+		var border = isMe ? ((0xCC << 24) | (col & 0xFFFFFF)) : 0x52FFFFFF;
+		var grp:Array<{spr:FlxSprite, targetY:Float}> = [];
+		inline function track(sp:FlxSprite):FlxSprite
+		{
+			if (sp != null)
+			{
+				grp.push({spr: sp, targetY: sp.y});
+				sp.y += 26;
+				sp.alpha = 0.0;
+			}
+			return sp;
+		}
+
+		add(track(makeGlassCardSprite(x, y, w, h, 15, tint, border, isMe ? 1.8 : 1.1, 0.15, 'cmp_$idx')));
+
+		var hl = makeGlassCardSprite(x, y, w, h, 15, 0x16FFFFFF, (0xEE << 24) | (col & 0xFFFFFF), 2.0, 0.08, 'ch_$idx');
+		hl.alpha = 0.0;
+		add(hl);
+
+		spawnPlayerAvatarSlot(r, x + 28, y + 28, 34, col);
+		if (_avatarSlots.length > 0 && _avatarSlots[_avatarSlots.length - 1].sprite != null)
+			track(_avatarSlots[_avatarSlots.length - 1].sprite);
+
+		var disp = OnlineManager.resolveDisplayName(r.id, r.name, r.isAccount, r.displayName);
+		if (isMe) disp += '*';
+		if (r.ratingFC == 'Left') disp += ' [L]';
+		if (disp.length > 13) disp = disp.substr(0, 12) + '..';
+		add(track(makeText(x + 52, y + 10, w - 62, '#${idx + 1} $disp', 15, col, LEFT, 2.0)));
+
+		var metaTxt = makeText(x + 52, y + 30, w - 62, '0 - 0.0%', 13, 0xFFFFFFFF, LEFT, 1.8);
+		add(track(metaTxt));
+		_rollingNums.push({scoreTxt: metaTxt, accTxt: null, targetScore: r.score, targetAcc: r.accuracy, compact: true});
+
+		var lineY = y + 58;
+		var div = new FlxSprite(Math.round(x + 12), Math.round(lineY - 4)).makeGraphic(w - 24, 1, 0x33FFFFFF);
+		div.scrollFactor.set();
+		div.cameras = [camUI];
+		add(track(div));
+
+		var jText = 'S:${r.sicks} G:${r.goods} B:${r.bads} Sh:${r.shits} M:${r.misses}';
+		add(track(makeText(x + 12, lineY + 2, w - 24, jText, 12, 0xFFE6DDE9, CENTER, 1.6)));
+
+		var foot = isBestSolo ? 'BEST SOLO - COMBO ${r.maxCombo}' : 'MAX COMBO ${r.maxCombo}';
+		add(track(makeText(x + 12, lineY + 22, w - 24, foot, 11, isBestSolo ? 0xFFFFE044 : 0xFFB8AEBE, CENTER, 1.5)));
+
+		_cardAnimGroups.push(grp);
+		_cardHits.push({
+			playerIdx: idx,
+			hitX: x,
+			hitY: y,
+			hitW: w,
+			hitH: h,
+			highlightSpr: hl,
+			arrowTxt: null
+		});
+	}
+
+	function buildPsychProfileBox(r:OnlineResultRow, rankIdx:Int, cx:Float, y:Float, w:Int, h:Int, isBestSolo:Bool, statusTag:String, statusCol:Int)
+	{
+		var x = Math.round(cx - w * 0.5);
+		var col = rankColor(rankIdx);
+		var isMe = (r.id == OnlineManager.myId);
+		var tint = isMe ? 0x90281A30 : 0x8016101E;
+		var border = isBestSolo ? 0xEEFFE044 : (isMe ? ((0xD8 << 24) | (col & 0xFFFFFF)) : ((statusTag == 'WIN TEAM') ? 0xAA7BE3FF : 0x56FFFFFF));
+		var grp:Array<{spr:FlxSprite, targetY:Float}> = [];
+		inline function track(sp:FlxSprite):FlxSprite
+		{
+			if (sp != null)
+			{
+				grp.push({spr: sp, targetY: sp.y});
+				sp.y += 22;
+				sp.alpha = 0.0;
+			}
+			return sp;
+		}
+
+		add(track(makeGlassCardSprite(x, y, w, h, 14, tint, border, (isBestSolo || isMe) ? 2.0 : 1.2, 0.14, 'pb_$rankIdx')));
+		var hl = makeGlassCardSprite(x, y, w, h, 14, 0x18FFFFFF, (0xEE << 24) | (col & 0xFFFFFF), 2.2, 0.08, 'pbh_$rankIdx');
+		hl.alpha = 0.0;
+		add(hl);
+
+		var avSize = (w >= 166) ? 24 : 20;
+		spawnPlayerAvatarSlot(r, x + 10 + avSize * 0.5, y + 18, avSize, col);
+		if (_avatarSlots.length > 0 && _avatarSlots[_avatarSlots.length - 1].sprite != null)
+			track(_avatarSlots[_avatarSlots.length - 1].sprite);
+
+		var maxChars = (w >= 168) ? 12 : 10;
+		var disp = OnlineManager.resolveDisplayName(r.id, r.name, r.isAccount, r.displayName);
+		if (disp.length > maxChars) disp = disp.substr(0, maxChars - 1) + '..';
+		add(track(makeText(x + 14 + avSize, y + 10, w - avSize - 20, disp, (w >= 168) ? 12 : 11, isBestSolo ? 0xFFFFE044 : col, LEFT, 1.6)));
+
+		var div = new FlxSprite(x + 10, Math.round(y + 34)).makeGraphic(w - 20, 1, 0x38FFFFFF);
+		div.scrollFactor.set();
+		div.cameras = [camUI];
+		add(track(div));
+
+		var fSz = (w >= 166) ? 11 : 10;
+		var rowY = y + 40;
+		var rowStep = Math.floor((h - 68) / 5);
+		var accTxt = makeText(x + 10, rowY, w - 20, 'Acc: 0.0%', fSz, 0xFFEAE2F0, LEFT, 1.5);
+		var scoreTxt = makeText(x + 10, rowY + rowStep, w - 20, 'Score: 0', fSz, 0xFFFFFFFF, LEFT, 1.5);
+		add(track(accTxt));
+		add(track(scoreTxt));
+		_rollingNums.push({scoreTxt: scoreTxt, accTxt: accTxt, targetScore: r.score, targetAcc: r.accuracy, compact: false});
+		add(track(makeText(x + 10, rowY + rowStep * 2, w - 20, 'Combo: ${r.maxCombo}', fSz, 0xFFD9CEE0, LEFT, 1.5)));
+		add(track(makeText(x + 10, rowY + rowStep * 3, w - 20, 'S:${r.sicks} G:${r.goods} B:${r.bads}', fSz, 0xFFDFD5E6, LEFT, 1.4)));
+		add(track(makeText(x + 10, rowY + rowStep * 4, w - 20, 'Sh:${r.shits} M:${r.misses}', fSz, 0xFFD08CFF, LEFT, 1.4)));
+
+		add(track(makeText(x + 6, y + h - 22, w - 12, statusTag, fSz, statusCol, CENTER, 1.6)));
+
+		_cardAnimGroups.push(grp);
+		_cardHits.push({
+			playerIdx: rankIdx,
+			hitX: x,
+			hitY: y,
+			hitW: w,
+			hitH: h,
+			highlightSpr: hl,
+			arrowTxt: null
+		});
+	}
+
+	function buildBackButton(x:Float, y:Float)
+	{
+		var prevBypass = Paths.bypassMods;
+		Paths.bypassMods = true;
+		var atlas = Paths.getSparrowAtlas(RES_IMG_DIR + 'backspace');
+		Paths.bypassMods = prevBypass;
+
+		if (atlas != null)
+		{
+			_backBtnSpr = new FlxSprite(x, y);
+			_backBtnSpr.antialiasing = ClientPrefs.data.antialiasing;
+			_backBtnSpr.frames = atlas;
+			_backBtnSpr.animation.addByPrefix('idle', 'backspace to exit white', 24, true);
+			_backBtnSpr.animation.addByPrefix('black', 'backspace to exit0', 24, true);
+			_backBtnSpr.animation.addByPrefix('press', 'backspace PRESSED', 24, false);
+			_backBtnSpr.animation.play('black', true);
+			_backBtnSpr.scale.set(0.50, 0.50);
+			_backBtnSpr.updateHitbox();
+			_backBtnSpr.y = FlxG.height - _backBtnSpr.height - 20;
+			_backBtnSpr.alpha = 0.0;
+			_backBtnSpr.scrollFactor.set();
+			_backBtnSpr.cameras = [camUI];
+			add(_backBtnSpr);
+			_backHitX = _backBtnSpr.x - 6;
+			_backHitY = _backBtnSpr.y - 6;
+			_backHitW = _backBtnSpr.width + 12;
+			_backHitH = _backBtnSpr.height + 12;
+			_backGroup.push(_backBtnSpr);
+			return;
+		}
+
+		var bw = 148;
+		var bh = 42;
+		_backHitX = x;
+		_backHitY = FlxG.height - bh - 20;
+		_backHitW = bw;
+		_backHitH = bh;
+		_backBtnSpr = makeGlassCardSprite(_backHitX, _backHitY, bw, bh, 21, 0x8C181020, 0x72FFFFFF, 1.4, 0.16, 'back');
+		_backBtnSpr.alpha = 0.0;
+		add(_backBtnSpr);
+		var lbl = makeText(_backHitX, _backHitY + 10, bw, '<  BACK', 17, 0xFFFFFFFF, CENTER, 2.0);
+		lbl.alpha = 0.0;
+		add(lbl);
+		_backGroup.push(_backBtnSpr);
+		_backGroup.push(lbl);
 	}
 
 	override function create()
 	{
-		// evict heavy song textures, audio PCM buffers, and Codename caches before building results UI
+		// Evict heavy song textures, audio PCM buffers, and Codename caches before building results UI
 		if (FlxG.sound.music != null)
 		{
 			try
@@ -765,9 +1309,14 @@ class OnlineResultsState extends MusicBeatState
 		persistentUpdate = true;
 		_lastAvatarVer = OnlineAvatarManager.version;
 
-		camUI = initPsychCamera();
-		camUI.bgColor = 0xFF0E0C1C;
-		camUI.fade(0xFF000000, 0.28, true);
+		camStage = initPsychCamera();
+		camStage.bgColor = 0xFF140812;
+		camStage.zoom = 1.07;
+
+		camUI = new FlxCamera(0, 0, FlxG.width, FlxG.height);
+		camUI.bgColor = 0x00000000;
+		FlxG.cameras.add(camUI, false);
+		camUI.fade(0xFF000000, 0.24, true);
 
 		var results = (_data != null && _data.results != null) ? _data.results : [];
 		var pCount = Std.int(Math.min(8, results.length));
@@ -784,10 +1333,9 @@ class OnlineResultsState extends MusicBeatState
 		var hasBothSides = hasBf && hasDad;
 		var winnerSideBf:Bool = (pCount > 0) ? results[0].bfSide : true;
 
-		// determine outcome for V-Slice results music
+		// Determine local outcome for music + headline callout
 		var outcome = 'complete';
 		var isPerfectWin = false;
-
 		if (pCount >= 2)
 		{
 			if (isTie)
@@ -811,400 +1359,255 @@ class OnlineResultsState extends MusicBeatState
 				outcome = 'loss';
 			}
 		}
+		_musicOutcome = outcome;
+		_musicPerfect = isPerfectWin;
 
-		startResultsMusic(outcome, isPerfectWin);
+		// 1. Stage geometry & Psych Online layered stage (floor shifted up so footlights sit behind feet!)
+		var w = FlxG.width * 1.0;
+		var h = FlxG.height * 1.0;
+		var midX = w * 0.5;
+		var isRowLayout = (pCount >= 3);
+		var floorY = isRowLayout ? 606.0 : 596.0;
+		buildPsychOnlineStage(floorY);
 
-		// philly erect rooftop stage
-		buildPhillyErectBackdrop();
-
-		// live grounded stage characters planted LOW & BIG on the philly erect foreground asphalt (zero floating)
-		var stageLeft = 550.0;
-		var stageRight = FlxG.width - 24.0;
-		var stageCenterX = (stageLeft + stageRight) * 0.5;
-		var floorY = 696.0;
-		var stageCount = Std.int(Math.min(4, pCount));
-
-		var slotDefs:Array<{cx:Float, fy:Float, maxW:Float, maxH:Float, faceIsBf:Bool}> = switch (stageCount)
+		// Build ordered 1-row slots: left team (!bfSide) on left, right team (bfSide) on right, outer-to-inner z-order
+		var rowOrder:Array<{rIdx:Int, cx:Float, fy:Float, maxW:Float, maxH:Float, faceIsBf:Bool}> = [];
+		if (!isRowLayout)
 		{
-			case 1:
-				[{cx: stageCenterX, fy: floorY + 6, maxW: 330, maxH: 335, faceIsBf: true}];
-			case 2:
-				[
-					{cx: stageCenterX - 55, fy: floorY + 6, maxW: 325, maxH: 330, faceIsBf: false},
-					{cx: stageCenterX + 175, fy: floorY - 18, maxW: 280, maxH: 285, faceIsBf: true}
-				];
-			case 3:
-				[
-					{cx: stageCenterX + 6, fy: floorY + 8, maxW: 325, maxH: 330, faceIsBf: true},
-					{cx: stageCenterX - 218, fy: floorY - 10, maxW: 280, maxH: 285, faceIsBf: false},
-					{cx: stageCenterX + 236, fy: floorY - 24, maxW: 275, maxH: 285, faceIsBf: true}
-				];
-			default:
-				[
-					{cx: stageCenterX - 20, fy: floorY + 8, maxW: 315, maxH: 320, faceIsBf: true},
-					{cx: stageCenterX - 222, fy: floorY - 10, maxW: 270, maxH: 278, faceIsBf: false},
-					{cx: stageCenterX + 150, fy: floorY - 18, maxW: 265, maxH: 272, faceIsBf: true},
-					{cx: Math.min(FlxG.width - 72, stageCenterX + 286), fy: floorY - 32, maxW: 245, maxH: 252, faceIsBf: true}
-				];
-		};
-
-		var actorBySlot:Array<ResultStageActor> = [];
-		for (i in 0...stageCount) actorBySlot.push(null);
-
-		var drawIdx:Int = stageCount - 1;
-		while (drawIdx >= 0)
-		{
-			var r = results[drawIdx];
-			var sd = slotDefs[drawIdx];
-			var isDefeated = false;
-			if (!isTie && pCount > 1)
-				isDefeated = hasBothSides ? (r.bfSide != winnerSideBf) : (r.id != _data.winnerId && drawIdx > 0);
-			var isWinner = !isDefeated && (drawIdx == 0 || (hasBothSides && r.bfSide == winnerSideBf));
-			actorBySlot[drawIdx] = spawnStageCharacter(drawIdx, r.skin, r.bfSide, sd.faceIsBf, sd.cx, sd.fy, sd.maxW, sd.maxH, isWinner, isDefeated);
-			drawIdx--;
-		}
-
-		// frameless rounded-square profile photo + #Rank @Name tucked right above each character's head
-		for (i in 0...stageCount)
-		{
-			var r = results[i];
-			var sd = slotDefs[i];
-			var act = actorBySlot[i];
-			var col = rankColor(i);
-			var photoSize:Int = (i == 0) ? 46 : 38;
-
-			var headY:Float = (act != null && act.char != null && act.grounded != null)
-				? (act.char.y + act.grounded.bounds.top)
-				: (sd.fy - sd.maxH);
-			var minPhotoTop:Float = (pCount <= 4) ? 248.0 : 280.0;
-			var nameY = Math.max(minPhotoTop + photoSize + 6.0, headY - 22.0);
-			var photoCy = nameY - photoSize * 0.5 - 6.0;
-
-			spawnPlayerAvatarSlot(r, sd.cx, photoCy, photoSize, col, 0);
-
-			var dispName = OnlineManager.resolveDisplayName(r.id, r.name, r.isAccount, r.displayName);
-			if (dispName.length > 15) dispName = dispName.substr(0, 14) + '..';
-			var tagText = '#${i + 1} $dispName';
-			var tagW:Float = 200;
-			var tagLbl = makeVcrText(sd.cx - tagW * 0.5, nameY, tagW, tagText, i == 0 ? 18 : 15, col, CENTER, 2.8);
-			add(tagLbl);
-		}
-
-		add(buildLeftFadeOverlay());
-
-		var prevBypass = Paths.bypassMods;
-		Paths.bypassMods = true;
-
-		// official V-Slice soundSystem (measured real_offset = (7, 314)
-		var soundSystem = new FlxSprite(-29, -240);
-		soundSystem.frames = Paths.getSparrowAtlas('resultScreen/soundSystem');
-		soundSystem.animation.addByPrefix('idle', 'sound system', 24, false);
-		soundSystem.origin.set(0, 0);
-		soundSystem.offset.set(0, 0);
-		soundSystem.scale.set(0.72, 0.72);
-		soundSystem.antialiasing = ClientPrefs.data.antialiasing;
-		soundSystem.visible = false;
-		soundSystem.scrollFactor.set();
-		soundSystem.cameras = [camUI];
-		add(soundSystem);
-		scheduleTimer(6 / 24, _ -> {
-			if (soundSystem == null || !soundSystem.exists) return;
-			soundSystem.visible = true;
-			soundSystem.animation.play('idle');
-		});
-
-		// official V-Slice ratingsPopin (measured real_offset = (158, 8)
-		var ratingsPopin = new FlxSprite(-151, 127);
-		ratingsPopin.frames = Paths.getSparrowAtlas('resultScreen/ratingsPopin');
-		ratingsPopin.animation.addByPrefix('idle', 'Categories', 24, false);
-		ratingsPopin.origin.set(0, 0);
-		ratingsPopin.offset.set(0, 0);
-		ratingsPopin.scale.set(0.88, 0.88);
-		ratingsPopin.antialiasing = ClientPrefs.data.antialiasing;
-		ratingsPopin.visible = false;
-		ratingsPopin.scrollFactor.set();
-		ratingsPopin.cameras = [camUI];
-		add(ratingsPopin);
-		scheduleTimer(14 / 24, _ -> {
-			if (ratingsPopin == null || !ratingsPopin.exists) return;
-			ratingsPopin.visible = true;
-			ratingsPopin.animation.play('idle');
-		});
-
-		// official V-Slice tallieNumber counters aligned directly beside ratingsPopin rows
-		var tallySpecs:Array<{x:Float, y:Float, col:Int, sc:Float}> = [
-			{x: 280, y: 146, col: 0xFFFFFFFF, sc: 0.90}, // total notes
-			{x: 280, y: 196, col: 0xFFFFFFFF, sc: 0.90}, // max combo
-			{x: 195, y: 258, col: 0xFF89E59E, sc: 0.88}, // sick
-			{x: 185, y: 306, col: 0xFF60CCEB, sc: 0.88}, // good
-			{x: 168, y: 354, col: 0xFFE6B72B, sc: 0.88}, // bad
-			{x: 182, y: 402, col: 0xFFDC3834, sc: 0.88}, // shit
-			{x: 222, y: 450, col: 0xFFC98AE5, sc: 0.88}  // missed
-		];
-		for (ind => spec in tallySpecs)
-		{
-			var tc = new OnlineTallyCounter(spec.x, spec.y, 0, spec.col, spec.sc, camUI);
-			tc.visible = false;
-			add(tc);
-			_tallies.push(tc);
-			scheduleTimer(0.68 + 0.12 * ind, _ -> {
-				if (tc == null || !tc.exists || tc.visible) return;
-				tc.visible = true;
-				tc.curNumber = 0;
-				FlxTween.cancelTweensOf(tc);
-				FlxTween.tween(tc, {curNumber: tc.neededNumber}, 0.45, {ease: FlxEase.quartOut});
-			});
-		}
-
-		// official V-Slice scorePopin (measured real_offset = (210, 31)
-		var scorePopin = new FlxSprite(-199, 487);
-		scorePopin.frames = Paths.getSparrowAtlas('resultScreen/scorePopin');
-		scorePopin.animation.addByPrefix('score', 'tally score', 24, false);
-		scorePopin.origin.set(0, 0);
-		scorePopin.offset.set(0, 0);
-		scorePopin.scale.set(0.88, 0.88);
-		scorePopin.antialiasing = ClientPrefs.data.antialiasing;
-		scorePopin.visible = false;
-		scorePopin.scrollFactor.set();
-		scorePopin.cameras = [camUI];
-		add(scorePopin);
-		scheduleTimer(22 / 24, _ -> {
-			if (scorePopin == null || !scorePopin.exists) return;
-			scorePopin.visible = true;
-			scorePopin.animation.play('score');
-		});
-
-		// official V-Slice rolling digital score (DIGITAL0005 frameXY = (15, -16)
-		_scoreDisplay = new OnlineScoreDisplay(32, 566, 7, 0, 0.78, camUI);
-		_scoreDisplay.visible = false;
-		add(_scoreDisplay);
-		scheduleTimer(26 / 24, _ -> {
-			if (_scoreDisplay == null || !_scoreDisplay.exists || _scoreDisplay.visible) return;
-			_scoreDisplay.visible = true;
-			_scoreDisplay.animateNumbers();
-		});
-
-		if (pCount > 1)
-		{
-			_inspectLbl = makeVcrText(262, 540, 290, '', 16, 0xFFFFE044, LEFT, 2.5);
-			add(_inspectLbl);
-		}
-
-		_rankFpTxt = makeVcrText(32, 650, 520, '', 18, 0xFF93C5FD, LEFT, 2.5);
-		_rankFpTxt.visible = false;
-		add(_rankFpTxt);
-
-		// official V-Slice top black angled bar + animated "RESULTS" + difficulty badge + song name + winner callout
-		var topBarGfx = Paths.image('resultScreen/topBarBlack');
-		var topBar = new FlxSprite(0, -148);
-		if (topBarGfx != null)
-		{
-			topBar.loadGraphic(topBarGfx);
-			topBar.origin.set(0, 0);
-			topBar.scale.set(FlxG.width / Math.max(1.0, topBar.frameWidth), 1.0);
-		}
-		else
-		{
-			topBar.makeGraphic(FlxG.width, 112, 0xFF000000);
-		}
-		topBar.antialiasing = ClientPrefs.data.antialiasing;
-		topBar.scrollFactor.set();
-		topBar.cameras = [camUI];
-		add(topBar);
-		FlxTween.tween(topBar, {y: -24}, 0.28, {ease: FlxEase.quartOut, startDelay: 0.06});
-
-		// official V-Slice "RESULTS" (measured real_offset = (571, 12)
-		var resultsAnim = new FlxSprite(-459, -13);
-		resultsAnim.frames = Paths.getSparrowAtlas('resultScreen/results');
-		resultsAnim.animation.addByPrefix('result', 'results instance 1', 24, false);
-		resultsAnim.origin.set(0, 0);
-		resultsAnim.offset.set(0, 0);
-		resultsAnim.scale.set(0.78, 0.78);
-		resultsAnim.antialiasing = ClientPrefs.data.antialiasing;
-		resultsAnim.visible = false;
-		resultsAnim.scrollFactor.set();
-		resultsAnim.cameras = [camUI];
-		add(resultsAnim);
-		scheduleTimer(4 / 24, _ -> {
-			if (resultsAnim == null || !resultsAnim.exists) return;
-			resultsAnim.visible = true;
-			resultsAnim.animation.play('result');
-		});
-
-		// difficulty badge (official diff_*.png or clean outlined VCR fallback for custom mod difficulties)
-		var diffRaw:String = (_data != null && _data.diff != null && _data.diff.trim().length > 0) ? _data.diff.trim() : 'hard';
-		var diffKey = diffRaw.toLowerCase();
-		var diffPath:String = switch (diffKey)
-		{
-			case 'easy': 'resultScreen/diff_easy';
-			case 'normal': 'resultScreen/diff_normal';
-			case 'hard': 'resultScreen/diff_hard';
-			case 'erect': 'resultScreen/diff_erect';
-			case 'nightmare': 'resultScreen/diff_nightmare';
-			default: '';
-		};
-		var songTitleX = 605.0;
-		var diffGfx:FlxGraphic = (diffPath.length > 0) ? Paths.image(diffPath) : null;
-		if (diffGfx != null)
-		{
-			var diffSpr = new FlxSprite(462, -64).loadGraphic(diffGfx);
-			diffSpr.origin.set(0, 0);
-			diffSpr.scale.set(0.82, 0.82);
-			diffSpr.antialiasing = ClientPrefs.data.antialiasing;
-			diffSpr.scrollFactor.set();
-			diffSpr.cameras = [camUI];
-			add(diffSpr);
-			FlxTween.tween(diffSpr, {y: 16}, 0.28, {ease: FlxEase.quartOut, startDelay: 0.08});
-			songTitleX = 462 + Math.round(diffSpr.frameWidth * 0.82) + 18;
-		}
-		else
-		{
-			var customDiff = makeVcrText(462, -58, 150, diffRaw.toUpperCase(), 24, 0xFFFF5E7E, LEFT, 3.0);
-			add(customDiff);
-			FlxTween.tween(customDiff, {y: 22}, 0.28, {ease: FlxEase.quartOut, startDelay: 0.08});
-			songTitleX = 462 + Math.min(155, customDiff.textField.textWidth + 24);
-		}
-
-		// official V-Slice hand-drawn tilted song title (tardlingSpritesheet)
-		var songTitleRaw:String = (_data != null && _data.song != null && _data.song.trim().length > 0) ? _data.song.trim() : 'Online Match';
-		var fontGfx = Paths.image('resultScreen/tardlingSpritesheet');
-		Paths.bypassMods = prevBypass;
-
-		if (fontGfx != null)
-		{
-			var fontLetters = "AaBbCcDdEeFfGgHhiIJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz:1234567890().-";
-			var songBmp = new FlxBitmapText(FlxBitmapFont.fromMonospace(fontGfx, fontLetters, FlxPoint.get(49, 61)));
-			songBmp.text = sanitizeTardlingTitle(songTitleRaw);
-			songBmp.letterSpacing = -15;
-			songBmp.origin.set(0, 0);
-			var maxW = Math.max(240.0, (FlxG.width - 28.0) - (songTitleX + 10.0));
-			var fitSc = Math.min(0.80, maxW / Math.max(1.0, songBmp.width));
-			songBmp.scale.set(fitSc, fitSc);
-			songBmp.angle = -3.8;
-			songBmp.x = songTitleX + 10;
-			songBmp.y = -64;
-			songBmp.antialiasing = ClientPrefs.data.antialiasing;
-			songBmp.scrollFactor.set();
-			songBmp.cameras = [camUI];
-			add(songBmp);
-			FlxTween.tween(songBmp, {y: 16}, 0.28, {ease: FlxEase.quartOut, startDelay: 0.10});
-		}
-		else
-		{
-			var maxTitleW = Math.max(240, (FlxG.width - 28) - songTitleX);
-			var songTxt = makeVcrText(songTitleX, -62, maxTitleW, songTitleRaw.toUpperCase(), 30, 0xFFFFFFFF, LEFT, 3.0);
-			add(songTxt);
-			FlxTween.tween(songTxt, {y: 18}, 0.28, {ease: FlxEase.quartOut, startDelay: 0.10});
-		}
-
-		// top-Right raw FNF arcade standings over the dark philly sky
-		if (pCount > 0)
-		{
-			var twoCol = pCount > 4;
-			var startY = 104.0;
-			var rowH = 32;
-
-			if (twoCol)
+			if (pCount == 1)
 			{
-				var gapX = 16.0;
-				var totalW = Math.min(700.0, FlxG.width - 564.0);
-				var colW:Float = Math.floor((totalW - gapX) * 0.5);
-				var startX = FlxG.width - totalW - 14.0;
-
+				rowOrder.push({rIdx: 0, cx: midX, fy: floorY + 6, maxW: 360, maxH: 365, faceIsBf: true});
+			}
+			else if (pCount == 2)
+			{
+				rowOrder.push({rIdx: 0, cx: midX - Math.min(200, w * 0.16), fy: floorY + 4, maxW: 320, maxH: 345, faceIsBf: false});
+				rowOrder.push({rIdx: 1, cx: midX + Math.min(200, w * 0.16), fy: floorY + 4, maxW: 300, maxH: 325, faceIsBf: true});
+			}
+		}
+		else
+		{
+			var leftSide:Array<Int> = [];
+			var rightSide:Array<Int> = [];
+			if (hasBothSides)
+			{
 				for (i in 0...pCount)
-				{
-					var r = results[i];
-					var col = rankColor(i);
-					var colI:Int = i < 4 ? 0 : 1;
-					var rowI:Int = i % 4;
-					var cx0:Float = startX + colI * (colW + gapX);
-					var ry:Float = startY + rowI * rowH;
-					var cy = ry + rowH * 0.5;
-					var isMe = (r.id == OnlineManager.myId);
-
-					var arrowTxt = makeVcrText(cx0 - 16, ry + 6, 16, '>', 16, 0xFFFFE044, LEFT, 2.2);
-					arrowTxt.visible = false;
-					add(arrowTxt);
-
-					var posTxt = makeVcrText(cx0, ry + 6, 30, '#${i + 1}', 16, col, LEFT, 2.4);
-					add(posTxt);
-
-					spawnPlayerAvatarSlot(r, cx0 + 40, cy, 22, col, 0);
-
-					var dispName = OnlineManager.resolveDisplayName(r.id, r.name, r.isAccount, r.displayName);
-					if (r.ratingFC == 'Left') dispName += ' [L]';
-					else if (isMe) dispName += '*';
-					if (dispName.length > 11) dispName = dispName.substr(0, 10) + '..';
-					var nameTxt = makeVcrText(cx0 + 56, ry + 6, colW - 196, dispName, 16, 0xFFFFFFFF, LEFT, 2.4);
-					add(nameTxt);
-
-					var accTxt = makeVcrText(cx0 + colW - 146, ry + 7, 58, formatAcc(r.accuracy), 14, col, RIGHT, 2.2);
-					add(accTxt);
-
-					var scTxt = makeVcrText(cx0 + colW - 86, ry + 6, 86, formatNumber(r.score), 16, 0xFFFFFFFF, RIGHT, 2.4);
-					add(scTxt);
-
-					_standingRows.push({
-						playerIdx: i,
-						hitX: cx0 - 16,
-						hitY: ry,
-						hitW: colW + 16,
-						hitH: rowH,
-						selBg: null,
-						arrowTxt: arrowTxt
-					});
-				}
+					if (results[i].bfSide) rightSide.push(i) else leftSide.push(i);
 			}
 			else
 			{
-				var listW = Math.min(595.0, FlxG.width - 665.0);
-				var listX = FlxG.width - listW - 24.0;
-
 				for (i in 0...pCount)
-				{
-					var r = results[i];
-					var col = rankColor(i);
-					var ry:Float = startY + i * rowH;
-					var cy = ry + rowH * 0.5;
-					var isMe = (r.id == OnlineManager.myId);
+					if (i % 2 == 0) rightSide.push(i) else leftSide.push(i);
+			}
+			// Keep strongest near center (exact Psych Online ox=0 center ordering)
+			leftSide.reverse();
+			var combined:Array<{rIdx:Int, isRight:Bool}> = [];
+			for (li in leftSide) combined.push({rIdx: li, isRight: false});
+			for (ri in rightSide) combined.push({rIdx: ri, isRight: true});
 
-					var arrowTxt = makeVcrText(listX - 20, ry + 5, 18, '>', 18, 0xFFFFE044, LEFT, 2.5);
-					arrowTxt.visible = false;
-					add(arrowTxt);
-
-					var posTxt = makeVcrText(listX, ry + 5, 42, '#${i + 1}', 19, col, LEFT, 2.8);
-					add(posTxt);
-
-					spawnPlayerAvatarSlot(r, listX + 50, cy, 24, col, 0);
-
-					var dispName = OnlineManager.resolveDisplayName(r.id, r.name, r.isAccount, r.displayName);
-					if (r.ratingFC == 'Left') dispName += ' [LEFT]';
-					else if (isMe) dispName += ' (YOU)';
-					if (dispName.length > 18) dispName = dispName.substr(0, 17) + '..';
-					var nameTxt = makeVcrText(listX + 72, ry + 5, listW - 300, dispName, 19, 0xFFFFFFFF, LEFT, 2.8);
-					add(nameTxt);
-
-					var accTxt = makeVcrText(listX + listW - 224, ry + 6, 84, formatAcc(r.accuracy), 17, col, RIGHT, 2.5);
-					add(accTxt);
-
-					var scTxt = makeVcrText(listX + listW - 134, ry + 5, 134, formatNumber(r.score), 20, 0xFFFFFFFF, RIGHT, 2.8);
-					add(scTxt);
-
-					_standingRows.push({
-						playerIdx: i,
-						hitX: listX - 24,
-						hitY: ry,
-						hitW: listW + 24,
-						hitH: rowH,
-						selBg: null,
-						arrowTxt: arrowTxt
-					});
-				}
+			var slotStep:Float = Math.min(216.0, (w - 36.0) / pCount);
+			var totalRowW:Float = slotStep * (pCount - 1);
+			var startX:Float = midX - totalRowW * 0.5;
+			var rowScale:Float = (pCount <= 4) ? 0.72 : ((pCount <= 6) ? 0.62 : 0.54);
+			var maxH:Float = Math.round(420.0 * rowScale);
+			var maxW:Float = Math.round(Math.min(300.0, slotStep * 1.42));
+			for (di in 0...combined.length)
+			{
+				var entry = combined[di];
+				rowOrder.push({
+					rIdx: entry.rIdx,
+					cx: startX + di * slotStep,
+					fy: floorY,
+					maxW: maxW,
+					maxH: maxH,
+					faceIsBf: entry.isRight
+				});
 			}
 		}
 
+		// Spotlight X targets the winner (or winning team average X, or stage center on tie/solo)
+		var spotX = midX;
+		var spotCol = 0xFFFFDF73;
+		if (pCount >= 2 && isTie)
+		{
+			spotCol = 0xFF9EE0FF;
+		}
+		else if (rowOrder.length > 0)
+		{
+			if (hasBothSides && pCount >= 3)
+			{
+				var sumX = 0.0;
+				var cntX = 0;
+				for (sl in rowOrder)
+				{
+					if (results[sl.rIdx].bfSide == winnerSideBf)
+					{
+						sumX += sl.cx;
+						cntX++;
+					}
+				}
+				if (cntX > 0) spotX = sumX / cntX;
+			}
+			else
+			{
+				for (sl in rowOrder)
+					if (sl.rIdx == 0) { spotX = sl.cx; break; }
+			}
+		}
+		buildSpotlight(spotX, floorY + 2, spotCol);
+
+		// Spawn stage characters back-to-front (outer edges first, center/#1 cleanly in front)
+		var drawOrder = rowOrder.copy();
+		drawOrder.sort(function(a, b):Int {
+			var da = Math.abs(a.cx - midX);
+			var db = Math.abs(b.cx - midX);
+			if (db != da) return (db > da) ? 1 : -1;
+			return b.rIdx - a.rIdx;
+		});
+		for (sl in drawOrder)
+		{
+			var r = results[sl.rIdx];
+			var isDefeated = false;
+			if (!isTie && pCount > 1)
+				isDefeated = hasBothSides ? (r.bfSide != winnerSideBf) : (r.id != _data.winnerId && sl.rIdx > 0);
+			var isWinner = !isDefeated && (sl.rIdx == 0 || (hasBothSides && r.bfSide == winnerSideBf));
+			spawnStageCharacter(sl.rIdx, r.skin, r.bfSide, sl.faceIsBf, sl.cx, sl.fy, sl.maxW, sl.maxH, isWinner, isDefeated, isTie);
+		}
+
+		// Capture real blurred stage snapshot ONCE for true creamy Miuix frosted glass cards
+		try
+		{
+			_stageBlurBmp = OnlineUiKit.captureStateBackdropBlur(this, camUI, 0xFF200A16, 4, 3, 1.24);
+		}
+		catch (_:Dynamic)
+		{
+			_stageBlurBmp = null;
+		}
+
+		// 3. Dramatic dim reveal layer on camUI (starts dark, fades away to reveal spotlighted winners!)
+		_dimOverlay = new FlxSprite(0, 0).makeGraphic(FlxG.width, FlxG.height, 0xFF0A040A);
+		_dimOverlay.alpha = 0.88;
+		_dimOverlay.scrollFactor.set();
+		_dimOverlay.cameras = [camUI];
+		add(_dimOverlay);
+
+		// 4. Floating frosted-glass top header pill (song name · difficulty · win condition · ranked status)
+		var songStr = (_data != null && _data.song != null && _data.song.trim().length > 0) ? _data.song.trim().toUpperCase() : 'ONLINE MATCH';
+		if (songStr.length > 34) songStr = songStr.substr(0, 33) + '..';
+		var diffStr = (_data != null && _data.diff != null && _data.diff.trim().length > 0) ? _data.diff.trim().toUpperCase() : 'HARD';
+		var condStr = (_data != null && _data.winCondition != null && _data.winCondition.trim().length > 0) ? _data.winCondition.trim().toUpperCase() : 'SCORE';
+
+		var hdrW = Std.int(Math.min(w - 360, 690));
+		var hdrH = 54;
+		var hdrX = (w - hdrW) * 0.5;
+		var hdrY = 14.0;
+		add(makeGlassCardSprite(hdrX, hdrY, hdrW, hdrH, 27, 0x7A180D1B, 0x5EFFFFFF, 1.3, 0.14, 'hdr'));
+		add(makeText(hdrX + 20, hdrY + 7, hdrW - 40, songStr, 21, 0xFFFFFFFF, CENTER, 2.4));
+		add(makeText(hdrX + 20, hdrY + 31, hdrW - 40, '$diffStr   -   WIN BY $condStr', 12, 0xFFFFD8A8, CENTER, 1.6));
+
+		// Ranked / FP status chip (top-right)
+		var rpW = 166;
+		var rpX = w - rpW - 18;
+		add(makeGlassCardSprite(rpX, hdrY + 6, rpW, 42, 21, 0x78180D1B, 0x48FFFFFF, 1.2, 0.12, 'rpchip'));
+		_rankFpTxt = makeText(rpX + 8, hdrY + 18, rpW - 16, 'RESULTS', 13, 0xFFD9CEE0, CENTER, 1.6);
+		add(_rankFpTxt);
+
+		// Back button (Psych Online animated backspace stays bottom-left for 1..8p!)
+		buildBackButton(24, h - 78);
+
+		// 5. Psych Online animated onlineJudges (WIN / LOSE / TIE...) above winner's spotlight
+		var callY = isRowLayout ? 60.0 : 84.0;
+		var callScale = isRowLayout ? 0.56 : 1.0;
+		var callX = Math.max(220, Math.min(w - 220, spotX));
+		buildCalloutBanner(outcome, isTie, callX, callY, callScale);
+
+		// 6. Sleek frosted-glass player profile cards (1-2P bottom wings; 3-8P Psych Online 1-row profileBoxes above players)
+		if (pCount == 1)
+		{
+			var cw = Std.int(Math.min(384, Math.max(304, w * 0.285)));
+			buildDetailedGlassCard(results[0], 0, 22, h - 252, cw, 162, false);
+		}
+		else if (pCount == 2)
+		{
+			var cw = Std.int(Math.min(372, Math.max(290, w * 0.28)));
+			var cy = h - 252;
+			buildDetailedGlassCard(results[0], 0, 20, cy, cw, 162, false);
+			buildDetailedGlassCard(results[1], 1, w - cw - 20, cy, cw, 162, false);
+		}
+		else
+		{
+			var slotStep:Float = Math.min(216.0, (w - 36.0) / pCount);
+			var cardW:Int = Std.int(Math.min(184, Math.floor(slotStep - 10)));
+			var cardH:Int = (pCount >= 7) ? 156 : 166;
+			var cardY:Float = 118.0;
+			for (sl in rowOrder)
+			{
+				var r = results[sl.rIdx];
+				var isBestSolo = (sl.rIdx == 0 && !isTie);
+				var statusTag = isTie ? 'TIE' : (hasBothSides
+					? (r.bfSide == winnerSideBf ? (isBestSolo ? '- BEST SOLO -' : 'WIN TEAM') : 'LOSE TEAM')
+					: (isBestSolo ? '- WINNER -' : '#${sl.rIdx + 1}'));
+				var statusCol = isTie ? 0xFF9EE0FF : (hasBothSides
+					? (r.bfSide == winnerSideBf ? (isBestSolo ? 0xFFFFE044 : 0xFF7BE3FF) : 0xFFFF8CA0)
+					: (isBestSolo ? 0xFFFFE044 : 0xFFD9CEE0));
+				buildPsychProfileBox(r, sl.rIdx, sl.cx, cardY, cardW, cardH, isBestSolo, statusTag, statusCol);
+			}
+		}
+
+		// Dramatic reveal sequence (mirrors Psych Online theatrical stage timing!)
+		if (_dimOverlay != null)
+			FlxTween.tween(_dimOverlay, {alpha: 0.06}, 1.35, {ease: FlxEase.quadInOut});
+		FlxTween.tween(camStage, {zoom: 1.0}, 1.45, {ease: FlxEase.quartOut});
+
 		var initialIdx:Int = (myIdx >= 0) ? myIdx : 0;
-		selectInspectedPlayer(initialIdx, false);
+		selectInspectedPlayer(initialIdx);
+
+		scheduleTimer(0.68, function(_) {
+			if (_exiting) return;
+			_revealDone = true;
+			if (_spotlightCone != null)
+				FlxTween.tween(_spotlightCone, {alpha: 0.42}, 0.42, {ease: FlxEase.quartOut});
+			if (_spotlightPool != null)
+				FlxTween.tween(_spotlightPool, {alpha: 0.94}, 0.40, {ease: FlxEase.quartOut});
+			triggerSpotlightFlicker();
+
+			for (act in _stageActors)
+				triggerCharacterReaction(act);
+
+			for (spr in _calloutGroup)
+			{
+				if (spr == null) continue;
+				var targetSc = (spr == _judgeSpr) ? _judgeTargetScale : 1.0;
+				FlxTween.tween(spr, {alpha: 1.0}, 0.35, {ease: FlxEase.quartOut});
+				FlxTween.tween(spr.scale, {x: targetSc, y: targetSc}, 0.45, {
+					ease: FlxEase.backOut,
+					onUpdate: function(_) {
+						if (spr == _judgeSpr) { spr.updateHitbox(); spr.x = _judgeTargetX - spr.width * 0.5; }
+					}
+				});
+			}
+
+			for (gi in 0..._cardAnimGroups.length)
+			{
+				var grp = _cardAnimGroups[gi];
+				var delay = 0.06 + gi * 0.08;
+				for (entry in grp)
+				{
+					if (entry.spr == null) continue;
+					FlxTween.tween(entry.spr, {y: entry.targetY, alpha: 1.0}, 0.42, {ease: FlxEase.quartOut, startDelay: delay});
+				}
+			}
+			_rollActive = true;
+			_rollProgress = 0.0;
+			startResultsMusic(_musicOutcome, _musicPerfect);
+		});
+
+		scheduleTimer(1.05, function(_) {
+			_disableInput = false;
+			if (_backBtnSpr != null && _backBtnSpr.animation != null && _backBtnSpr.animation.exists('idle'))
+				_backBtnSpr.animation.play('idle', true);
+			for (bs in _backGroup)
+				if (bs != null) FlxTween.tween(bs, {alpha: 1.0}, 0.45, {ease: FlxEase.quartOut});
+		});
 	}
 
 	function stopResultsMusic()
@@ -1239,11 +1642,18 @@ class OnlineResultsState extends MusicBeatState
 		if (_exiting) return;
 		_exiting = true;
 		stopResultsMusic();
-		FlxG.sound.play(Paths.sound('confirmMenu', false));
-		if (OnlineManager.connected && OnlineManager.room != null)
-			MusicBeatState.switchState(new OnlineRoomState());
-		else
-			MusicBeatState.switchState(new OnlineMenuState());
+		FlxG.sound.play(Paths.sound('cancelMenu', false));
+		if (_backBtnSpr != null && _backBtnSpr.animation != null && _backBtnSpr.animation.exists('press'))
+		{
+			_backBtnSpr.animation.play('press', true);
+			_backBtnSpr.offset.set(80, 50);
+		}
+		scheduleTimer(0.26, function(_) {
+			if (OnlineManager.connected && OnlineManager.room != null)
+				MusicBeatState.switchState(new OnlineRoomState());
+			else
+				MusicBeatState.switchState(new OnlineMenuState());
+		});
 	}
 
 	override function update(elapsed:Float)
@@ -1251,6 +1661,70 @@ class OnlineResultsState extends MusicBeatState
 		super.update(elapsed);
 		if (_exiting) return;
 		_openTime += elapsed;
+
+		// Subtle Psych Online-style camera parallax tracking mouse / touch
+		if (camStage != null)
+		{
+			var targetPx = _camPanOriginX + (FlxG.mouse.screenX - FlxG.width * 0.5) * 0.12;
+			var targetPy = _camPanOriginY + (FlxG.mouse.screenY - FlxG.height * 0.5) * 0.04;
+			targetPx = FlxMath.bound(targetPx, -90.0, 90.0);
+			targetPy = FlxMath.bound(targetPy, -28.0, 28.0);
+			camStage.scroll.set(
+				FlxMath.lerp(camStage.scroll.x, targetPx, Math.min(1.0, elapsed * 3.0)),
+				FlxMath.lerp(camStage.scroll.y, targetPy, Math.min(1.0, elapsed * 3.0))
+			);
+		}
+
+		// Ambient spotlight dust motes + gentle idle breathing
+		for (m in _spotMotes)
+		{
+			if (m.spr == null || !m.spr.exists) continue;
+			m.spr.y -= m.speedY * elapsed;
+			if (m.spr.y < 30) m.spr.y = 580;
+			m.spr.x = m.baseX + Math.sin(_openTime * 1.4 + m.phase) * m.ampX;
+			if (_revealDone)
+			{
+				var twk = 0.65 + 0.35 * Math.sin(_openTime * 2.8 + m.phase);
+				m.spr.alpha = m.baseA * twk;
+			}
+		}
+		if (_revealDone)
+		{
+			for (spr in _calloutGroup)
+			{
+				if (spr != null && spr.exists && _openTime > 1.25)
+					spr.y = _calloutBaseY + Math.sin(_openTime * 2.1) * 4.5;
+			}
+			if (_spotlightPool != null && _spotlightPool.exists && _openTime > 1.15)
+				_spotlightPool.alpha = 0.82 + 0.14 * Math.sin(_openTime * 2.6);
+		}
+
+		// Live rolling score & accuracy counters
+		if (_rollActive)
+		{
+			_rollProgress = Math.min(1.0, _rollProgress + elapsed / 0.95);
+			var e = FlxEase.quartOut(_rollProgress);
+			for (rn in _rollingNums)
+			{
+				var curS = Math.round(rn.targetScore * e);
+				var curA = rn.targetAcc * e;
+				if (rn.compact)
+				{
+					rn.scoreTxt.text = formatNumber(curS) + ' - ' + formatAcc(curA);
+				}
+				else if (rn.accTxt != null && rn.scoreTxt.text != null && rn.scoreTxt.text.startsWith('Score:'))
+				{
+					rn.scoreTxt.text = 'Score: ' + formatNumber(curS);
+					rn.accTxt.text = 'Acc: ' + formatAcc(curA);
+				}
+				else
+				{
+					rn.scoreTxt.text = formatNumber(curS);
+					if (rn.accTxt != null) rn.accTxt.text = formatAcc(curA);
+				}
+			}
+			if (_rollProgress >= 1.0) _rollActive = false;
+		}
 
 		if (OnlineAvatarManager.version != _lastAvatarVer)
 		{
@@ -1264,11 +1738,10 @@ class OnlineResultsState extends MusicBeatState
 		{
 			if (rp.submitting)
 			{
-				if (_rankFpTxt != null && !_rankFpTxt.visible)
+				if (_rankFpTxt != null)
 				{
 					_rankFpTxt.text = 'RANKED CHECK...';
 					_rankFpTxt.color = 0xFF93C5FD;
-					_rankFpTxt.visible = true;
 				}
 			}
 			else if (rp.updateRev != _lastRankRev || !rp.submitting)
@@ -1283,10 +1756,9 @@ class OnlineResultsState extends MusicBeatState
 					if (_rankFpTxt != null)
 					{
 						_rankFpTxt.text = (gFP > 0)
-							? '+$gFP FP · RANKED'
-							: 'RANKED · ${Math.floor(rp.pointsEarnedChart)} FP';
+							? '+$gFP FP - RANKED'
+							: 'RANKED - ${Math.floor(rp.pointsEarnedChart)} FP';
 						_rankFpTxt.color = (gFP > 0) ? 0xFF6EE7B7 : 0xFF93C5FD;
-						_rankFpTxt.visible = true;
 					}
 					if (rp.totalPoints > 0 && OnlineManager.room != null && OnlineManager.room.members != null)
 					{
@@ -1302,6 +1774,7 @@ class OnlineResultsState extends MusicBeatState
 					}
 					if (gFP > 0 || gRk > 0)
 					{
+						try { FlxG.sound.play(Paths.sound('fap', false), 0.72); } catch (_:Dynamic) {}
 						if (_gainToast != null)
 						{
 							remove(_gainToast, true);
@@ -1326,29 +1799,35 @@ class OnlineResultsState extends MusicBeatState
 				{
 					if (rp.verdict == 'rejected_modifiers')
 					{
-						_rankFpTxt.text = 'UNRANKED (MODIFIER)';
+						_rankFpTxt.text = 'UNRANKED (MOD)';
 						_rankFpTxt.color = 0xFFFCA5A5;
-						_rankFpTxt.visible = true;
 					}
 					else if (rp.verdict != 'error' || (rp.errorMsg != null && rp.errorMsg.toLowerCase().indexOf('mod link') >= 0))
 					{
 						_rankFpTxt.text = 'UNRANKED';
-						_rankFpTxt.color = 0xFF94A3B8;
-						_rankFpTxt.visible = true;
+						_rankFpTxt.color = 0xFFB8AEBE;
 					}
 					else
 					{
-						_rankFpTxt.visible = false;
+						_rankFpTxt.text = 'RESULTS';
+						_rankFpTxt.color = 0xFFD9CEE0;
 					}
 				}
 			}
 		}
 
+		// Update rim shader frames & winLoop/loseLoop/tieLoop transitions
 		for (act in _stageActors)
 		{
 			if (act == null || act.char == null || !act.char.exists) continue;
 			if (act.rimShader != null && act.char.frame != null)
 				act.rimShader.updateFrameInfo(act.char.frame);
+			if (act.reacted && act.loopTarget != null && act.loopTarget.length > 0 && act.char.isAnimationFinished())
+			{
+				var lp = act.loopTarget;
+				act.loopTarget = '';
+				try { act.char.playAnim(lp, true); } catch (_:Dynamic) {}
+			}
 		}
 
 		_beatAccum += elapsed;
@@ -1358,78 +1837,57 @@ class OnlineResultsState extends MusicBeatState
 			_beatCount++;
 			for (act in _stageActors)
 			{
-				if (act == null || act.char == null || !act.char.exists) continue;
+				if (act == null || act.char == null || !act.char.exists || act.reacted) continue;
 				if (act.defeated && (_beatCount % 2 != 0)) continue;
-				try
-				{
-					act.char.dance();
-				}
-				catch (_:Dynamic) {}
+				try { act.char.dance(); } catch (_:Dynamic) {}
 			}
 		}
 
-		// re-apply scaled animation offset EVERY frame so characters with idle
+		// Re-apply scaled animation offset & floor/shadow grounding on animation changes
 		for (act in _stageActors)
+			syncActorGrounding(act, false);
+
+		// Keyboard cycling between player cards
+		if (_cardHits.length > 1)
 		{
-			if (act == null || act.char == null || !act.char.exists) continue;
-			var g = act.grounded;
-			if (g != null && Math.abs(g.heightScale - 1.0) > 0.002 && !act.char.isVSliceChar && !act.char.isAnimateAtlas)
+			if (controls.UI_LEFT_P || controls.UI_UP_P)
 			{
-				var curAnim = act.char.getAnimationName();
-				var da = curAnim != null ? act.char.animOffsets.get(curAnim) : null;
-				var ax:Float = da != null ? da[0] : g.idleRawX;
-				var ay:Float = da != null ? da[1] : g.idleRawY;
-				act.char.offset.set(
-					g.baseOffX + (ax - g.idleRawX) * g.heightScale,
-					g.baseOffY + (ay - g.idleRawY) * g.heightScale
-				);
+				FlxG.sound.play(Paths.sound('scrollMenu', false), 0.45);
+				selectInspectedPlayer(_selectedIdx - 1);
+			}
+			else if (controls.UI_RIGHT_P || controls.UI_DOWN_P)
+			{
+				FlxG.sound.play(Paths.sound('scrollMenu', false), 0.45);
+				selectInspectedPlayer(_selectedIdx + 1);
 			}
 		}
 
-		// keyboard navigation through standings strip to inspect each player's tallies
-		if (_standingRows.length > 1)
-		{
-			if (controls.UI_UP_P)
-			{
-				FlxG.sound.play(Paths.sound('scrollMenu', false), 0.45);
-				selectInspectedPlayer(_selectedIdx - 1, true);
-			}
-			else if (controls.UI_DOWN_P)
-			{
-				FlxG.sound.play(Paths.sound('scrollMenu', false), 0.45);
-				selectInspectedPlayer(_selectedIdx + 1, true);
-			}
-		}
-
-		// mouse / touch interaction: click/tap a standings row to inspect player
+		// Mouse / touch click on BACK button or player cards
 		if (FlxG.mouse.justPressed)
 		{
 			var mp = FlxG.mouse.getScreenPosition(camUI);
-			var hitRow = false;
-			for (row in _standingRows)
+			if (mp.x >= _backHitX && mp.x <= _backHitX + _backHitW && mp.y >= _backHitY && mp.y <= _backHitY + _backHitH)
 			{
-				if (mp.x >= row.hitX && mp.x <= row.hitX + row.hitW && mp.y >= row.hitY && mp.y <= row.hitY + row.hitH)
+				mp.put();
+				goBackToLobby();
+				return;
+			}
+			for (hit in _cardHits)
+			{
+				if (mp.x >= hit.hitX && mp.x <= hit.hitX + hit.hitW && mp.y >= hit.hitY && mp.y <= hit.hitY + hit.hitH)
 				{
-					hitRow = true;
-					if (row.playerIdx != _selectedIdx)
+					if (hit.playerIdx != _selectedIdx)
 					{
 						FlxG.sound.play(Paths.sound('scrollMenu', false), 0.45);
-						selectInspectedPlayer(row.playerIdx, true);
+						selectInspectedPlayer(hit.playerIdx);
 					}
 					break;
 				}
 			}
 			mp.put();
-			#if mobile
-			if (!hitRow && _openTime >= 0.55)
-			{
-				goBackToLobby();
-				return;
-			}
-			#end
 		}
 
-		if (controls.ACCEPT || controls.BACK || FlxG.keys.justPressed.ESCAPE #if android || FlxG.android.justReleased.BACK #end)
+		if (!_disableInput && (controls.ACCEPT || controls.BACK || FlxG.keys.justPressed.ESCAPE || FlxG.keys.justPressed.BACKSPACE #if android || FlxG.android.justReleased.BACK #end))
 			goBackToLobby();
 	}
 
@@ -1445,14 +1903,39 @@ class OnlineResultsState extends MusicBeatState
 		_timers = [];
 		stopResultsMusic();
 
+		if (_spotlightCone != null)
+			try { FlxFlicker.stopFlickering(_spotlightCone); } catch (_:Dynamic) {}
+
 		for (ch in _stageChars)
 			if (ch != null) try { ch.destroy(); } catch (_:Dynamic) {}
 		_stageChars = [];
 		_stageActors = [];
 		_avatarSlots = [];
-		_standingRows = [];
+		_cardHits = [];
+		_calloutGroup = [];
+		_judgeSpr = null;
+		_backBtnSpr = null;
+		_backGroup = [];
+		_spotMotes = [];
+		_cardAnimGroups = [];
+		_rollingNums = [];
 
-		for (g in _ownedGraphics)
+		if (_stageBlurBmp != null)
+		{
+			try { _stageBlurBmp.dispose(); } catch (_:Dynamic) {}
+			_stageBlurBmp = null;
+		}
+
+		if (camUI != null)
+		{
+			try { FlxG.cameras.remove(camUI, true); } catch (_:Dynamic) {}
+			camUI = null;
+		}
+		var gfxToFree = _ownedGraphics;
+		_ownedGraphics = [];
+		super.destroy();
+
+		for (g in gfxToFree)
 		{
 			if (g != null)
 			{
@@ -1461,316 +1944,10 @@ class OnlineResultsState extends MusicBeatState
 					g.persist = false;
 					g.destroyOnNoUse = true;
 					FlxG.bitmap.remove(g);
+					if (!g.isDestroyed) backend.Paths.destroyGraphic(g);
 				}
 				catch (_:Dynamic) {}
 			}
 		}
-		_ownedGraphics = [];
-		super.destroy();
-	}
-}
-
-private class OnlineTallyCounter extends FlxTypedSpriteGroup<FlxSprite>
-{
-	public var curNumber:Float = 0;
-	public var neededNumber:Int = 0;
-	public var flavour:Int = 0xFFFFFFFF;
-	var _digitScale:Float = 0.88;
-	var _cam:FlxCamera = null;
-	var _lastDrawn:Int = -1;
-
-	public function new(x:Float, y:Float, neededNumber:Int = 0, flavour:Int = 0xFFFFFFFF, digitScale:Float = 0.88, ?cam:FlxCamera)
-	{
-		super(x, y);
-		this.flavour = flavour;
-		this.neededNumber = neededNumber < 0 ? 0 : neededNumber;
-		this._digitScale = digitScale;
-		this._cam = cam;
-		scrollFactor.set();
-		if (cam != null) cameras = [cam];
-		drawNumbers();
-	}
-
-	override function update(elapsed:Float)
-	{
-		super.update(elapsed);
-		var rounded = Math.round(curNumber);
-		if (rounded != _lastDrawn)
-			drawNumbers();
-	}
-
-	function drawNumbers()
-	{
-		var temp = Math.round(curNumber);
-		if (temp < 0) temp = 0;
-		_lastDrawn = temp;
-
-		var digits:Array<Int> = [];
-		while (temp > 0)
-		{
-			digits.push(temp % 10);
-			temp = Math.floor(temp / 10);
-		}
-		if (digits.length == 0) digits.push(0);
-		digits.reverse();
-
-		var stepX = 35.0 * _digitScale;
-		var prevBypass = Paths.bypassMods;
-		Paths.bypassMods = true;
-		for (ind => num in digits)
-		{
-			if (ind >= members.length)
-			{
-				var spr = new FlxSprite(ind * stepX, 0);
-				spr.frames = Paths.getSparrowAtlas('resultScreen/tallieNumber');
-				for (i in 0...10)
-					spr.animation.addByPrefix(Std.string(i), '$i small', 24, false);
-				spr.animation.play(Std.string(num));
-				spr.origin.set(0, 0);
-				spr.offset.set(0, 0);
-				spr.scale.set(_digitScale, _digitScale);
-				spr.antialiasing = ClientPrefs.data.antialiasing;
-				spr.color = flavour;
-				spr.scrollFactor.set();
-				if (_cam != null) spr.cameras = [_cam];
-				add(spr);
-			}
-			else
-			{
-				var spr = members[ind];
-				spr.animation.play(Std.string(num));
-				spr.color = flavour;
-				spr.visible = true;
-			}
-		}
-		Paths.bypassMods = prevBypass;
-		for (i in digits.length...members.length)
-			members[i].visible = false;
-	}
-}
-
-private class OnlineScoreDisplay extends FlxTypedSpriteGroup<OnlineScoreDigit>
-{
-	public var scoreStart:Int = 0;
-	var _timers:Array<FlxTimer> = [];
-
-	public function new(x:Float, y:Float, digitCount:Int, finalScore:Int, digitScale:Float = 0.78, ?cam:FlxCamera)
-	{
-		super(x, y);
-		scrollFactor.set();
-		if (cam != null) cameras = [cam];
-		var stepX:Float = Math.round(64.0 * digitScale * 0.96);
-		var prevBypass = Paths.bypassMods;
-		Paths.bypassMods = true;
-		for (i in 0...digitCount)
-		{
-			var d = new OnlineScoreDigit(i * stepX, 0, digitScale, cam);
-			add(d);
-		}
-		Paths.bypassMods = prevBypass;
-		setScoreValue(finalScore);
-	}
-
-	public function setScore(val:Int, animate:Bool)
-	{
-		cancelTimers();
-		for (m in members)
-			if (m != null) m.cancelInternal();
-		setScoreValue(val);
-		if (animate)
-		{
-			animateNumbers();
-		}
-		else
-		{
-			for (m in members)
-			{
-				if (m == null) continue;
-				if (m.finalDigit >= 0 && m.finalDigit <= 9)
-					m.snapToFinal();
-				else
-					m.setDisabled();
-			}
-		}
-	}
-
-	function setScoreValue(val:Int)
-	{
-		if (members == null || members.length == 0) return;
-		var clamped:Int = val < 0 ? 0 : val;
-		var maxVal = Std.int(Math.min(2147483647, Math.pow(10, members.length) - 1));
-		if (clamped > maxVal) clamped = maxVal;
-
-		var loopNum:Int = members.length - 1;
-		scoreStart = 0;
-		if (clamped == 0)
-		{
-			scoreStart = 1;
-			members[loopNum].finalDigit = 0;
-			loopNum--;
-		}
-		else
-		{
-			while (clamped > 0 && loopNum >= 0)
-			{
-				scoreStart++;
-				members[loopNum].finalDigit = clamped % 10;
-				clamped = Math.floor(clamped / 10);
-				loopNum--;
-			}
-		}
-		while (loopNum >= 0)
-		{
-			members[loopNum].finalDigit = 0;
-			members[loopNum].digit = 0;
-			loopNum--;
-		}
-		scoreStart = members.length;
-	}
-
-	public function animateNumbers()
-	{
-		cancelTimers();
-		for (i in 0...members.length)
-		{
-			var idx = i;
-			var t = new FlxTimer().start(idx * (1.2 / 24.0), _ -> {
-				if (members == null || idx >= members.length || members[idx] == null) return;
-				members[idx].finalDelay = Math.max(0, (members.length - idx) * 0.6);
-				members[idx].playAnim();
-				members[idx].shuffle();
-			});
-			_timers.push(t);
-		}
-	}
-
-	function cancelTimers()
-	{
-		for (t in _timers)
-			if (t != null) t.cancel();
-		_timers = [];
-	}
-
-	override function destroy()
-	{
-		cancelTimers();
-		super.destroy();
-	}
-}
-
-private class OnlineScoreDigit extends FlxSprite
-{
-	public var digit(default, set):Int = 10;
-	public var finalDigit:Int = 0;
-	public var glow:Bool = true;
-	public var finalDelay:Float = 0;
-	var _shuffleTimer:FlxTimer = null;
-	var _glowTimer:FlxTimer = null;
-
-	static final NUM_NAMES:Array<String> = [
-		'ZERO', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'DISABLED'
-	];
-
-	function set_digit(val:Int):Int
-	{
-		if (val >= 0 && val < NUM_NAMES.length && (animation.curAnim == null || animation.curAnim.name != NUM_NAMES[val]))
-		{
-			if (glow)
-			{
-				animation.play(NUM_NAMES[val], true, false, 0);
-				glow = false;
-			}
-			else
-			{
-				animation.play(NUM_NAMES[val], true, false, 4);
-			}
-		}
-		return digit = val;
-	}
-
-	public function new(x:Float, y:Float, digitScale:Float = 0.78, ?cam:FlxCamera)
-	{
-		super(x, y);
-		frames = Paths.getSparrowAtlas('resultScreen/score-digital-numbers');
-		for (i in 0...10)
-			animation.addByPrefix(NUM_NAMES[i], '${NUM_NAMES[i]} DIGITAL', 24, false);
-		animation.addByPrefix('DISABLED', 'DISABLED', 24, false);
-		animation.addByPrefix('GONE', 'GONE', 24, false);
-		origin.set(0, 0);
-		offset.set(0, 0);
-		scale.set(digitScale, digitScale);
-		antialiasing = ClientPrefs.data.antialiasing;
-		scrollFactor.set();
-		if (cam != null) cameras = [cam];
-		digit = 0;
-		animation.play('ZERO', true, false, 4);
-	}
-
-	public function snapToFinal()
-	{
-		cancelInternal();
-		glow = false;
-		digit = finalDigit;
-		if (finalDigit >= 0 && finalDigit <= 9)
-			animation.play(NUM_NAMES[finalDigit], true, false, 4);
-	}
-
-	public function setDisabled()
-	{
-		cancelInternal();
-		digit = 10;
-		animation.play('DISABLED', true);
-	}
-
-	public function playAnim()
-	{
-		if (digit >= 0 && digit < NUM_NAMES.length)
-			animation.play(NUM_NAMES[digit], true, false, 0);
-	}
-
-	public function shuffle()
-	{
-		cancelInternal();
-		var duration = 24 / 24;
-		var interval = 1 / 24;
-		_shuffleTimer = new FlxTimer().start(interval, function(t:FlxTimer) {
-			if (!exists || animation == null) return;
-			var nextD:Int = digit + 1;
-			if (nextD > 9 || nextD < 0) nextD = 0;
-			digit = nextD;
-			if (t.loops > 0 && t.loopsLeft == 0)
-				finishShuffleTween();
-		}, Std.int(duration / interval));
-	}
-
-	function finishShuffleTween()
-	{
-		FlxTween.cancelTweensOf(this);
-		FlxTween.num(0.0, finalDigit, 14 / 24, {
-			ease: FlxEase.quadOut,
-			onComplete: _ -> {
-				if (!exists || animation == null) return;
-				digit = finalDigit;
-				_glowTimer = new FlxTimer().start(finalDelay / 24, _ -> {
-					if (exists && animation != null && animation.curAnim != null)
-						animation.play(animation.curAnim.name, true, false, 0);
-				});
-			}
-		}, function(v:Float) {
-			if (exists) digit = Math.floor(v);
-		});
-	}
-
-	public function cancelInternal()
-	{
-		if (_shuffleTimer != null) { _shuffleTimer.cancel(); _shuffleTimer = null; }
-		if (_glowTimer != null) { _glowTimer.cancel(); _glowTimer = null; }
-		FlxTween.cancelTweensOf(this);
-	}
-
-	override function destroy()
-	{
-		cancelInternal();
-		super.destroy();
 	}
 }

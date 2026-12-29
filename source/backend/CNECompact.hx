@@ -1958,7 +1958,7 @@ class CneAssets {
 		CnePaths.clearFolderCaches();
 	}
 
-	public static function clearCaches(?clearUnused:Bool = true) {
+	public static function clearCaches(?clearUnused:Bool = true, ?forceGc:Bool = false) {
 		missingAssetCache.clear();
 		resolvedPathCache.clear();
 		textCache.clear();
@@ -1984,7 +1984,7 @@ class CneAssets {
 		}
 		trackedSounds = [];
 		if (clearUnused)
-			Paths.clearUnusedMemory(false);
+			Paths.clearUnusedMemory(forceGc);
 	}
 
 	public static function evictIconBitmaps(protectedBmps:Array<BitmapData>):Int {
@@ -3972,6 +3972,17 @@ class CneHudCamera extends CneCamera {
 	public var downscroll:Bool = false;
 	public var _altFlipActive:Bool = false;
 	public var _altFlipped:Bool = false;
+	public var _scriptWideOriginX:Float = 0.0;
+
+	public static inline function applyScriptWideOrigin(inst:Dynamic, ?args:Array<Dynamic>):Dynamic {
+		if (FlxG.width > 1280 && Std.isOfType(inst, CneHudCamera)) {
+			var wArg:Float = (args != null && args.length >= 3 && args[2] != null) ? (args[2] * 1.0) : 0.0;
+			if (wArg <= 0.0 || Math.abs(wArg - 1280.0) <= 2.0) {
+				cast(inst, CneHudCamera)._scriptWideOriginX = (FlxG.width - 1280.0) * 0.5;
+			}
+		}
+		return inst;
+	}
 
 	override public function snapToTarget():Void {
 		if (target != null) super.snapToTarget();
@@ -3979,6 +3990,13 @@ class CneHudCamera extends CneCamera {
 
 	public function new(X:Int = 0, Y:Int = 0, Width:Int = 0, Height:Int = 0, Zoom:Float = 0) {
 		super(X, Y, Width, Height, Zoom);
+	}
+
+	override function updateFlashSpritePosition():Void {
+		super.updateFlashSpritePosition();
+		if (flashSprite != null && _scriptWideOriginX != 0.0 && (bgColor & 0xFF000000) == 0) {
+			flashSprite.x += _scriptWideOriginX * FlxG.scaleMode.scale.x;
+		}
 	}
 
 	public function alterScreenPosition(spr:flixel.FlxObject, pos:FlxPoint):FlxPoint {
@@ -4129,6 +4147,14 @@ class CneSprite extends FlxSkewedSprite {
 		super(x, y);
 		antialiasing = CneOptions.antialiasing;
 		if (graphic != null) loadSprite(graphic);
+	}
+
+	override public function makeGraphic(Width:Int, Height:Int, Color:FlxColor = FlxColor.WHITE, Unique:Bool = false, ?Key:String):FlxSprite {
+		if ((FlxG.width > 1280 || FlxG.height > 720) && Math.abs(Width - 1280) <= 2 && Math.abs(Height - 720) <= 2) {
+			Width = FlxG.width;
+			Height = FlxG.height;
+		}
+		return super.makeGraphic(Width, Height, Color, Unique, Key);
 	}
 
 	public function makeSolid(Width:Float, Height:Float, ?Color:Int = -1, ?Unique:Bool = false, ?Key:String):CneSprite {
@@ -6664,7 +6690,12 @@ class CneTypeHelper {
 		return Type.resolveClass(name);
 	}
 	public static function resolveEnum(name:String):Dynamic return Type.resolveEnum(name);
-	public static function createInstance(cl:Dynamic, args:Array<Dynamic>):Dynamic return Type.createInstance(cl, args != null ? args : []);
+	public static function createInstance(cl:Dynamic, args:Array<Dynamic>):Dynamic {
+		#if sys
+		if (cl == sys.io.Process) CneHScript.validateProcessSpawn(args);
+		#end
+		return Type.createInstance(cl, args != null ? args : []);
+	}
 	public static function createEmptyInstance(cl:Dynamic):Dynamic return Type.createEmptyInstance(cl);
 	public static function getClass(o:Dynamic):Dynamic return Type.getClass(o);
 	public static function getClassName(c:Dynamic):String return Type.getClassName(c);
@@ -8104,6 +8135,19 @@ class CneInterp extends Interp {
 			var pxY:Int = (args != null && args.length > 1 && args[1] != null) ? Std.int(args[1]) : 0;
 			return Paths.readBitmapPixel(bmpPx, pxX, pxY, f == 'getPixel32');
 		}
+		#if sys
+		if (o == Sys && f == 'exit' && (args == null || args.length == 0)) {
+			Sys.exit(0);
+			return null;
+		}
+		#end
+		if (o == flixel.util.FlxTimer && f == 'wait' && args != null && args.length >= 2) {
+			var delay:Float = (args[0] != null) ? Std.parseFloat(Std.string(args[0])) : 0.0;
+			var cb:Dynamic = args[1];
+			return new flixel.util.FlxTimer().start(Math.isNaN(delay) ? 0.0 : delay, function(_) {
+				if (cb != null && Reflect.isFunction(cb)) Reflect.callMethod(null, cb, []);
+			});
+		}
 		if (o == flixel.FlxG && (f == 'switchState' || f == 'resetState')) {
 			if (f == 'resetState') {
 				MusicBeatState.resetState();
@@ -8351,6 +8395,13 @@ class CneInterp extends Interp {
 	}
 
 	override function cnew(cl:String, args:Array<Dynamic>):Dynamic {
+		#if sys
+		if (cl == 'sys.io.Process' || cl == 'Process'
+			|| (imports.exists(cl) && imports.get(cl) == sys.io.Process)
+			|| (variables.exists(cl) && variables.get(cl) == sys.io.Process)) {
+			CneHScript.validateProcessSpawn(args);
+		}
+		#end
 		var resolvedCam = (cl == 'FlxCamera' || cl == 'flixel.FlxCamera')
 			|| (imports.exists(cl) && imports.get(cl) == flixel.FlxCamera)
 			|| (variables.exists(cl) && variables.get(cl) == flixel.FlxCamera);
@@ -8403,14 +8454,14 @@ class CneInterp extends Interp {
 			var iv = imports.get(cl);
 			if (Std.isOfType(iv, CneScriptedClassStaticProxy))
 				return CneScriptedClassManager.instantiate(cast(iv, CneScriptedClassStaticProxy).className, args);
-			if (iv != null) return Type.createInstance(iv, args != null ? args : []);
+			if (iv != null) return CneHudCamera.applyScriptWideOrigin(Type.createInstance(iv, args != null ? args : []), args);
 		}
 		if (variables.exists(cl)) {
 			var v = variables.get(cl);
 			if (Std.isOfType(v, CneScriptedClassStaticProxy))
 				return CneScriptedClassManager.instantiate(cast(v, CneScriptedClassStaticProxy).className, args);
 			if (v != null && !Std.isOfType(v, String) && Reflect.isObject(v))
-				return Type.createInstance(v, args != null ? args : []);
+				return CneHudCamera.applyScriptWideOrigin(Type.createInstance(v, args != null ? args : []), args);
 		}
 		var customCls = CneScriptedClassManager.getClassDecl(cl);
 		if (customCls != null) {
@@ -8422,7 +8473,7 @@ class CneInterp extends Interp {
 		}
 		if (resolved != null) {
 			try {
-				return Type.createInstance(resolved, args != null ? args : []);
+				return CneHudCamera.applyScriptWideOrigin(Type.createInstance(resolved, args != null ? args : []), args);
 			} catch (_:Dynamic) {}
 		}
 		return super.cnew(cl, args);
@@ -8653,14 +8704,84 @@ class CneHScript {
 		if (interp != null) interp.variables.set(name, val);
 	}
 
-	public function call(func:String, ?args:Array<Dynamic>):Dynamic {
+	#if sys
+	public static function validateProcessSpawn(args:Array<Dynamic>):Void {
+		var cmd:String = (args != null && args.length > 0 && args[0] != null) ? Std.string(args[0]).trim() : '';
+		if (online.OnlineManager.isInMatch()) {
+			var msg = 'Process execution blocked during online match: ' + cmd;
+			backend.DebugTrace.code('WARN:CNE_PROC', msg);
+			throw msg;
+		}
+		#if android
+		var msg = 'Process execution is not supported on Android: ' + cmd;
+		backend.DebugTrace.code('WARN:CNE_PROC', msg);
+		throw msg;
+		#elseif !windows
+		if (cmd.length == 0) {
+			var msg = 'Empty process command blocked';
+			backend.DebugTrace.code('WARN:CNE_PROC', msg);
+			throw msg;
+		}
+		var normCmd:String = cmd.replace('\\', '/');
+		var lowCmd:String = normCmd.toLowerCase();
+		var winExts:Array<String> = ['.exe', '.bat', '.cmd', '.com', '.ps1', '.msi', '.scr', '.vbs'];
+		for (ext in winExts) {
+			if (lowCmd.endsWith(ext)) {
+				var msg = 'Unsupported Windows executable on this OS: ' + cmd;
+				backend.DebugTrace.code('WARN:CNE_PROC', msg);
+				throw msg;
+			}
+		}
+		var baseName:String = lowCmd.substr(lowCmd.lastIndexOf('/') + 1);
+		var winCmds:Array<String> = ['powershell', 'cmd', 'wscript', 'cscript', 'explorer'];
+		if (winCmds.indexOf(baseName) >= 0) {
+			var msg = 'Unsupported Windows command on this OS: ' + cmd;
+			backend.DebugTrace.code('WARN:CNE_PROC', msg);
+			throw msg;
+		}
+		if (normCmd.indexOf('/') >= 0) {
+			if (!FileSystem.exists(normCmd) || FileSystem.isDirectory(normCmd)) {
+				var msg = 'Process executable not found: ' + cmd;
+				backend.DebugTrace.code('WARN:CNE_PROC', msg);
+				throw msg;
+			}
+			var b0:Int = -1;
+			var b1:Int = -1;
+			var fi:sys.io.FileInput = null;
+			try {
+				fi = File.read(normCmd, true);
+				b0 = fi.readByte();
+				b1 = fi.readByte();
+			} catch (_:Dynamic) {}
+			if (fi != null) {
+				try { fi.close(); } catch (_:Dynamic) {}
+			}
+			if (b0 == 0x4D && b1 == 0x5A) {
+				var msg = 'Unsupported Windows PE executable on this OS: ' + cmd;
+				backend.DebugTrace.code('WARN:CNE_PROC', msg);
+				throw msg;
+			}
+		}
+		#end
+	}
+	#end
+
+	public function call(func:String, ?args:Array<Dynamic>, ?emptyArgFallback:Array<Dynamic> = null):Dynamic {
 		if (!active || interp == null || func == null) return null;
 		var fn:Dynamic = interp.variables.get(func);
 		if (fn == null && publicVariables.exists(func)) fn = publicVariables.get(func);
 		if (fn == null || !Reflect.isFunction(fn)) return null;
+		var useArgs = (args != null) ? args : [];
 		try {
-			return Reflect.callMethod(null, fn, args != null ? args : []);
+			return Reflect.callMethod(null, fn, useArgs);
 		} catch (e:Dynamic) {
+			if (emptyArgFallback != null && useArgs.length == 0 && Std.string(e).indexOf('Invalid number of parameters') >= 0) {
+				try {
+					return Reflect.callMethod(null, fn, emptyArgFallback);
+				} catch (e2:Dynamic) {
+					e = e2;
+				}
+			}
 			var lineInfo = '';
 			try {
 				var pi = interp.posInfos();
@@ -9471,7 +9592,7 @@ class CneScriptPack {
 		return list;
 	}
 
-	public function call(func:String, ?args:Array<Dynamic>):Dynamic {
+	public function call(func:String, ?args:Array<Dynamic>, ?emptyArgFallback:Array<Dynamic> = null):Dynamic {
 		var ret:Dynamic = null;
 		var ver:Int = _cbVersion;
 		var list = getScriptsForCallback(func);
@@ -9484,7 +9605,7 @@ class CneScriptPack {
 				if (traceCallsOnce && (func == 'update' || func == 'postUpdate')) {
 					backend.DebugTrace.code('CNE:SC', func + ' ' + s.fileName);
 				}
-				var r = s.call(func, args);
+				var r = s.call(func, args, emptyArgFallback);
 				if (r != null) ret = r;
 				if (_cbVersion != ver) {
 					// a script called importScript/addScript/scripts.add mid-callback (e.g. create)
@@ -10215,6 +10336,17 @@ class CneMultiKey {
 		};
 	}
 
+	// Characters with >4 custom singAnims (e.g. singEXTRA1/2) index directly by lane so 0..3 stay L/D/U/R.
+	public static inline function resolveSingDirection(sl:CneStrumLine, rawLane:Int, ?char:CneCharacter):Int {
+		var kc:Int = (sl != null && sl.keyCount > 0) ? sl.keyCount : 4;
+		var norm:Int = ((rawLane % kc) + kc) % kc;
+		if (kc > 4 && char != null && char.singAnims != null && char.singAnims.length > 4) {
+			return norm % char.singAnims.length;
+		}
+		var pat = getPatternForCount(kc);
+		return pat[norm % pat.length] % 4;
+	}
+
 	public static function getDefaultKeysForCount(keyCount:Int, ?includeModSave4K:Bool = false):Array<Array<Int>> {
 		var k = clampKeyCount(keyCount);
 		var res:Array<Array<Int>> = null;
@@ -10464,6 +10596,8 @@ class CneNote extends CneSprite {
 	public var _cneCanonicalScaleX:Float = 0.0;
 	public var _cneCanonicalScaleY:Float = 0.0;
 	public var _cneFullyClipped:Bool = false;
+	public var droppedMidHold:Bool = false;
+	public var _savedHoldColor:Int = -1;
 
 	public function new(strumLine:CneStrumLine, noteData:Int, strumTime:Float, ?sustainLength:Float = 0.0, ?isSustain:Bool = false, ?prevNote:CneNote = null, ?noteTypeID:Int = 0, ?noteType:String = "", ?deferGraphic:Bool = false) {
 		super();
@@ -10831,6 +10965,7 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 	public var autoXRatio:Float = 0.75;
 	public var autoXScale:Float = 1.0;
 	public var autoXSpacing:Float = 1.0;
+	public var _wideCompensatedX:Float = 0.0;
 	public var holdSubdivisions:Int = 1;
 	private var _scrollSpeed:Null<Float> = null;
 	public var scrollSpeed(get, set):Float;
@@ -10868,6 +11003,25 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 
 	override function set_cameras(Value:Array<FlxCamera>):Array<FlxCamera> {
 		var res = super.set_cameras(Value);
+		var targetOrigin:Float = 0.0;
+		if (Value != null && Value.length > 0 && Std.isOfType(Value[0], CneHudCamera)) {
+			var hc:CneHudCamera = cast Value[0];
+			if (hc._scriptWideOriginX != 0.0 && (hc.bgColor & 0xFF000000) == 0)
+				targetOrigin = hc._scriptWideOriginX;
+		}
+		var wantComp:Float = 0.0;
+		if (usesAutoX && targetOrigin != 0.0) {
+			var sess = CneSession.instance;
+			var autoHudW:Float = (sess != null && sess.camHUD != null) ? sess.camHUD.width : FlxG.width;
+			if (autoHudW > 1280.0) wantComp = (autoHudW - 1280.0) * autoXRatio;
+		}
+		var deltaComp:Float = wantComp - _wideCompensatedX;
+		if (Math.abs(deltaComp) > 0.01 && members != null) {
+			for (s in members) {
+				if (s != null) s.x -= deltaComp;
+			}
+			_wideCompensatedX = wantComp;
+		}
 		if (members != null) {
 			for (s in members) {
 				if (s != null) s.cameras = (Value != null) ? Value.copy() : null;
@@ -10908,7 +11062,10 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 		var baseX:Float = startingPos.x;
 		if (usesAutoX && kc != 4) {
 			var autoHudW:Float = (sess != null && sess.camHUD != null) ? sess.camHUD.width : FlxG.width;
-			baseX = (autoHudW * autoXRatio) - ((CneNote.swagWidth * effScaleMult * ((kc / 2.0) - 0.5) * spcMult) + CneNote.swagWidth * 0.5 * effScaleMult);
+			var effHudW:Float = (_wideCompensatedX > 0.0 && autoHudW > 1280.0) ? 1280.0 : autoHudW;
+			baseX = (effHudW * autoXRatio) - ((CneNote.swagWidth * effScaleMult * ((kc / 2.0) - 0.5) * spcMult) + CneNote.swagWidth * 0.5 * effScaleMult);
+		} else if (_wideCompensatedX > 0.0) {
+			baseX -= _wideCompensatedX;
 		}
 		var baseY:Float = startingPos.y + (CneNote.swagWidth * 0.5) - (CneNote.swagWidth * effScaleMult * 0.5);
 		if (sess != null) {
@@ -10943,6 +11100,15 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 			} else {
 				s.loadStrumGraphic(spritePath);
 				add(s);
+			}
+		}
+		if (sess != null && sess.generatedMusic && CneOptions.middleScroll && !online.LocalCoopManager.isActiveInMatch() && visible) {
+			var isRemMidGen:Bool = online.OnlineManager.isInMatch()
+				? (cpu && data != null && data.type != ADDITIONAL)
+				: (cpu && data != null && (data.type == OPPONENT || (data.notes != null && data.notes.length > 0)));
+			if (isRemMidGen) {
+				var midHudW:Float = (sess.camHUD != null) ? sess.camHUD.width : FlxG.width;
+				CneSession.applyMiddleScrollOpponentLayout(this, midHudW);
 			}
 		}
 	}
@@ -10984,7 +11150,7 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 		var useMidScrollHere:Bool = CneOptions.middleScroll && !online.LocalCoopManager.isActiveInMatch();
 		var isRemoteMidHere:Bool = (sess != null && online.OnlineManager.isInMatch())
 			? (cpu && data != null && data.type != ADDITIONAL)
-			: (data != null && data.type == OPPONENT);
+			: (cpu && data != null && (data.type == OPPONENT || (data.notes != null && data.notes.length > 0)));
 		for (i => s in members) {
 			if (s == null) continue;
 			s.alpha = prevAlpha;
@@ -11120,7 +11286,7 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 				if (nData.sLen > 0) {
 					var baseStepLen = CneConductor.stepCrochet > 0 ? CneConductor.stepCrochet : 150.0;
 					var stepLen = baseStepLen / subdiv;
-					if (nData.sLen > baseStepLen * 0.75) {
+					if (nData.sLen > baseStepLen * 0.25) {
 						var prev:CneNote = head;
 						var rem:Float = nData.sLen;
 						while (rem > 10.0) {
@@ -11140,6 +11306,13 @@ class CneStrumLine extends FlxTypedGroup<CneStrum> {
 						if (!pe.note.isSustainNote) {
 							pe.note._cneCanonicalScaleX = Math.max(0.2, Math.abs(pe.note.scale.x));
 							pe.note._cneCanonicalScaleY = Math.max(0.2, Math.abs(pe.note.scale.y));
+						} else if (!pe.note.isSustainEnd && pe.note.frameHeight > 0) {
+							pe.note.lastScrollSpeed = slScroll;
+							pe.note.scale.y = (pe.note.sustainLength * 0.45 * Math.abs(slScroll)) / pe.note.frameHeight + (Math.max(pe.note.gapFix, 1.5) / pe.note.frameHeight);
+							pe.note.updateHitbox();
+						}
+						if (isVSliceSus && pe.note.isSustainNote) {
+							pe.note.alpha = 1.0;
 						}
 					}
 				}
@@ -11443,12 +11616,20 @@ class CneHoldCover extends FlxSprite {
 		try {
 			var srcG:FlxGraphic = Paths.image('vslice/holdCoverPurple');
 			var xmlStr:String = Paths.getTextFromFile('images/vslice/holdCoverPurple.xml');
-			if (srcG == null || srcG.bitmap == null || !srcG.bitmap.readable || xmlStr == null || xmlStr.length == 0)
+			if (srcG == null || xmlStr == null || xmlStr.length == 0)
 				return null;
-			var srcBmp = srcG.bitmap;
+			var srcRes = objects.VSliceSustainTrail.resolveReadableBitmap(srcG);
+			var srcBmp = srcRes.bmp;
+			if (srcBmp == null || srcBmp.image == null || srcBmp.image.data == null) {
+				if (srcRes.owned && srcBmp != null) try { srcBmp.dispose(); } catch (_:Dynamic) {}
+				return null;
+			}
 			var w = srcBmp.width;
 			var h = srcBmp.height;
-			if (w <= 0 || h <= 0) return null;
+			if (w <= 0 || h <= 0) {
+				if (srcRes.owned) try { srcBmp.dispose(); } catch (_:Dynamic) {}
+				return null;
+			}
 			// native C++ ColorMatrixFilter converts to bright neutral grayscale in ~1ms
 			// (avoids stalling the main thread with a 350k-pixel Haxe getPixel32/setPixel32 loop)
 			var neutralBmp = new BitmapData(w, h, true, 0);
@@ -11459,6 +11640,7 @@ class CneHoldCover extends FlxSprite {
 				0,    0,    0,    1, 0
 			];
 			neutralBmp.applyFilter(srcBmp, new Rectangle(0, 0, w, h), new Point(0, 0), new openfl.filters.ColorMatrixFilter(mat));
+			if (srcRes.owned) try { srcBmp.dispose(); } catch (_:Dynamic) {}
 			var key = '__cne_holdCover_neutral__';
 			var ng = FlxGraphic.fromBitmapData(neutralBmp, false, key, true);
 			if (ng == null) { neutralBmp.dispose(); return null; }
@@ -11472,10 +11654,20 @@ class CneHoldCover extends FlxSprite {
 	}
 
 	static function sampleNoteColor(note:CneNote):Null<Int> {
-		if (note == null || note.graphic == null || note.frame == null) return null;
+		if (note == null) return null;
+		// honor Psych RGBPalette shaders directly when present on CNE notes
+		if (note.shader != null && Std.isOfType(note.shader, shaders.RGBPalette.RGBShaderReference)) {
+			var rgbRef:shaders.RGBPalette.RGBShaderReference = cast note.shader;
+			if (rgbRef != null && rgbRef.enabled)
+				return 0xFF000000 | (rgbRef.r & 0x00FFFFFF);
+		}
+		if (note.graphic == null || note.frame == null) {
+			return (note.color != 0xFFFFFFFF && note.color != -1) ? (0xFF000000 | (note.color & 0x00FFFFFF)) : null;
+		}
 		var gKey:String = (note.graphic.key != null) ? note.graphic.key : '';
 		var fName:String = (note.frame.name != null) ? note.frame.name : (note.frame.frame.x + ',' + note.frame.frame.y);
-		var cacheKey = gKey + '::' + fName;
+		var tintRgb:Int = note.color & 0x00FFFFFF;
+		var cacheKey = gKey + '::' + fName + '::' + tintRgb;
 		if (_noteColorCache.exists(cacheKey)) {
 			var cached = _noteColorCache.get(cacheKey);
 			return cached != 0 ? cached : null;
@@ -11551,6 +11743,15 @@ class CneHoldCover extends FlxSprite {
 			return null;
 		}
 		var packed:Int = 0xFF000000 | (outR << 16) | (outG << 8) | outB;
+		if (tintRgb != 0x00FFFFFF) {
+			var tr = ((tintRgb >>> 16) & 0xFF) / 255.0;
+			var tg = ((tintRgb >>> 8) & 0xFF) / 255.0;
+			var tb = (tintRgb & 0xFF) / 255.0;
+			packed = 0xFF000000
+				| (Std.int(Math.min(255, Math.round(outR * tr))) << 16)
+				| (Std.int(Math.min(255, Math.round(outG * tg))) << 8)
+				| Std.int(Math.min(255, Math.round(outB * tb)));
+		}
 		_noteColorCache.set(cacheKey, packed);
 		return packed;
 	}
@@ -11593,8 +11794,9 @@ class CneHoldCover extends FlxSprite {
 		colorDirection = colorDir % 4;
 		if (colorDirection < 0) colorDirection += 4;
 		isEnding = false;
-		visible = true;
-		alpha = strum.alpha;
+		var visNow:Bool = strum.exists && strum.visible && strum.alpha > 0.01 && (ownerLine == null || (ownerLine.exists && ownerLine.visible));
+		visible = visNow;
+		alpha = visNow ? strum.alpha : 0.0;
 		if (strum.cameras != null && strum.cameras.length > 0 && (cameras == null || cameras.length == 0 || cameras[0] != strum.cameras[0]))
 			cameras = strum.cameras.copy();
 
@@ -11642,6 +11844,13 @@ class CneHoldCover extends FlxSprite {
 
 	public function syncPos() {
 		if (targetStrum == null) return;
+		var visNow:Bool = targetStrum.exists && targetStrum.visible && targetStrum.alpha > 0.01
+			&& (ownerLine == null || (ownerLine.exists && ownerLine.visible));
+		visible = visNow;
+		if (!visNow) {
+			alpha = 0.0;
+			return;
+		}
 		var cx = targetStrum.x + targetStrum.width * 0.5;
 		var cy = targetStrum.y + targetStrum.height * 0.5;
 		x = cx - 157.5 * _coverScale;
@@ -11653,6 +11862,29 @@ class CneHoldCover extends FlxSprite {
 		if (!alive || isEnding) return;
 		isEnding = true;
 		animation.play('end', true);
+	}
+
+	override public function draw() {
+		if (targetStrum == null || !targetStrum.exists || !targetStrum.visible || targetStrum.alpha <= 0.01
+			|| (ownerLine != null && (!ownerLine.exists || !ownerLine.visible))
+			|| !visible || alpha <= 0) return;
+		var camList = cameras;
+		if (camList != null && camList.length > 0 && Std.isOfType(camList[0], CneHudCamera)) {
+			var hc:CneHudCamera = cast camList[0];
+			if (hc.downscroll) {
+				var prevY = y;
+				var prevFlip = hc._altFlipped;
+				hc._altFlipped = true;
+				var cy = targetStrum.y + targetStrum.height * 0.5;
+				// CneStrum draws flipped via alterScreenPosition; keep holdCover centered on visual receptor without rotated-frame ty jump
+				y = (hc.height - cy) - 153.5 * _coverScale;
+				super.draw();
+				y = prevY;
+				hc._altFlipped = prevFlip;
+				return;
+			}
+		}
+		super.draw();
 	}
 
 	override public function update(elapsed:Float) {
@@ -11695,6 +11927,11 @@ class CneCharacter extends CneSprite {
 	var _skinRefGlobalOffsetY:Float = 0.0;
 	var _skinBaseScaleX:Float = 1.0;
 	var _skinBaseScaleY:Float = 1.0;
+	var _skinRawScaleX:Float = 1.0;
+	var _skinRawScaleY:Float = 1.0;
+	var _skinRawRatio:Float = 1.0;
+	var _skinLastStage:CneStage = null;
+	var _skinLastPosKey:String = '';
 	var _skinRefScaleX:Float = 1.0;
 	var _skinRefScaleY:Float = 1.0;
 	var _skinBaseFlipX:Bool = false;
@@ -11980,6 +12217,9 @@ class CneCharacter extends CneSprite {
 	) {
 		if (skinChar == null) return;
 		onlineSkinDelegate = skinChar;
+		_skinRawScaleX = skinChar.scale.x;
+		_skinRawScaleY = skinChar.scale.y;
+		_skinRawRatio = skinChar.onlineScaleRatio;
 		curCharacter = (skinChar.curCharacter != null && skinChar.curCharacter.length > 0) ? skinChar.curCharacter : curCharacter;
 		onlineVirtualCharacter = (origChartCharName != null) ? origChartCharName : '';
 		onlineSkinLocked = true;
@@ -12030,6 +12270,9 @@ class CneCharacter extends CneSprite {
 			}
 		}
 
+		this.xml = (origChar != null && origChar.xml != null)
+			? origChar.xml
+			: new Access(Xml.parse('<character/>').firstElement());
 		if (origChar != null) {
 			playerOffsets = origChar.playerOffsets;
 			centeredCamera = origChar.centeredCamera;
@@ -12093,6 +12336,120 @@ class CneCharacter extends CneSprite {
 			_skinLipOverlay = states.stages.Sserafim.createStandaloneLipOverlay(skinChar, cam, skinHint);
 		} catch (_:Dynamic) { _skinLipOverlay = null; }
 		#end
+	}
+
+	public function realignToVirtualCharacter(origChar:CneCharacter, stageScaleY:Float, ?newPosKey:String = '', ?stg:CneStage = null) {
+		var skinChar = onlineSkinDelegate;
+		if (skinChar == null || origChar == null) return;
+		if (origChar.curCharacter != null && origChar.curCharacter.length > 0) {
+			onlineVirtualCharacter = origChar.curCharacter;
+			skinChar.onlineVirtualCharacter = onlineVirtualCharacter;
+		}
+		this.xml = (origChar.xml != null)
+			? origChar.xml
+			: new Access(Xml.parse('<character/>').firstElement());
+		if (stg != null) _skinLastStage = stg;
+		if (newPosKey != null && newPosKey.length > 0) _skinLastPosKey = newPosKey;
+
+		var prevAnim = skinChar.getAnimationName();
+		skinChar.scale.set(_skinRawScaleX, _skinRawScaleY);
+		skinChar.onlineScaleRatio = _skinRawRatio;
+		if (!skinChar.isAnimateAtlas) skinChar.updateHitbox();
+		else skinChar.origin.set(0, 0);
+		if (skinChar.isVSliceChar && !skinChar.isAnimateAtlas && skinChar.frameWidth > 0 && skinChar.frameHeight > 0)
+			skinChar.centerOrigin();
+		skinChar.dance(true);
+
+		var origBounds = CneCharacter.measureCneCharWorldBounds(origChar);
+		var skinBounds = online.OnlineCharPreviewUtil.measureVisualBounds(skinChar);
+		if (origBounds != null && skinBounds != null && origBounds.height > 10.0 && skinBounds.height > 10.0) {
+			var origH:Float = origBounds.height;
+			var curH:Float = skinBounds.height;
+			var stScRef:Float = (Math.abs(stageScaleY) > 0.05 && Math.isFinite(stageScaleY)) ? Math.abs(stageScaleY) : 1.0;
+			var mult = 1.0;
+			var isMicroStageChar = (origH < 320.0 * stScRef);
+			var saneFloorRef = Math.min(origH, 540.0 * stScRef);
+			if (curH < saneFloorRef * 0.68)
+				mult = (saneFloorRef * 0.85) / curH;
+			else if (isMicroStageChar && curH > origH * 1.25)
+				mult = Math.max(48.0, origH * 1.12) / curH;
+			else if (!isMicroStageChar && curH > origH * 1.25 && curH > 540.0 * stScRef)
+				mult = Math.max(origH * 1.12, 500.0 * stScRef) / curH;
+			var lowOrigName = (onlineVirtualCharacter != null) ? onlineVirtualCharacter.toLowerCase() : '';
+			if (lowOrigName.indexOf('invisi') >= 0 || origH > 900.0 * stScRef)
+				if (mult > 1.0) mult = 1.0;
+			if (Math.isFinite(mult) && Math.abs(mult - 1.0) > 0.015) {
+				mult = Math.max(0.18, Math.min(2.2, mult));
+				skinChar.scale.set(skinChar.scale.x * mult, skinChar.scale.y * mult);
+				skinChar.onlineScaleRatio *= mult;
+				if (!skinChar.isAnimateAtlas) skinChar.updateHitbox();
+				else skinChar.origin.set(0, 0);
+				if (skinChar.isVSliceChar && !skinChar.isAnimateAtlas && skinChar.frameWidth > 0 && skinChar.frameHeight > 0)
+					skinChar.centerOrigin();
+				var curA = skinChar.getAnimationName();
+				if (curA != null && curA.length > 0 && skinChar.hasAnimation(curA))
+					skinChar.playAnim(curA, true);
+				skinBounds = online.OnlineCharPreviewUtil.measureVisualBounds(skinChar);
+			}
+		}
+
+		this.setPosition(origChar.x, origChar.y);
+		this.scrollFactor.set(origChar.scrollFactor.x, origChar.scrollFactor.y);
+		this.flipX = origChar.flipX;
+		this.alpha = origChar.alpha;
+		this.angle = origChar.angle;
+		this.zoomFactor = origChar.zoomFactor;
+		this.scale.set(origChar.scale.x, origChar.scale.y);
+		playerOffsets = origChar.playerOffsets;
+		centeredCamera = origChar.centeredCamera;
+		if (origChar.globalOffset != null)
+			globalOffset.set(origChar.globalOffset.x, origChar.globalOffset.y);
+		this.frameWidth = origChar.frameWidth;
+		this.frameHeight = origChar.frameHeight;
+		this.width = origChar.width;
+		this.height = origChar.height;
+
+		_skinRefGlobalOffsetX = (globalOffset != null) ? globalOffset.x : 0.0;
+		_skinRefGlobalOffsetY = (globalOffset != null) ? globalOffset.y : 0.0;
+		_skinBaseOffX = (isPlayer != playerOffsets) ? _skinRefGlobalOffsetX : -_skinRefGlobalOffsetX;
+		_skinBaseOffY = -_skinRefGlobalOffsetY;
+
+		if (origBounds != null && skinBounds != null) {
+			var origFeetX:Float = (origBounds.left + origBounds.right) * 0.5;
+			var origFeetY:Float = origBounds.bottom;
+			var desiredSkinX:Float = origFeetX - (skinBounds.left + skinBounds.right) * 0.5;
+			var desiredSkinY:Float = origFeetY - skinBounds.bottom;
+			var dx = desiredSkinX - this.x;
+			var dy = desiredSkinY - this.y;
+			_skinAlignOffX = (Math.isFinite(dx) && Math.abs(dx) < 4000) ? dx : 0.0;
+			_skinAlignOffY = (Math.isFinite(dy) && Math.abs(dy) < 4000) ? dy : 0.0;
+		} else {
+			_skinAlignOffX = 0.0;
+			_skinAlignOffY = 0.0;
+		}
+		_baseHalfW = this.width * 0.5;
+		_baseHalfH = this.height * 0.5;
+		_skinBaseScaleX = skinChar.scale.x;
+		_skinBaseScaleY = skinChar.scale.y;
+		_skinRefScaleX = (this.scale.x != 0.0) ? this.scale.x : 1.0;
+		_skinRefScaleY = (this.scale.y != 0.0) ? this.scale.y : 1.0;
+		_skinBaseFlipX = skinChar.flipX;
+		_skinRefFlipX = this.flipX;
+
+		var origCamPt = origChar.getCameraPosition();
+		if (origCamPt != null) {
+			var oCamOffX:Float = (origChar.cameraOffset != null) ? origChar.cameraOffset.x : 0.0;
+			var oCamOffY:Float = (origChar.cameraOffset != null) ? origChar.cameraOffset.y : 0.0;
+			cameraOffset.set(oCamOffX, oCamOffY);
+			_skinCamBaseRelX = origCamPt.x - this.x - oCamOffX;
+			_skinCamBaseRelY = origCamPt.y - this.y - oCamOffY;
+			_hasSkinCamFocus = true;
+			origCamPt.put();
+		}
+
+		if (prevAnim != null && prevAnim.length > 0 && skinChar.hasAnimation(prevAnim))
+			skinChar.playAnim(prevAnim, true);
+		syncOnlineSkinDelegate();
 	}
 
 	// CNE semantics: globalOffset is live and applied through sprite offset so stage x/y stays canonical
@@ -12293,12 +12650,25 @@ class CneCharacter extends CneSprite {
 					var sprPath = 'characters/' + sprName;
 					if (!CneAssets.exists(CnePaths.image(sprPath)) && CneAssets.exists(CnePaths.image(sprName)))
 						sprPath = sprName;
+					else if (!CneAssets.exists(CnePaths.image(sprPath)) && !CneAssets.exists(CnePaths.image(sprName))) {
+						var psychBaseAlias:String = switch (sprName.toLowerCase()) {
+							case 'bf' | 'boyfriend': 'characters/BOYFRIEND';
+							case 'bf-dead' | 'boyfriend-dead': 'characters/BOYFRIEND_DEAD';
+							case 'gf' | 'girlfriend': 'characters/GF_assets';
+							default: null;
+						};
+						if (psychBaseAlias != null) sprPath = psychBaseAlias;
+					}
 					var cfKey = CneAssets.resolveModScope() + '::' + sprPath;
 					var cachedCol = cachedFrames.get(cfKey);
 					if (cachedCol != null && Paths.isGraphicValid(cachedCol.parent)) {
 						this.frames = cachedCol;
 					} else {
 						loadSprite(sprPath);
+						if (this.frames == null) {
+							var psFrames = Paths.getSparrowAtlas(sprPath);
+							if (psFrames != null) this.frames = psFrames;
+						}
 						if (this.frames != null && Paths.isGraphicValid(this.frames.parent))
 							cachedFrames.set(cfKey, this.frames);
 					}
@@ -12798,11 +13168,37 @@ class CneStage extends FlxBasic {
 			? (characterPoses.exists(posName) ? characterPoses.get(posName) : characterPoses.get(lookupChar))
 			: (characterPoses.exists(lookupChar) ? characterPoses.get(lookupChar) : characterPoses.get(posName));
 		if (charPos != null) {
-			charPos.prepareCharacter(char, id);
+			if (char.onlineSkinLocked && char.onlineSkinDelegate != null) {
+				// Re-align locked skin cleanly from a fresh virtual character at the new stage pose (never double-multiply!)
+				if (char.onlineVirtualCharacter != null && char.onlineVirtualCharacter.length > 0) {
+					var virt = new CneCharacter(0, 0, char.onlineVirtualCharacter, char.isPlayer);
+					charPos.prepareCharacter(virt, id);
+					virt.dance(true);
+					char.realignToVirtualCharacter(virt, charPos.scale.y, posName, this);
+					virt.destroy();
+				} else {
+					char.setPosition(charPos.x + (id * charPos.charSpacingX), charPos.y + (id * charPos.charSpacingY));
+					char.scrollFactor.set(charPos.scrollFactor.x, charPos.scrollFactor.y);
+					char.syncOnlineSkinDelegate();
+				}
+			} else {
+				charPos.prepareCharacter(char, id);
+			}
 			if (state != null) {
 				var idx:Int = state.members.indexOf(charPos);
-				if (idx >= 0) state.insert(idx, char);
-				else state.add(char);
+				if (idx >= 0) {
+					if (char.onlineSkinLocked) {
+						var oldIdx:Int = state.members.indexOf(char);
+						if (oldIdx >= 0) {
+							state.remove(char, true);
+							if (oldIdx < idx) idx--;
+						}
+					}
+					if (idx >= state.members.length) state.add(char);
+					else state.insert(idx, char);
+				} else if (!char.onlineSkinLocked || state.members.indexOf(char) < 0) {
+					state.add(char);
+				}
 			}
 		} else if (state != null) {
 			state.add(char);
@@ -13030,6 +13426,7 @@ class CneSession {
 	var _onlineLockedDadChar:CneCharacter = null;
 	var _onlineLockedBfStrumLine:CneStrumLine = null;
 	var _onlineLockedDadStrumLine:CneStrumLine = null;
+	var _hiddenSwappedChars:Array<CneCharacter> = [];
 	var _onlinePrimaryOppLine:CneStrumLine = null;
 	var _onlinePrimaryPlrLine:CneStrumLine = null;
 	var _onlinePlayerChars:Map<String, CneCharacter> = new Map();
@@ -13040,8 +13437,28 @@ class CneSession {
 	var _onlineRemotePopupOwners:Map<flixel.FlxBasic, String> = new Map();
 	public var vsliceHoldCovers:FlxTypedGroup<CneHoldCover> = null;
 	var _activeHoldCovers:Map<CneStrum, CneHoldCover> = new Map();
+	var _replayHeldLanes:Array<Bool> = [];
+	var _replayPendingRelease:Array<Bool> = [];
 	var _uiGraphicCache:Map<String, FlxGraphic> = new Map();
 	var _staleHoldStrums:Array<CneStrum> = [];
+	var _midScrollAutoCam:FlxCamera = null;
+	var _midScrollBaseCamX:Float = 0.0;
+	var _midScrollBaseScrollOffset:Float = 0.0;
+	var _midScrollPlayerShiftX:Map<CneStrumLine, {delta:Float, origRatio:Float}> = new Map();
+	#if mobile
+	var _autoSpaceBg:FlxSprite = null;
+	var _autoSpaceTxt:FlxText = null;
+	var _autoSpaceHeld:Bool = false;
+	var _autoSpaceX:Float = 0.0;
+	var _autoSpaceY:Float = 0.0;
+	var _autoSpaceW:Float = 128.0;
+	var _autoSpaceH:Float = 56.0;
+	var _activeTouchLanes:Array<Int> = null;
+	var _activeTouchLaneSig:String = '';
+	var _activeTouchVisMask:Int = -1;
+	var _activeTouchKc:Int = -1;
+	var _activeTouchCustom:Bool = false;
+	#end
 	var keyCount:Int = 4;
 	public var portedKeyCount:Int = 0;
 	var isMultiKeySong:Bool = false;
@@ -13102,29 +13519,62 @@ class CneSession {
 		return low.indexOf('multikey') >= 0 || low.indexOf('modchart') >= 0 || low.indexOf('mechanics') >= 0;
 	}
 
+	function enforceSingleLockedSkin(locked:CneCharacter, sl:CneStrumLine, posKey:String) {
+		if (locked == null || sl == null) return;
+		if (sl.characters != null && sl.characters.length > 0 && sl.characters[0] != locked) {
+			var swapped = sl.characters[0];
+			var swapIdx:Int = -1;
+			if (swapped != null && swapped != locked) {
+				var stScY:Float = 1.0;
+				if (stage != null) {
+					var cp = stage.characterPoses.exists(swapped.curCharacter) ? stage.characterPoses.get(swapped.curCharacter) : stage.characterPoses.get(posKey);
+					if (cp != null && Math.abs(cp.scale.y) > 0.05) stScY = cp.scale.y;
+				}
+				locked.realignToVirtualCharacter(swapped, stScY, posKey, stage);
+				swapped.visible = false;
+				swapped.active = false;
+				if (!_hiddenSwappedChars.contains(swapped)) _hiddenSwappedChars.push(swapped);
+				if (host != null) {
+					swapIdx = host.members.indexOf(swapped);
+					host.remove(swapped, true);
+				}
+			}
+			sl.characters[0] = locked;
+			if (host != null) {
+				if (swapIdx >= 0) {
+					var oldLockedIdx:Int = host.members.indexOf(locked);
+					if (oldLockedIdx >= 0) {
+						host.remove(locked, true);
+						if (oldLockedIdx < swapIdx) swapIdx--;
+					}
+					if (swapIdx >= host.members.length) host.add(locked);
+					else host.insert(swapIdx, locked);
+				} else if (host.members.indexOf(locked) < 0) {
+					host.add(locked);
+				}
+			}
+		} else if (host != null && host.members.indexOf(locked) < 0) {
+			host.add(locked);
+		}
+	}
+
 	inline function enforceOnlineLockedSkins() {
 		if (_onlineLockedBfChar != null) {
-			if (boyfriend != _onlineLockedBfChar)
-				boyfriend = _onlineLockedBfChar;
-			if (_onlineLockedBfStrumLine != null && _onlineLockedBfStrumLine.characters != null && _onlineLockedBfStrumLine.characters.length > 0
-				&& _onlineLockedBfStrumLine.characters[0] != _onlineLockedBfChar) {
-				var swapped = _onlineLockedBfStrumLine.characters[0];
-				if (swapped != null) { swapped.visible = false; swapped.active = false; }
-				_onlineLockedBfStrumLine.characters[0] = _onlineLockedBfChar;
-				if (host != null && host.members.indexOf(_onlineLockedBfChar) < 0)
-					host.add(_onlineLockedBfChar);
-			}
+			enforceSingleLockedSkin(_onlineLockedBfChar, _onlineLockedBfStrumLine, 'boyfriend');
+			if (boyfriend != _onlineLockedBfChar) boyfriend = _onlineLockedBfChar;
 		}
 		if (_onlineLockedDadChar != null) {
-			if (dad != _onlineLockedDadChar)
-				dad = _onlineLockedDadChar;
-			if (_onlineLockedDadStrumLine != null && _onlineLockedDadStrumLine.characters != null && _onlineLockedDadStrumLine.characters.length > 0
-				&& _onlineLockedDadStrumLine.characters[0] != _onlineLockedDadChar) {
-				var swapped = _onlineLockedDadStrumLine.characters[0];
-				if (swapped != null) { swapped.visible = false; swapped.active = false; }
-				_onlineLockedDadStrumLine.characters[0] = _onlineLockedDadChar;
-				if (host != null && host.members.indexOf(_onlineLockedDadChar) < 0)
-					host.add(_onlineLockedDadChar);
+			enforceSingleLockedSkin(_onlineLockedDadChar, _onlineLockedDadStrumLine, 'dad');
+			if (dad != _onlineLockedDadChar) dad = _onlineLockedDadChar;
+		}
+		if (_hiddenSwappedChars.length > 0) {
+			for (hc in _hiddenSwappedChars) {
+				if (hc == null) continue;
+				if (hc.visible) {
+					hc.visible = false;
+					if (host != null && host.members.indexOf(hc) >= 0) host.remove(hc, true);
+				}
+				if (hc.active) hc.active = false;
 			}
 		}
 	}
@@ -13243,9 +13693,20 @@ class CneSession {
 			}
 		} catch (_:Dynamic) {}
 		portedKeyCount = 0;
-		var wantPortKeys:Int = online.OnlineManager.isInMatch()
-			? online.OnlineManager.matchPortKeys
-			: backend.ManiaUtil.getConfiguredPortKeys();
+		var cWatchingRep:Bool = (host != null && @:privateAccess host._isWatchingReplay && online.competitive.CompetitiveReplay.activeReplayData != null);
+		var wantPortKeys:Int = if (cWatchingRep) {
+			var rData:Dynamic = online.competitive.CompetitiveReplay.activeReplayData;
+			var rawPk:Dynamic = (rData.portkeys != null) ? rData.portkeys
+				: ((rData.gameplay_modifiers != null && rData.gameplay_modifiers.portkeys != null) ? rData.gameplay_modifiers.portkeys : 'Off');
+			var pkStr:String = Std.string(rawPk).trim().toLowerCase();
+			if (pkStr.endsWith('k')) pkStr = pkStr.substr(0, pkStr.length - 1);
+			var pkVal:Null<Int> = (pkStr.length > 0 && pkStr != 'off' && pkStr != '0') ? Std.parseInt(pkStr) : null;
+			(pkVal != null && pkVal >= 1 && pkVal <= 9) ? pkVal : 0;
+		} else if (online.OnlineManager.isInMatch()) {
+			online.OnlineManager.matchPortKeys;
+		} else {
+			(!states.PlayState.chartingMode ? backend.ManiaUtil.getConfiguredPortKeys() : 0);
+		}
 		if (SONG != null && SONG.strumLines != null && wantPortKeys >= 1 && wantPortKeys <= 9) {
 			var anyPorted = false;
 			var newStrumLines:Array<CneChartStrumLine> = [];
@@ -13443,6 +13904,18 @@ class CneSession {
 			captureOnlineCanonicalStrums(null);
 		for (sl in strumLines.members) {
 			if (sl != null) sl.generateNotes(sl.data, -50.0);
+		}
+		var useMidScrollAfter:Bool = CneOptions.middleScroll && !online.LocalCoopManager.isActiveInMatch();
+		if (useMidScrollAfter && camHUD != null) {
+			var midHudW:Float = camHUD.width;
+			var isOnlineNow:Bool = online.OnlineManager.isInMatch();
+			for (sl in strumLines.members) {
+				if (sl == null || !sl.visible) continue;
+				var isRem:Bool = isOnlineNow
+					? (sl.cpu && sl.data != null && sl.data.type != ADDITIONAL)
+					: (sl.cpu && sl.data != null && (sl.data.type == OPPONENT || (sl.data.notes != null && sl.data.notes.length > 0)));
+				if (isRem) applyMiddleScrollOpponentLayout(sl, midHudW);
+			}
 		}
 		generatedMusic = true;
 	}
@@ -14023,8 +14496,9 @@ class CneSession {
 
 	public static function applyMiddleScrollOpponentLayout(sl:CneStrumLine, hudW:Float):Void {
 		if (sl == null || sl.members == null || sl.members.length == 0) return;
-		var oppAlpha:Float = (ClientPrefs.data != null && !ClientPrefs.data.opponentStrums) ? 0.0 : 0.35;
 		var n:Int = sl.members.length;
+		var hideMultikey:Bool = (n >= 6);
+		var oppAlpha:Float = (hideMultikey || (ClientPrefs.data != null && !ClientPrefs.data.opponentStrums)) ? 0.0 : 0.35;
 		if (n >= 2) {
 			var half:Int = Math.ceil(n / 2);
 			var first = sl.members[0];
@@ -14032,6 +14506,8 @@ class CneSession {
 			var gap:Float = (first != null && second != null) ? (second.x - first.x) : CneNote.swagWidth;
 			if (gap <= 0) gap = CneNote.swagWidth;
 			var margin:Float = 40.0;
+			if (oppAlpha > 0.0 && (margin + half * gap) > (hudW * 0.5 - half * gap * 0.85))
+				oppAlpha = 0.0;
 			for (i in 0...n) {
 				var st = sl.members[i];
 				if (st == null) continue;
@@ -14120,6 +14596,7 @@ class CneSession {
 		var dadOrigName:String = 'dad';
 		_onlinePrimaryOppLine = null;
 		_onlinePrimaryPlrLine = null;
+		_midScrollPlayerShiftX.clear();
 
 		var primaryOppIdx:Int = -1;
 		var primaryPlrIdx:Int = -1;
@@ -14226,16 +14703,22 @@ class CneSession {
 				if (idx == primaryOppIdx) { _ratio = 0.25; forceOnlineAutoX = true; }
 				else if (idx == primaryPlrIdx) { _ratio = 0.75; forceOnlineAutoX = true; }
 			}
+			var _origRatio:Float = _ratio;
 			if (useMidScroll && isLocalMid) _ratio = 0.5;
 			var _scl:Float = (slData.strumScale != null && slData.strumScale > 0) ? slData.strumScale : 1.0;
 			var _spcMult:Float = (slData.strumSpacing != null && slData.strumSpacing > 0) ? slData.strumSpacing : 1.0;
 			var _autoX:Float = (hudW * _ratio) - ((CneNote.swagWidth * _scl * ((4 / 2) - 0.5) * _spcMult) + CneNote.swagWidth * 0.5 * _scl);
+			var _origAutoX:Float = (hudW * _origRatio) - ((CneNote.swagWidth * _scl * ((4 / 2) - 0.5) * _spcMult) + CneNote.swagWidth * 0.5 * _scl);
+			var _origSx:Float = (slData.strumPos != null && slData.strumPos.length >= 1 && slData.strumPos[0] != 0 && !forceOnlineAutoX) ? slData.strumPos[0] : _origAutoX;
 			var slUsesAutoX:Bool = !(slData.strumPos != null && slData.strumPos.length >= 1 && slData.strumPos[0] != 0 && !forceOnlineAutoX && !(useMidScroll && isLocalMid));
 			var sx:Float = slUsesAutoX ? _autoX : slData.strumPos[0];
 			var sy:Float = (slData.strumPos != null && slData.strumPos.length >= 2) ? slData.strumPos[1] : baseY;
 			var sc:Float = _scl;
 
 			var sl = new CneStrumLine(chars, FlxPoint.get(sx, sy), sc, isCpu, role == OPPONENT, slData, kc);
+			if (useMidScroll && isLocalMid && Math.abs(sx - _origSx) > 1.0) {
+				_midScrollPlayerShiftX.set(sl, {delta: sx - _origSx, origRatio: _origRatio});
+			}
 			sl.ID = idx;
 			sl.strumSpacing = _spcMult;
 			sl.usesAutoX = slUsesAutoX;
@@ -14504,6 +14987,8 @@ class CneSession {
 			enforceOnlineLockedSkins();
 		if (online.OnlineManager.isInMatch() && isOnlineModchartLocked())
 			enforceOnlineModchartFairPlay(0.0, false);
+		rescueOffscreenMiddleScrollStrums();
+		initMiddleScrollCustomCamCenter();
 		// Respect scripts that explicitly repositioned camFollow in postCreate (e.g. stage scripts overriding startCamPos)
 		var scriptMovedCam:Bool = (camFollow != null && (Math.abs(camFollow.x - preCamX) > 0.01 || Math.abs(camFollow.y - preCamY) > 0.01));
 		if (!scriptMovedCam) {
@@ -14524,13 +15009,14 @@ class CneSession {
 		ensureOverlayCamerasOrder();
 		online.competitive.CompetitiveReplay.activeRecorder = null;
 		try {
+			var cWatchingReplay = (host != null && @:privateAccess host._isWatchingReplay);
 			var cOnline = online.OnlineManager.isInMatch();
 			var cRoomOver = cOnline && (online.OnlineManager.matchOverchart > 0 || (online.OnlineManager.room != null && online.OnlineManager.room.overchart != null && online.OnlineManager.room.overchart > 0));
-			if (!states.PlayState.chartingMode && !isBotplay() && !practiceMode && (!cOnline || (!isNotesOnlyMode() && !cRoomOver)) && _prePortCompCanon != null && _prePortCompHash != null && _prePortCompHash.length == 64) {
+			if (!cWatchingReplay && !states.PlayState.chartingMode && !isBotplay() && !practiceMode && (!cOnline || (!isNotesOnlyMode() && !cRoomOver)) && _prePortCompCanon != null && _prePortCompHash != null && _prePortCompHash.length == 64) {
 				var cMod = (CNECompact.activeMod != null) ? CNECompact.activeMod : '';
 				var cDiff = (difficulty != null && difficulty.length > 0) ? difficulty : 'normal';
 				var cSong = (SONG != null && SONG.meta != null && SONG.meta.name != null) ? SONG.meta.name : 'Unknown';
-				var cLenMs = (inst != null && inst.length > 0) ? Std.int(inst.length) : Std.int(songLength);
+				var cLenMs = Std.int(Math.max(songLength, (inst != null && inst.length > 0) ? inst.length : 0.0));
 				var cOpp = cOnline ? ((host != null) ? !host.onlinePlaysAsBF() : opponentMode) : opponentMode;
 				var cMirror = cOnline ? online.OnlineManager.currentMatchMirrorUrl : '';
 				var cKeys = (portedKeyCount > 0) ? portedKeyCount : keyCount;
@@ -14540,6 +15026,10 @@ class CneSession {
 				);
 			}
 		} catch (_:Dynamic) {}
+		#if mobile
+		initAutoSpaceButton();
+		syncVisibleTouchHitbox();
+		#end
 		if (!onlineWaitingStart) startCountdown();
 		try {
 			for (i in 0...strumLines.members.length) {
@@ -14557,6 +15047,267 @@ class CneSession {
 		} catch (e:Dynamic) { backend.DebugTrace.code('CNE:DIAG_ERR', Std.string(e)); }
 		backend.DebugTrace.code('CNE:POST_OUT');
 	}
+
+	function getTouchActionForLane(hb:mobile.TouchHitbox, lane:Int):String {
+		if (hb == null || lane < 0 || lane >= 20) return null;
+		#if mobile
+		if (_activeTouchLanes != null && _activeTouchLanes.length > 0) {
+			var slot = _activeTouchLanes.indexOf(lane);
+			if (slot < 0) return null;
+			var visKc = _activeTouchLanes.length;
+			return (visKc <= 9) ? ManiaUtil.getKeysArray(visKc - 1)[slot] : ('codename_lane_' + slot);
+		}
+		#end
+		var touchSlot = CneControlsProxy.getTouchSlotForLane(keyCount, lane);
+		return (keyCount <= 9) ? ManiaUtil.getKeysArray(keyCount - 1)[touchSlot] : ('codename_lane_' + touchSlot);
+	}
+
+	#if mobile
+	function syncVisibleTouchHitbox() {
+		var hb = mobile.TouchHitbox.current;
+		if (hb == null || strumLines == null || strumLines.members == null) return;
+		if (portedKeyCount > 0) {
+			_activeTouchLanes = null;
+			_activeTouchVisMask = -1;
+			_activeTouchKc = -1;
+			_activeTouchCustom = false;
+			_activeTouchLaneSig = '';
+			return;
+		}
+		var targetRole:Int = opponentMode ? OPPONENT : PLAYER;
+		var localSl:CneStrumLine = null;
+		for (sl in strumLines.members) {
+			if (sl == null || sl.cpu || sl.data == null || sl.members == null || sl.members.length == 0) continue;
+			if (sl.data.type == targetRole) { localSl = sl; break; }
+			if (localSl == null) localSl = sl;
+		}
+		if (localSl == null || localSl.members == null || localSl.members.length <= 4) {
+			_activeTouchLanes = null;
+			_activeTouchVisMask = -1;
+			_activeTouchKc = -1;
+			_activeTouchCustom = false;
+			_activeTouchLaneSig = '';
+			return;
+		}
+		var mLen:Int = localSl.members.length;
+		var visMask:Int = 0;
+		var visCount:Int = 0;
+		var canMask:Bool = (mLen <= 30);
+		var order = CneControlsProxy.customLaneOrderByKeyCount.get(localSl.keyCount);
+		if (canMask) {
+			for (i in 0...mLen) {
+				var s = localSl.members[i];
+				if (s != null && s.exists && s.visible && s.alpha > 0.05) {
+					visMask |= (1 << i);
+					visCount++;
+				}
+			}
+			if (visCount == 0) return;
+			var useCustomFast = (visCount == localSl.keyCount && order != null && order.length == localSl.keyCount);
+			if (visMask == _activeTouchVisMask && localSl.keyCount == _activeTouchKc && hb.codenameKeyCount == visCount && useCustomFast == _activeTouchCustom) {
+				if (useCustomFast) return;
+				var orderSame = true;
+				var lastLanes = _activeTouchLanes;
+				var prevX:Float = -1e9;
+				if (lastLanes != null && lastLanes.length == visCount) {
+					for (lane in lastLanes) {
+						var sa = localSl.members[lane];
+						var sx:Float = (sa != null) ? sa.x : prevX;
+						if (sx < prevX - 4.0) { orderSame = false; break; }
+						prevX = sx;
+					}
+				} else {
+					for (i in 0...mLen) {
+						if ((visMask & (1 << i)) == 0) continue;
+						var sa = localSl.members[i];
+						var sx:Float = (sa != null) ? sa.x : prevX;
+						if (sx < prevX - 4.0) { orderSame = false; break; }
+						prevX = sx;
+					}
+				}
+				if (orderSame) return;
+			}
+		}
+		var vis:Array<Int> = [];
+		for (i in 0...mLen) {
+			if (canMask) {
+				if ((visMask & (1 << i)) != 0) vis.push(i);
+			} else {
+				var s = localSl.members[i];
+				if (s != null && s.exists && s.visible && s.alpha > 0.05) vis.push(i);
+			}
+		}
+		if (vis.length == 0) return;
+
+		var useCustomOrder = (vis.length == localSl.keyCount && order != null && order.length == localSl.keyCount);
+		if (useCustomOrder) {
+			vis = order.copy();
+		} else {
+			vis.sort(function(a:Int, b:Int):Int {
+				var sa = localSl.members[a];
+				var sb = localSl.members[b];
+				var dx:Float = (sa != null && sb != null) ? (sa.x - sb.x) : 0.0;
+				if (Math.abs(dx) > 4.0) return dx < 0 ? -1 : 1;
+				return a - b;
+			});
+		}
+		var isIdentityOrder = (vis.length == localSl.keyCount);
+		if (isIdentityOrder) {
+			for (i in 0...vis.length) if (vis[i] != i) { isIdentityOrder = false; break; }
+		}
+		_activeTouchVisMask = canMask ? visMask : -1;
+		_activeTouchKc = localSl.keyCount;
+		_activeTouchCustom = useCustomOrder;
+		var sig = vis.join(',');
+		if (sig == _activeTouchLaneSig && hb.codenameKeyCount == vis.length) {
+			_activeTouchLanes = isIdentityOrder ? null : vis;
+			return;
+		}
+		_activeTouchLaneSig = sig;
+		_activeTouchLanes = isIdentityOrder ? null : vis;
+
+		var pat = CneMultiKey.getPatternForCount(localSl.keyCount);
+		var isStd4K = (vis.length == 4 && vis[0] == 0 && vis[1] == 1 && vis[2] == 2 && vis[3] == 3);
+		var cols:Array<FlxColor> = [];
+		var labels:Array<String> = [];
+		for (lane in vis) {
+			var dir:Int = isStd4K ? lane : ((lane < 4) ? lane : (pat[lane % pat.length] % 4));
+			cols.push(switch (dir) {
+				case 0: 0xFFC24B99;
+				case 1: 0xFF00FFFF;
+				case 2: 0xFF12FA05;
+				default: 0xFFF9393F;
+			});
+			labels.push((!isStd4K && lane >= 4) ? ('E' + (lane - 3)) : switch (dir) {
+				case 0: 'L';
+				case 1: 'D';
+				case 2: 'U';
+				default: 'R';
+			});
+		}
+		hb.setCodenameDynamicLayout(vis.length, cols, labels);
+	}
+	#end
+
+	#if mobile
+	function scriptsUseSpaceKey():Bool {
+		if (scripts == null || scripts.scripts == null) return false;
+		var spaceRe = ~/\bFlxG\.keys\.(?:justPressed|pressed|justReleased|anyJustPressed|anyPressed|anyJustReleased)\.SPACE\b|\bFlxG\.keys\.checkStatus\s*\([^)]*\bSPACE\b/;
+		for (sc in scripts.scripts) {
+			if (sc == null || !sc.active || sc.rawCode == null || sc.rawCode.indexOf('SPACE') < 0) continue;
+			var stripped = ~/\/\*[\s\S]*?\*\//g.replace(sc.rawCode, '');
+			stripped = ~/\/\/[^\n]*/g.replace(stripped, '');
+			if (spaceRe.match(stripped)) return true;
+		}
+		return false;
+	}
+
+	function initAutoSpaceButton() {
+		if (host == null || host.camMobile == null) return;
+		if (mobile.TouchHitbox.hasExtraKey('SPACE') || mobile.TouchAuxButtons.hasKey('SPACE')) {
+			backend.DebugTrace.code('CNE:AUTO_SPACE', 'skipped=manual_exists');
+			return;
+		}
+		if (!scriptsUseSpaceKey()) return;
+		if (isBotplay()) {
+			backend.DebugTrace.code('CNE:AUTO_SPACE', 'detected=true shown=false(botplay)');
+			return;
+		}
+
+		_autoSpaceW = 128.0;
+		_autoSpaceH = 56.0;
+		_autoSpaceX = FlxG.width - _autoSpaceW - 22.0;
+		_autoSpaceY = FlxG.height - _autoSpaceH - 120.0;
+
+		var bmp = new openfl.display.BitmapData(Std.int(_autoSpaceW), Std.int(_autoSpaceH), true, 0x00000000);
+		var shp = new openfl.display.Shape();
+		shp.graphics.beginFill(0x181C28, 0.52);
+		shp.graphics.lineStyle(2.0, 0xFFFFFF, 0.55);
+		shp.graphics.drawRoundRect(2, 2, _autoSpaceW - 4, _autoSpaceH - 4, 20, 20);
+		shp.graphics.endFill();
+		bmp.draw(shp, null, null, null, null, true);
+
+		_autoSpaceBg = new FlxSprite(_autoSpaceX, _autoSpaceY).loadGraphic(FlxGraphic.fromBitmapData(bmp, false, '__cne_auto_space_btn', true));
+		_autoSpaceBg.scrollFactor.set();
+		_autoSpaceBg.cameras = [host.camMobile];
+		_autoSpaceBg.alpha = 0.72;
+		host.add(_autoSpaceBg);
+
+		_autoSpaceTxt = new FlxText(_autoSpaceX, _autoSpaceY + (_autoSpaceH - 22) * 0.5, _autoSpaceW, 'SPACE', 18);
+		_autoSpaceTxt.setFormat(Paths.font('vcr.ttf'), 18, 0xFFFFFFFF, CENTER);
+		_autoSpaceTxt.scrollFactor.set();
+		_autoSpaceTxt.cameras = [host.camMobile];
+		host.add(_autoSpaceTxt);
+		backend.DebugTrace.code('CNE:AUTO_SPACE', 'enabled');
+	}
+
+	@:access(flixel.input.FlxKeyManager)
+	function setAutoSpaceFlxKey(down:Bool) {
+		if (FlxG.keys == null) return;
+		var key = FlxG.keys.getKey(FlxKey.SPACE);
+		if (key == null) return;
+		if (down) {
+			if (!key.pressed) {
+				key.press();
+				key.last = key.current;
+			}
+		} else {
+			if (key.pressed) {
+				key.release();
+				key.last = key.current;
+			}
+		}
+	}
+
+	function updateAutoSpaceButton() {
+		if (_autoSpaceBg == null || host == null || host.camMobile == null || paused || host.subState != null) {
+			if (_autoSpaceHeld) {
+				_autoSpaceHeld = false;
+				setAutoSpaceFlxKey(false);
+				if (_autoSpaceBg != null) _autoSpaceBg.alpha = 0.72;
+			}
+			return;
+		}
+		var down = false;
+		#if FLX_TOUCH
+		for (touch in FlxG.touches.list) {
+			if (touch == null || !(touch.pressed || touch.justPressed)) continue;
+			var sp = touch.getScreenPosition(host.camMobile);
+			if (sp.x >= _autoSpaceX - 10 && sp.x <= _autoSpaceX + _autoSpaceW + 10
+				&& sp.y >= _autoSpaceY - 10 && sp.y <= _autoSpaceY + _autoSpaceH + 10) {
+				down = true;
+				break;
+			}
+		}
+		#end
+		if (down != _autoSpaceHeld) {
+			_autoSpaceHeld = down;
+			setAutoSpaceFlxKey(down);
+			_autoSpaceBg.alpha = down ? 1.0 : 0.72;
+		}
+	}
+
+	@:access(flixel.input.FlxKeyManager)
+	function destroyAutoSpaceButton() {
+		if (_autoSpaceHeld) {
+			_autoSpaceHeld = false;
+			if (FlxG.keys != null) {
+				var key = FlxG.keys.getKey(FlxKey.SPACE);
+				if (key != null && key.pressed) key.reset();
+			}
+		}
+		if (_autoSpaceBg != null) {
+			if (host != null) host.remove(_autoSpaceBg, true);
+			_autoSpaceBg.destroy();
+			_autoSpaceBg = null;
+		}
+		if (_autoSpaceTxt != null) {
+			if (host != null) host.remove(_autoSpaceTxt, true);
+			_autoSpaceTxt.destroy();
+			_autoSpaceTxt = null;
+		}
+	}
+	#end
 
 	function stopAllAudio() {
 		if (inst != null) inst.stop();
@@ -14898,8 +15649,10 @@ class CneSession {
 				var oppLine = getPrimaryOnlineStrumLine(opponentMode ? PLAYER : OPPONENT);
 				if (oppLine != null && oppLine.keyCount > 0 && oppLine.members != null && oppLine.members.length > 0) {
 					var nid:Int = ((raw % oppLine.keyCount) + oppLine.keyCount) % oppLine.keyCount;
-					var pat = CneMultiKey.getPatternForCount(oppLine.keyCount);
-					var dir = pat[nid % pat.length] % 4;
+					var oppMainChar:CneCharacter = (isExtraRemote && remoteChar != null)
+						? remoteChar
+						: ((oppLine.characters != null && oppLine.characters.length > 0) ? oppLine.characters[0] : null);
+					var dir = CneMultiKey.resolveSingDirection(oppLine, nid, oppMainChar);
 					if (isExtraRemote && remoteChar != null) {
 						remoteChar.sing(dir, oppLine.altAnim, 'SING', true);
 						if (oppLine.vocals != null) oppLine.vocals.volume = 1.0;
@@ -14938,8 +15691,7 @@ class CneSession {
 				var myLine = getPrimaryOnlineStrumLine(opponentMode ? OPPONENT : PLAYER);
 				var kc:Int = (myLine != null && myLine.keyCount > 0) ? myLine.keyCount : 4;
 				var nid:Int = ((raw % kc) + kc) % kc;
-				var pat = CneMultiKey.getPatternForCount(kc);
-				var dir = pat[nid % pat.length] % 4;
+				var dir = CneMultiKey.resolveSingDirection(myLine, nid, remoteChar);
 				remoteChar.sing(dir, (myLine != null) ? myLine.altAnim : '', 'SING', true);
 			}
 
@@ -14968,8 +15720,10 @@ class CneSession {
 				var oppLine = getPrimaryOnlineStrumLine(opponentMode ? PLAYER : OPPONENT);
 				if (oppLine != null && oppLine.keyCount > 0) {
 					var nid:Int = ((raw % oppLine.keyCount) + oppLine.keyCount) % oppLine.keyCount;
-					var pat = CneMultiKey.getPatternForCount(oppLine.keyCount);
-					var dir = pat[nid % pat.length] % 4;
+					var oppMainChar:CneCharacter = (isExtraRemote && remoteChar != null)
+						? remoteChar
+						: ((oppLine.characters != null && oppLine.characters.length > 0) ? oppLine.characters[0] : null);
+					var dir = CneMultiKey.resolveSingDirection(oppLine, nid, oppMainChar);
 					if (isExtraRemote && remoteChar != null) {
 						remoteChar.playSingAnim(dir, '', 'MISS', true);
 					} else {
@@ -14998,8 +15752,7 @@ class CneSession {
 				var myLine = getPrimaryOnlineStrumLine(opponentMode ? OPPONENT : PLAYER);
 				var kc:Int = (myLine != null && myLine.keyCount > 0) ? myLine.keyCount : 4;
 				var nid:Int = ((raw % kc) + kc) % kc;
-				var pat = CneMultiKey.getPatternForCount(kc);
-				var dir = pat[nid % pat.length] % 4;
+				var dir = CneMultiKey.resolveSingDirection(myLine, nid, remoteChar);
 				remoteChar.playSingAnim(dir, '', 'MISS', true);
 			}
 			if (host != null) @:privateAccess if (host.onlineLeaderboard != null) host.onlineLeaderboard.markDirty();
@@ -15236,13 +15989,13 @@ class CneSession {
 						var psName = switch (swagCounter) { case 1: 'ready'; case 2: 'set'; default: 'go'; };
 						spr.loadGraphic(Paths.image(psName));
 					}
-					spr.cameras = [camHUD];
+					if (camGame != null) spr.cameras = [camGame];
 					spr.scrollFactor.set();
 					spr.scale.set(cdEv.scale, cdEv.scale);
 					spr.updateHitbox();
 					spr.screenCenter();
 					spr.antialiasing = cdEv.antialiasing;
-					add(spr);
+					insert(0, spr);
 					twn = FlxTween.tween(spr, {y: spr.y + 100, alpha: 0}, CneConductor.crochet / 1000.0, {
 						ease: FlxEase.cubeInOut,
 						onComplete: function(_) { remove(spr, true); spr.destroy(); }
@@ -15325,6 +16078,10 @@ class CneSession {
 		if (traceNow) CneScriptPack.traceCallsOnce = true;
 		if (_onlineLockedBfChar != null || _onlineLockedDadChar != null)
 			enforceOnlineLockedSkins();
+		#if mobile
+		updateAutoSpaceButton();
+		syncVisibleTouchHitbox();
+		#end
 		_elapsedArg[0] = elapsed;
 		if (traceNow) backend.DebugTrace.code('CNE:U1_SCR');
 		scripts.call('update', _elapsedArg);
@@ -15410,6 +16167,8 @@ class CneSession {
 		if (traceNow) backend.DebugTrace.code('CNE:U8_POST');
 		scripts.call('postUpdate', _elapsedArg);
 		CneGlobalScript.call('postUpdate', _elapsedArg);
+		if (_onlineLockedBfChar != null || _onlineLockedDadChar != null)
+			enforceOnlineLockedSkins();
 		updateRageDiag(elapsed);
 		if (online.OnlineManager.isInMatch())
 			enforceOnlineModchartFairPlay(elapsed, true);
@@ -15500,11 +16259,15 @@ class CneSession {
 	}
 
 	function processEvents() {
+		var ranAny:Bool = false;
 		while (events.length > 0 && events[events.length - 1].time <= CneConductor.songPosition) {
 			var ev = events.pop();
 			if (_tracedPostStartCount < 2) backend.DebugTrace.code('CNE:EV', ev != null ? ev.name : 'null');
 			executeEvent(ev);
+			ranAny = true;
 		}
+		if (ranAny && (_onlineLockedBfChar != null || _onlineLockedDadChar != null))
+			enforceOnlineLockedSkins();
 	}
 
 	public function executeEvent(ev:CneChartEvent) {
@@ -15532,7 +16295,8 @@ class CneSession {
 								}
 							}
 						}
-						scripts.call(fnName, callArgs);
+						var emptyFallback:Array<Dynamic> = (callArgs.length == 0) ? [null] : null;
+						scripts.call(fnName, callArgs, emptyFallback);
 						CneGlobalScript.call(fnName, callArgs);
 					}
 				}
@@ -15667,8 +16431,14 @@ class CneSession {
 					var camName:String = (ev.params.length > 3 && ev.params[3] != null) ? Std.string(ev.params[3]) : 'camHUD';
 					var targetCam:FlxCamera = (camName == 'camGame') ? camGame : ((camName == 'camOther') ? camOther : camHUD);
 					if (targetCam != null && ClientPrefs.data.flashing) {
-						if (reversed) targetCam.fade(col, dur, false, null, true);
-						else targetCam.flash(col, dur, null, true);
+						if (reversed) {
+							var fadeCam = targetCam;
+							targetCam.fade(col, dur, false, function() {
+								if (fadeCam != null) fadeCam._fxFadeAlpha = 0.0;
+							}, true);
+						} else {
+							targetCam.flash(col, dur, null, true);
+						}
 					}
 				}
 			case 'Play Sound':
@@ -15796,16 +16566,107 @@ class CneSession {
 		if (gEv.__continue) CneGlobalScript.event('onPostEvent', gEv);
 	}
 
+	function rescueOffscreenMiddleScrollStrums() {
+		if (!CneOptions.middleScroll || online.LocalCoopManager.isActiveInMatch() || _midScrollPlayerShiftX == null)
+			return;
+		var defaultHudW:Float = (camHUD != null) ? camHUD.width : FlxG.width;
+		for (sl => info in _midScrollPlayerShiftX) {
+			if (sl == null || info == null || !sl.visible || sl.members == null || sl.members.length == 0) continue;
+			var shiftX:Float = info.delta;
+			if (Math.abs(shiftX) <= 1.0) continue;
+			var sc:FlxCamera = (sl.cameras != null && sl.cameras.length > 0 && sl.cameras[0] != null) ? sl.cameras[0] : camHUD;
+			var camW:Float = (sc != null && sc.width > 0) ? sc.width : defaultHudW;
+			var minX:Float = Math.POSITIVE_INFINITY;
+			var maxX:Float = Math.NEGATIVE_INFINITY;
+			for (s in sl.members) {
+				if (s == null || !s.visible) continue;
+				var sw:Float = (s.width > 0) ? s.width : CneNote.swagWidth;
+				if (s.x < minX) minX = s.x;
+				if (s.x + sw > maxX) maxX = s.x + sw;
+			}
+			if (!Math.isFinite(minX) || !Math.isFinite(maxX) || maxX <= minX) continue;
+			var pad:Float = 24.0;
+			var curOver:Float = Math.max(0.0, -pad - minX) + Math.max(0.0, maxX - (camW + pad));
+			if (curOver <= 0.0) continue;
+			var candOver:Float = Math.max(0.0, -pad - (minX - shiftX)) + Math.max(0.0, (maxX - shiftX) - (camW + pad));
+			if (candOver < curOver) {
+				for (s in sl.members) {
+					if (s != null) s.x -= shiftX;
+				}
+				sl.startingPos.x -= shiftX;
+				sl.autoXRatio = info.origRatio;
+			}
+		}
+	}
+
+	function initMiddleScrollCustomCamCenter() {
+		_midScrollAutoCam = null;
+		_midScrollBaseCamX = 0.0;
+		_midScrollBaseScrollOffset = 0.0;
+		if (!CneOptions.middleScroll || online.LocalCoopManager.isActiveInMatch() || strumLines == null || strumLines.members == null)
+			return;
+		var hudW:Float = (camHUD != null) ? camHUD.width : FlxG.width;
+		for (sl in strumLines.members) {
+			if (sl == null || sl.cpu || !sl.visible || sl.members == null || sl.members.length == 0) continue;
+			var sc:FlxCamera = (sl.cameras != null && sl.cameras.length > 0) ? sl.cameras[0] : null;
+			if (sc == null || sc == camHUD || sc == camGame) continue;
+			var minX:Float = Math.POSITIVE_INFINITY;
+			var maxX:Float = Math.NEGATIVE_INFINITY;
+			for (s in sl.members) {
+				if (s == null || !s.visible) continue;
+				var sw:Float = (s.width > 0) ? s.width : CneNote.swagWidth;
+				if (s.x < minX) minX = s.x;
+				if (s.x + sw > maxX) maxX = s.x + sw;
+			}
+			if (!Math.isFinite(minX) || !Math.isFinite(maxX) || maxX <= minX) continue;
+			var rawScreenCenter:Float = (minX + maxX) * 0.5 + sc.x;
+			if (rawScreenCenter > hudW * 0.65 && rawScreenCenter < hudW * 0.92) {
+				_midScrollAutoCam = sc;
+				_midScrollBaseCamX = sc.x;
+				_midScrollBaseScrollOffset = rawScreenCenter - (hudW * 0.5);
+				sc.scroll.x = _midScrollBaseScrollOffset;
+				return;
+			}
+		}
+	}
+
+	inline function updateMiddleScrollCustomCamCenter() {
+		if (_midScrollAutoCam == null) return;
+		if (!CneOptions.middleScroll || online.LocalCoopManager.isActiveInMatch()) {
+			_midScrollAutoCam.scroll.x = 0.0;
+			_midScrollAutoCam = null;
+			return;
+		}
+		var camDelta:Float = _midScrollAutoCam.x - _midScrollBaseCamX;
+		var sign:Float = (_midScrollBaseScrollOffset >= 0.0) ? 1.0 : -1.0;
+		var towardCenter:Float = -camDelta * sign;
+		var mag:Float = Math.abs(_midScrollBaseScrollOffset);
+		var scrollOff:Float = (towardCenter > 0.0)
+			? (mag - Math.min(mag, towardCenter)) * sign
+			: _midScrollBaseScrollOffset;
+		_midScrollAutoCam.scroll.x = scrollOff;
+	}
+
 	function updateStrumsAndNotes(elapsed:Float) {
+		updateMiddleScrollCustomCamCenter();
 		pollPlayerInputs();
 
 		var camDown:Bool = (camHUD != null && Std.isOfType(camHUD, CneHudCamera) && cast(camHUD, CneHudCamera).downscroll);
 		var manualDown = downscroll && !camDown;
 		var hasScriptNoteUpdate:Bool = (scripts != null && scripts.hasFunction('onNoteUpdate'));
 
+		var midScrollActiveNow:Bool = CneOptions.middleScroll && !online.LocalCoopManager.isActiveInMatch();
+		var hideAllOppNow:Bool = (ClientPrefs.data != null && !ClientPrefs.data.opponentStrums);
+		var isOnlineMatchNow:Bool = online.OnlineManager.isInMatch();
 		for (slIdx in 0...strumLines.members.length) {
 			var sl = strumLines.members[slIdx];
 			if (sl == null || sl.notes == null || sl.members == null || sl.members.length == 0) continue;
+			var forceHideOppSl:Bool = midScrollActiveNow && sl.cpu
+				&& (isOnlineMatchNow ? (sl.data != null && sl.data.type != ADDITIONAL) : (sl.data != null && (sl.data.type == OPPONENT || (sl.data.notes != null && sl.data.notes.length > 0))))
+				&& (hideAllOppNow || sl.members.length >= 6);
+			if (forceHideOppSl) {
+				for (ost in sl.members) if (ost != null && ost.alpha != 0.0) ost.alpha = 0.0;
+			}
 			var hasSlNoteUpdate:Bool = hasScriptNoteUpdate || (sl.onNoteUpdate != null && sl.onNoteUpdate.listeners.length > 0);
 			var noteLimitMs:Float = (sl.notes.limit > 0.0 ? sl.notes.limit : 2000.0);
 			var noteList = sl.notes.members;
@@ -15874,13 +16735,32 @@ class CneSession {
 					if (CneModchartManager.instance != null && !isOnlineModchartLocked()) {
 						CneModchartManager.instance.applyToNote(n, slIdx, n.noteData % sl.members.length, diff * 0.45 * Math.abs(speed), CneConductor.songPosition, manualDown);
 					}
-					// continuous sustain clipping at strum center line (smooth V-Slice/FNF hold drain)
+					// continuous sustain clipping at strum center line (matches Psych: stops eating & greys out while released, re-grabbable if held again)
 					var fullyClipped = false;
-					if (n.isSustainNote && n.updateNotesPosY && !useAngle && n.scale.y > 0) {
+					var holdHead:CneNote = n.isSustainNote ? (n.sustainParent != null ? n.sustainParent : n.prevNote) : null;
+					var isRemoteOppSl:Bool = isRemoteOpponentStrumLine(sl);
+					var laneIdx:Int = (sl.keyCount > 0) ? (((n.noteData % sl.keyCount) + sl.keyCount) % sl.keyCount) : n.noteData;
+					var vSliceSusActive:Bool = isVSliceSustainsOn();
+					var holdReleasedNow:Bool = (n.isSustainNote && vSliceSusActive && !sl.cpu && !isBotplay() && !isRemoteOppSl && !n.wasGoodHit && holdHead != null && holdHead.wasGoodHit && !isLanePressed(laneIdx));
+					if (holdReleasedNow) {
+						if (n._savedHoldColor == -1) n._savedHoldColor = n.color;
+						n.color = 0xFF8C8C8C;
+						n.alpha = 0.45;
+						if (n.clipRect != null) {
+							n.__lastClipPx = -1;
+							n.clipRect = null;
+						}
+						if (_activeHoldCovers.exists(strum)) endVSliceHoldCover(strum, false);
+					} else if (n.isSustainNote && vSliceSusActive && n._savedHoldColor != -1 && isLanePressed(laneIdx)) {
+						n.color = n._savedHoldColor;
+						n.alpha = strum.alpha;
+						n._savedHoldColor = -1;
+					}
+					if (n.isSustainNote && n.updateNotesPosY && !useAngle && n.scale.y > 0 && !holdReleasedNow) {
 						var strumCenterY = baseY + strum.height * 0.5;
 						var parentHit:Bool = (n.sustainParent != null && n.sustainParent.wasGoodHit) || (n.prevNote != null && n.prevNote.wasGoodHit);
-						var isRemoteOppSl:Bool = isRemoteOpponentStrumLine(sl);
-						if ((sl.cpu && !isRemoteOppSl) || isBotplay() || parentHit || n.wasGoodHit) {
+						var allowClip:Bool = (sl.cpu && !isRemoteOppSl) || isBotplay() || n.wasGoodHit || (parentHit && (isRemoteOppSl || !vSliceSusActive || isLanePressed(laneIdx)));
+						if (allowClip) {
 							if (!manualDown && n.y < strumCenterY) {
 								var cutPx = (strumCenterY - n.y) / n.scale.y;
 								if (cutPx >= n.frameHeight) {
@@ -15916,11 +16796,13 @@ class CneSession {
 							n.clipRect = null;
 						}
 					}
+					if (forceHideOppSl) n.alpha = 0.0;
 					n._cneFullyClipped = fullyClipped;
-					n.visible = sl.visible && !fullyClipped;
+					n.visible = sl.visible && !fullyClipped && !forceHideOppSl;
 					} else {
+						if (forceHideOppSl) n.alpha = 0.0;
 						n._cneFullyClipped = false;
-						n.visible = sl.visible;
+						n.visible = sl.visible && !forceHideOppSl;
 					}
 				} else {
 					n.visible = false;
@@ -15945,17 +16827,28 @@ class CneSession {
 				} else {
 					var hitWin = 166.0 * (n.earlyPressWindow > 0 ? n.earlyPressWindow : 1.0);
 					n.canBeHit = (diff > -hitWin && diff < hitWin);
-					if (n.isSustainNote && n.canBeHit && !n.wasGoodHit && !n.tooLate) {
-						var parentWasHit:Bool = (n.sustainParent != null)
-							? n.sustainParent.wasGoodHit
-							: ((n.prevNote != null) ? n.prevNote.wasGoodHit : true);
+					if (n.isSustainNote && !n.wasGoodHit && !n.tooLate && diff <= 12.0 && diff > -hitWin) {
+						var headRef:CneNote = (n.sustainParent != null) ? n.sustainParent : n.prevNote;
+						var parentWasHit:Bool = (headRef != null) ? headRef.wasGoodHit : true;
 						if (parentWasHit) {
 							var k = (sl.keyCount > 0) ? (((n.noteData % sl.keyCount) + sl.keyCount) % sl.keyCount) : n.noteData;
 							if (isLanePressed(k)) registerNoteHit(sl, n, false);
 						}
 					}
 					if (diff < -200.0 && !n.wasGoodHit && !n.avoid && !n.tooLate) {
-						registerNoteMiss(sl, n, false);
+						var missHead:CneNote = n.isSustainNote ? (n.sustainParent != null ? n.sustainParent : n.prevNote) : null;
+						if (n.isSustainNote && missHead != null) {
+							if (!missHead.wasGoodHit) {
+								n.tooLate = true;
+							} else if (!missHead.droppedMidHold) {
+								missHead.droppedMidHold = true;
+								registerNoteMiss(sl, n, false);
+							} else {
+								n.tooLate = true;
+							}
+						} else {
+							registerNoteMiss(sl, n, false);
+						}
 					}
 				}
 			}
@@ -15989,6 +16882,88 @@ class CneSession {
 			for (i in 0...touchJustReleasedStates.length) touchJustReleasedStates[i] = false;
 			return;
 		}
+		var watchingReplay:Bool = (host != null && @:privateAccess host._isWatchingReplay && online.competitive.CompetitiveReplay.activePlayer != null);
+		if (watchingReplay) {
+			for (i in 0...touchJustPressedStates.length) touchJustPressedStates[i] = false;
+			for (i in 0...touchJustReleasedStates.length) touchJustReleasedStates[i] = false;
+			if (!startingSong && !paused && !endingSong) {
+				var repClock:Float = (inst != null && inst.playing) ? (inst.time + CneOptions.songOffset) : CneConductor.songPosition;
+				var repGhost:Bool = @:privateAccess host._replayGhostTap;
+				var repDataObj:Dynamic = online.competitive.CompetitiveReplay.activeReplayData;
+				var repSafeFrames:Float = (repDataObj != null && repDataObj.safe_frames != null) ? Std.parseFloat(Std.string(repDataObj.safe_frames)) : 10.0;
+				if (Math.isNaN(repSafeFrames)) repSafeFrames = 10.0;
+				if (repSafeFrames < 2.0) repSafeFrames = 2.0;
+				if (repSafeFrames > 10.0) repSafeFrames = 10.0;
+				var repHitWin:Float = (repSafeFrames / 60.0) * 1000.0;
+				var pressedNow:Array<Bool> = [];
+				while (_replayHeldLanes.length < keyCount) _replayHeldLanes.push(false);
+				while (_replayPendingRelease.length < keyCount) _replayPendingRelease.push(false);
+				online.competitive.CompetitiveReplay.activePlayer.pollDueEvents(repClock, function(lane:Int, pressed:Bool, evTime:Float) {
+					if (lane < 0 || lane >= keyCount) return;
+					while (pressedNow.length <= lane) pressedNow.push(false);
+					if (pressed) {
+						pressedNow[lane] = true;
+						_replayPendingRelease[lane] = false;
+						_replayHeldLanes[lane] = true;
+						for (sl in strumLines.members) {
+							if (sl == null || sl.cpu || lane >= sl.keyCount) continue;
+							var s = sl.members[lane];
+							var bestNote:CneNote = null;
+							var bestTime:Float = Math.POSITIVE_INFINITY;
+							var bestIsAvoid = true;
+							var nMembers = sl.notes.members;
+							var maxCheckTime = evTime + 250.0;
+							var nIdx:Int = nMembers.length - 1;
+							while (nIdx >= 0) {
+								var n = nMembers[nIdx--];
+								if (n == null || !n.exists) continue;
+								if (n.strumTime > maxCheckTime) break;
+								var normNoteData:Int = (sl.keyCount > 0) ? (((n.noteData % sl.keyCount) + sl.keyCount) % sl.keyCount) : n.noteData;
+								if (!n.isSustainNote && !n.wasGoodHit && !n.tooLate && normNoteData == lane && Math.abs(n.strumTime - evTime) <= repHitWin) {
+									var better = (bestNote == null)
+										|| (bestIsAvoid && !n.avoid)
+										|| (bestIsAvoid == n.avoid && n.strumTime < bestTime);
+									if (better) {
+										bestIsAvoid = n.avoid;
+										bestTime = n.strumTime;
+										bestNote = n;
+									}
+								}
+							}
+							if (bestNote != null) {
+								var prevPos = CneConductor.songPosition;
+								CneConductor.songPosition = evTime;
+								registerNoteHit(sl, bestNote, false);
+								CneConductor.songPosition = prevPos;
+							} else if (s != null) {
+								s.playAnim('pressed', true);
+								if (!repGhost) registerNoteMiss(sl, null, true, lane);
+							}
+						}
+					} else if (pressedNow[lane]) {
+						_replayPendingRelease[lane] = true;
+					} else {
+						_replayHeldLanes[lane] = false;
+						for (sl in strumLines.members) {
+							if (sl == null || sl.cpu || lane >= sl.keyCount) continue;
+							var s = sl.members[lane];
+							if (s != null) {
+								s.playAnim('static', true);
+								endVSliceHoldCover(s, false);
+							}
+						}
+					}
+				});
+				for (ri in 0...keyCount) {
+					touchHoldStates[ri] = (ri < _replayHeldLanes.length && _replayHeldLanes[ri]);
+					if (ri < _replayPendingRelease.length && _replayPendingRelease[ri]) {
+						_replayPendingRelease[ri] = false;
+						_replayHeldLanes[ri] = false;
+					}
+				}
+			}
+			return;
+		}
 		var hb = mobile.TouchHitbox.current;
 		for (i in 0...keyCount) {
 			var jp = false;
@@ -16002,11 +16977,12 @@ class CneSession {
 				if (FlxG.keys.checkStatus(fk, JUST_RELEASED)) jr = true;
 			}
 			if (hb != null && i < 20) {
-				var touchSlot = CneControlsProxy.getTouchSlotForLane(keyCount, i);
-				var act = (keyCount <= 9) ? ManiaUtil.getKeysArray(keyCount - 1)[touchSlot] : ('codename_lane_' + touchSlot);
-				if (hb.isJustPressed(act)) jp = true;
-				if (hb.isPressed(act)) pr = true;
-				if (hb.isJustReleased(act)) jr = true;
+				var act = getTouchActionForLane(hb, i);
+				if (act != null) {
+					if (hb.isJustPressed(act)) jp = true;
+					if (hb.isPressed(act)) pr = true;
+					if (hb.isJustReleased(act)) jr = true;
+				}
 			}
 			touchJustPressedStates[i] = jp;
 			touchHoldStates[i] = pr;
@@ -16027,11 +17003,12 @@ class CneSession {
 				var hbJR = false;
 				var hbPR = false;
 				if (hb != null && lane < 20) {
-					var touchSlot = CneControlsProxy.getTouchSlotForLane(keyCount, lane);
-					var act = (keyCount <= 9) ? ManiaUtil.getKeysArray(keyCount - 1)[touchSlot] : ('codename_lane_' + touchSlot);
-					hbJP = hb.isJustPressed(act);
-					hbPR = hb.isPressed(act);
-					hbJR = hb.isJustReleased(act);
+					var act = getTouchActionForLane(hb, lane);
+					if (act != null) {
+						hbJP = hb.isJustPressed(act);
+						hbPR = hb.isPressed(act);
+						hbJR = hb.isJustReleased(act);
+					}
 				}
 				if (s.getJustPressed != null && Reflect.isFunction(s.getJustPressed)) {
 					try { laneJP = (Reflect.callMethod(s, s.getJustPressed, [sl]) == true) || hbJP; } catch (_:Dynamic) {}
@@ -16117,7 +17094,8 @@ class CneSession {
 	}
 
 	function startVSliceHoldCover(sl:CneStrumLine, strum:CneStrum, noteData:Int, ?sourceNote:CneNote, ?holdEndMs:Float = 0.0) {
-		if (!isVSliceSustainsOn() || strum == null) return;
+		if (!isVSliceSustainsOn() || strum == null || !strum.exists || !strum.visible || strum.alpha <= 0.01
+			|| (sl != null && (!sl.exists || !sl.visible))) return;
 		var cur = _activeHoldCovers.get(strum);
 		if (cur != null && cur.alive && !cur.isEnding) {
 			if (holdEndMs > cur.endSongTime) cur.endSongTime = holdEndMs;
@@ -16146,8 +17124,7 @@ class CneSession {
 
 		var isPlr = !sl.cpu;
 		var mainChar = (sl.characters != null && sl.characters.length > 0) ? sl.characters[0] : null;
-		var pat = CneMultiKey.getPatternForCount(sl.keyCount);
-		var defaultDir = pat[n.noteData % pat.length] % 4;
+		var defaultDir = CneMultiKey.resolveSingDirection(sl, n.noteData, mainChar);
 		var ev = new CneNoteHitEvent(n, mainChar, sl.characters, isPlr, defaultDir, sl.members.indexOf(sl.members[n.noteData % sl.members.length]));
 		ev.healthIcon = isPlr ? iconP1 : iconP2;
 		ev.misses = misses;
@@ -16191,15 +17168,16 @@ class CneSession {
 			if (s != null) {
 				if (sl.cpu || isBotplay()) s.press(n.isSustainNote ? 0.1 : 0.15);
 				else s.playAnim('confirm', true);
-				var allowSplash:Bool = (isPlr && ev.showSplash)
-					|| (online.OnlineManager.isInMatch() && sl.cpu && ClientPrefs.data != null && ClientPrefs.data.onlineOpponentNoteSplashes && isRemoteOpponentStrumLine(sl));
+				var strumVisNow:Bool = (sl.exists && sl.visible && s.exists && s.visible && s.alpha > 0.01);
+				var allowSplash:Bool = strumVisNow && ((isPlr && ev.showSplash)
+					|| (online.OnlineManager.isInMatch() && sl.cpu && ClientPrefs.data != null && ClientPrefs.data.onlineOpponentNoteSplashes && isRemoteOpponentStrumLine(sl)));
 				if (allowSplash && splashHandler != null && !n.isSustainNote)
 					splashHandler.showSplash(n.splash, s);
-				var allowHoldCover:Bool = isVSliceSustainsOn()
+				var allowHoldCover:Bool = strumVisNow && isVSliceSustainsOn()
 					&& (!online.OnlineManager.isInMatch() || !sl.cpu || ClientPrefs.data == null || ClientPrefs.data.onlineOpponentVSliceSustains);
 				if (allowHoldCover) {
 					if (!n.isSustainNote && n.tail != null && n.tail.length > 0) {
-						var colorSrc:CneNote = (n.tail[0] != null) ? n.tail[0] : n;
+						var colorSrc:CneNote = n;
 						var endMs:Float = n.strumTime + Math.max(n.totalSustainLength, n.sustainLength);
 						startVSliceHoldCover(sl, s, n.noteData, colorSrc, endMs);
 					} else if (n.isSustainNote) {
@@ -16209,7 +17187,7 @@ class CneSession {
 							var endMs:Float = (n.sustainParent != null)
 								? (n.sustainParent.strumTime + Math.max(n.sustainParent.totalSustainLength, n.totalSustainLength))
 								: (n.strumTime + Math.max(n.sustainLength, 100.0));
-							startVSliceHoldCover(sl, s, n.noteData, n, endMs);
+							startVSliceHoldCover(sl, s, n.noteData, n.sustainParent != null ? n.sustainParent : n, endMs);
 						}
 					}
 				}
@@ -16332,8 +17310,7 @@ class CneSession {
 		if (ev.cancelled) return;
 
 		if (!ev.animCancelled) {
-			var pat = CneMultiKey.getPatternForCount(sl.keyCount);
-			var dir = pat[lane % pat.length] % 4;
+			var dir = CneMultiKey.resolveSingDirection(sl, lane, mainChar);
 			var myExMiss:CneCharacter = (!sl.cpu && online.OnlineManager.isInMatch() && online.OnlineManager.myId != null)
 				? _onlineExtraChars.get(online.OnlineManager.myId)
 				: null;
@@ -16416,7 +17393,7 @@ class CneSession {
 		var spr:CneSprite = cast comboGroup.recycleLoop(CneSprite);
 		if (spr == null) return;
 		FlxTween.cancelTweensOf(spr);
-		spr.loadGraphic(g);
+		if (spr.graphic != g) spr.loadGraphic(g);
 		spr.alpha = 1.0;
 		spr.visible = true;
 		spr.scale.set(scale, scale);
@@ -16451,7 +17428,7 @@ class CneSession {
 			var numSpr:CneSprite = cast comboGroup.recycleLoop(CneSprite);
 			if (numSpr == null) continue;
 			FlxTween.cancelTweensOf(numSpr);
-			numSpr.loadGraphic(g);
+			if (numSpr.graphic != g) numSpr.loadGraphic(g);
 			numSpr.alpha = 1.0;
 			numSpr.visible = true;
 			numSpr.scale.set(scale, scale);
@@ -16803,8 +17780,14 @@ class CneSession {
 
 	public function updateScoreText() {
 		updateRating();
-		if (scoreTxt != null) scoreTxt.text = 'Score:' + songScore;
-		if (missesTxt != null) missesTxt.text = 'Misses:' + misses;
+		if (scoreTxt != null) {
+			var sTxt = 'Score:' + songScore;
+			if (scoreTxt.text != sTxt) scoreTxt.text = sTxt;
+		}
+		if (missesTxt != null) {
+			var mTxt = 'Misses:' + misses;
+			if (missesTxt.text != mTxt) missesTxt.text = mTxt;
+		}
 		if (accuracyTxt != null) {
 			var accValStr = (totalNotesPlayed <= 0) ? '-%' : ((Math.round(accuracy * 10000.0) / 100.0) + '%');
 			var ratingObj = (curRating != null) ? curRating : _defaultNAComboRating;
@@ -17192,6 +18175,9 @@ class CneSession {
 		FlxTween.globalManager.clear();
 		FlxTimer.globalManager.clear();
 		CneInterp._cbErrLogged.resize(0);
+		#if mobile
+		destroyAutoSpaceButton();
+		#end
 		cameraFocusOffset = FlxDestroyUtil.put(cameraFocusOffset);
 		_camPos = FlxDestroyUtil.put(_camPos);
 		_camCharPosScratch = FlxDestroyUtil.put(_camCharPosScratch);
@@ -17211,6 +18197,7 @@ class CneSession {
 		_onlineFairPlayToastTxt = null;
 		_onlineFairPlayToastSubTxt = null;
 		scripts.call('destroy', []);
+		destroyOrphanedScriptCaches();
 		scripts.destroy();
 		CneGlobalScript.destroy();
 		CneWindowUtils.resetTitle();
@@ -17241,9 +18228,91 @@ class CneSession {
 					online.OnlineEmoteWheel.activeInstance = null;
 			}
 		}
+		_hiddenSwappedChars = [];
+		_onlineLockedBfChar = null;
+		_onlineLockedDadChar = null;
+		_onlineLockedBfStrumLine = null;
+		_onlineLockedDadStrumLine = null;
+		_onlinePrimaryOppLine = null;
+		_onlinePrimaryPlrLine = null;
+		_midScrollPlayerShiftX.clear();
+		if (strumLines != null) { try { strumLines.clear(); } catch (_:Dynamic) {} }
+		stage = null;
+		boyfriend = null;
+		dad = null;
+		gf = null;
 		instance = null;
-		CneAssets.clearCaches(true);
 		superDestroy();
+		// Must run AFTER superDestroy() so Flixel has released sprite/character graphic useCounts!
+		CneAssets.clearCaches(true, true);
+	}
+
+	function destroyOrphanedScriptCaches() {
+		if (scripts == null || scripts.scripts == null) return;
+		var seen:Array<Dynamic> = [];
+		inline function disposeVal(v:Dynamic) {
+			if (v == null || seen.contains(v)) return;
+			if (Std.isOfType(v, CneStage)) {
+				seen.push(v);
+				var st:CneStage = cast v;
+				if (st != stage) {
+					try {
+						if (st.stageSprites != null) {
+							for (spr in st.stageSprites) if (spr != null && spr.exists && (host == null || host.members.indexOf(spr) < 0)) spr.destroy();
+						}
+						if (st.characterPoses != null) {
+							for (cp in st.characterPoses) if (cp != null && cp.exists && (host == null || host.members.indexOf(cp) < 0)) cp.destroy();
+						}
+						st.destroy();
+					} catch (_:Dynamic) {}
+				}
+			} else if (Std.isOfType(v, CneCharacter)) {
+				seen.push(v);
+				var ch:CneCharacter = cast v;
+				if (ch.exists && (host == null || host.members.indexOf(ch) < 0)) {
+					try { ch.destroy(); } catch (_:Dynamic) {}
+				}
+			}
+		}
+		inline function scanVal(v:Dynamic, depth:Int) {
+			if (v == null || depth > 2) return;
+			if (Std.isOfType(v, CneStage) || Std.isOfType(v, CneCharacter)) {
+				disposeVal(v);
+			} else if (Std.isOfType(v, Array)) {
+				var arr:Array<Dynamic> = cast v;
+				for (it in arr) {
+					if (Std.isOfType(it, CneStage) || Std.isOfType(it, CneCharacter)) disposeVal(it);
+					else if (depth < 2 && Std.isOfType(it, haxe.ds.StringMap)) {
+						var m:haxe.ds.StringMap<Dynamic> = cast it;
+						for (mv in m) {
+							if (Std.isOfType(mv, Array)) {
+								for (sub in (cast mv : Array<Dynamic>)) disposeVal(sub);
+							} else {
+								disposeVal(mv);
+							}
+						}
+					}
+				}
+			} else if (Std.isOfType(v, haxe.ds.StringMap)) {
+				var m:haxe.ds.StringMap<Dynamic> = cast v;
+				for (mv in m) {
+					if (Std.isOfType(mv, Array)) {
+						for (sub in (cast mv : Array<Dynamic>)) disposeVal(sub);
+					} else {
+						disposeVal(mv);
+					}
+				}
+			}
+		}
+		try {
+			if (scripts.publicVariables != null) {
+				for (val in scripts.publicVariables) scanVal(val, 0);
+			}
+			for (sc in scripts.scripts) {
+				if (sc == null || sc.variables == null) continue;
+				for (val in sc.variables) scanVal(val, 0);
+			}
+		} catch (_:Dynamic) {}
 	}
 }
 

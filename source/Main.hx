@@ -921,11 +921,137 @@ class UliFlxGame extends FlxGame
 		}
 	}
 
+	#if android
+	static var _adbBenchActive:Bool = false;
+	static var _adbBenchChecked:Bool = false;
+	static var _adbBenchMod:String = '';
+	static var _adbBenchSong:String = '';
+	static var _adbBenchDiff:String = 'normal';
+	static var _adbBenchSkipMs:Float = 0.0;
+	static var _adbBenchSkipped:Bool = false;
+	static var _adbBenchDurSec:Float = 20.0;
+	static var _adbBenchElapsed:Float = 0.0;
+	static var _adbBenchFrames:Int = 0;
+	static var _adbBenchDtSum:Float = 0.0;
+	static var _adbBenchMaxDt:Float = 0.0;
+	static var _adbBenchMinDt:Float = 99.0;
+	static var _adbBenchPrevBotplay:Dynamic = null;
+	static var _adbBenchHadBotplay:Bool = false;
+
+	public static function tryLaunchAdbBench():Void
+	{
+		if (_adbBenchChecked) return;
+		_adbBenchChecked = true;
+		try
+		{
+			var p = mobile.StorageUtil.getStorageDirectory() + 'logs/adb_bench.json';
+			if (!sys.FileSystem.exists(p)) return;
+			var raw = sys.io.File.getContent(p);
+			try { sys.FileSystem.deleteFile(p); } catch (_:Dynamic) {}
+			var cfg:Dynamic = haxe.Json.parse(raw);
+			if (cfg == null || cfg.song == null) return;
+			_adbBenchMod = cfg.mod != null ? Std.string(cfg.mod) : '';
+			_adbBenchSong = Std.string(cfg.song);
+			_adbBenchDiff = cfg.diff != null ? Std.string(cfg.diff) : 'normal';
+			_adbBenchSkipMs = cfg.skipMs != null ? Std.parseFloat(Std.string(cfg.skipMs)) : 0.0;
+			if (Math.isNaN(_adbBenchSkipMs)) _adbBenchSkipMs = 0.0;
+			_adbBenchDurSec = cfg.durationSec != null ? Std.parseFloat(Std.string(cfg.durationSec)) : 20.0;
+			if (Math.isNaN(_adbBenchDurSec) || _adbBenchDurSec < 3.0) _adbBenchDurSec = 20.0;
+			_adbBenchSkipped = (_adbBenchSkipMs <= 0.0);
+			_adbBenchElapsed = 0.0;
+			_adbBenchFrames = 0;
+			_adbBenchDtSum = 0.0;
+			_adbBenchMaxDt = 0.0;
+			_adbBenchMinDt = 99.0;
+			if (cfg.botplay == true && backend.ClientPrefs.data != null && backend.ClientPrefs.data.gameplaySettings != null)
+			{
+				_adbBenchHadBotplay = backend.ClientPrefs.data.gameplaySettings.exists('botplay');
+				_adbBenchPrevBotplay = backend.ClientPrefs.data.gameplaySettings.get('botplay');
+				backend.ClientPrefs.data.gameplaySettings.set('botplay', true);
+			}
+			// also honor scripts that read live vin.strength / shader vars in debug trace
+			_adbBenchActive = true;
+			backend.Mods.currentModDirectory = _adbBenchMod;
+			backend.DebugTrace.code('BENCH:START', 'mod=' + _adbBenchMod + ' song=' + _adbBenchSong + ' diff=' + _adbBenchDiff + ' skip=' + _adbBenchSkipMs + ' dur=' + _adbBenchDurSec);
+			if (backend.CNECompact.isCodenameModFolder(_adbBenchMod))
+			{
+				backend.CNECompact.loadSong(_adbBenchSong, _adbBenchMod, _adbBenchDiff, false, false);
+			}
+			else
+			{
+				var fmt = backend.Paths.formatToSongPath(_adbBenchSong);
+				states.PlayState.isStoryMode = false;
+				states.PlayState.SONG = backend.Song.loadFromJson(fmt, fmt);
+				states.LoadingState.loadAndSwitchState(new states.PlayState(), true);
+			}
+		}
+		catch (e:Dynamic)
+		{
+			_adbBenchActive = false;
+			backend.DebugTrace.code('BENCH:ERR', Std.string(e));
+		}
+	}
+
+	static function updateAdbBench(dt:Float):Void
+	{
+		if (!_adbBenchActive) return;
+		var ps = states.PlayState.instance;
+		if (ps == null || ps.paused || ps.endingSong) return;
+		if (ps.cne != null && !_adbBenchSkipped && !ps.cne.startingSong)
+		{
+			_adbBenchSkipped = true;
+			try { ps.cne.skipTime(_adbBenchSkipMs); } catch (_:Dynamic) {}
+			backend.DebugTrace.code('BENCH:SKIP', 'ms=' + _adbBenchSkipMs);
+		}
+		if (dt <= 0.0 || dt > 1.0) return;
+		_adbBenchElapsed += dt;
+		if (_adbBenchElapsed > 2.0)
+		{
+			_adbBenchFrames++;
+			_adbBenchDtSum += dt;
+			if (dt > _adbBenchMaxDt) _adbBenchMaxDt = dt;
+			if (dt < _adbBenchMinDt) _adbBenchMinDt = dt;
+		}
+		if (_adbBenchElapsed >= _adbBenchDurSec)
+		{
+			_adbBenchActive = false;
+			var avgFps = (_adbBenchDtSum > 0.0) ? (_adbBenchFrames / _adbBenchDtSum) : 0.0;
+			var minFps = (_adbBenchMaxDt > 0.0) ? (1.0 / _adbBenchMaxDt) : 0.0;
+			var maxFps = (_adbBenchMinDt > 0.0 && _adbBenchMinDt < 90.0) ? (1.0 / _adbBenchMinDt) : 0.0;
+			var memMb = backend.Native.getProcessMemoryMb();
+			var sq = backend.ClientPrefs.getEffectiveShaderQuality();
+			var cneHealth:String = (ps.cne != null) ? Std.string(ps.cne.health) : Std.string(ps.health);
+			var cnePos:String = Std.string(Math.round(backend.Conductor.songPosition));
+			var out = 'mod=$_adbBenchMod\nsong=$_adbBenchSong\ndiff=$_adbBenchDiff\nframes=$_adbBenchFrames\navgFps=${Math.round(avgFps * 10) / 10}\nminFps=${Math.round(minFps * 10) / 10}\nmaxFps=${Math.round(maxFps * 10) / 10}\nramMB=$memMb\nshaderQuality=$sq\nhealth=$cneHealth\nsongPosMs=$cnePos\n';
+			try
+			{
+				var rp = mobile.StorageUtil.getStorageDirectory() + 'logs/adb_bench_result.txt';
+				sys.io.File.saveContent(rp, out);
+			}
+			catch (_:Dynamic) {}
+			backend.DebugTrace.code('BENCH:DONE', 'avgFps=' + Math.round(avgFps) + ' minFps=' + Math.round(minFps) + ' ramMB=' + memMb + ' sq=' + sq + ' hp=' + cneHealth);
+			if (backend.ClientPrefs.data != null && backend.ClientPrefs.data.gameplaySettings != null)
+			{
+				if (_adbBenchHadBotplay) backend.ClientPrefs.data.gameplaySettings.set('botplay', _adbBenchPrevBotplay);
+				else backend.ClientPrefs.data.gameplaySettings.remove('botplay');
+			}
+			backend.CrashRecoveryUtil.markCleanExit();
+			Sys.exit(0);
+		}
+	}
+	#end
+
 	override function onEnterFrame(_)
 	{
 		var nowSq:Float = haxe.Timer.stamp();
 		if (_lastAutoSqStamp > 0.0)
-			backend.ClientPrefs.updateAutoShaderQuality(nowSq - _lastAutoSqStamp);
+		{
+			var frameDt = nowSq - _lastAutoSqStamp;
+			backend.ClientPrefs.updateAutoShaderQuality(frameDt);
+			#if android
+			updateAdbBench(frameDt);
+			#end
+		}
 		_lastAutoSqStamp = nowSq;
 		#if CRASH_HANDLER
 		try

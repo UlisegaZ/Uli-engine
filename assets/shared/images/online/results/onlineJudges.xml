@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextureAtlas imagePath="onlineJudges.png">
+	<!-- Custom generated for Uli Engine -->
+	<SubTexture name="loser0000" x="0" y="0" width="282" height="130"/>
+	<SubTexture name="loser0001" x="0" y="0" width="282" height="130"/>
+	<SubTexture name="loser0002" x="0" y="0" width="282" height="130"/>
+	<SubTexture name="loser0003" x="288" y="0" width="282" height="130"/>
+	<SubTexture name="loser0004" x="288" y="0" width="282" height="130"/>
+	<SubTexture name="loser0005" x="288" y="0" width="282" height="130"/>
+	<SubTexture name="loser0006" x="576" y="0" width="282" height="130"/>
+	<SubTexture name="loser0007" x="576" y="0" width="282" height="130"/>
+	<SubTexture name="loser0008" x="576" y="0" width="282" height="130"/>
+	<SubTexture name="tie0000" x="0" y="136" width="252" height="116"/>
+	<SubTexture name="tie0001" x="0" y="136" width="252" height="116"/>
+	<SubTexture name="tie0002" x="0" y="136" width="252" height="116"/>
+	<SubTexture name="tie0003" x="258" y="136" width="252" height="116"/>
+	<SubTexture name="tie0004" x="258" y="136" width="252" height="116"/>
+	<SubTexture name="tie0005" x="258" y="136" width="252" height="116"/>
+	<SubTexture name="tie0006" x="516" y="136" width="252" height="116"/>
+	<SubTexture name="tie0007" x="516" y="136" width="252" height="116"/>
+	<SubTexture name="tie0008" x="516" y="136" width="252" height="116"/>
+	<SubTexture name="weiner0000" x="0" y="258" width="354" height="146"/>
+	<SubTexture name="weiner0001" x="0" y="258" width="354" height="146"/>
+	<SubTexture name="weiner0002" x="0" y="258" width="354" height="146"/>
+	<SubTexture name="weiner0003" x="360" y="258" width="354" height="146"/>
+	<SubTexture name="weiner0004" x="360" y="258" width="354" height="146"/>
+	<SubTexture name="weiner0005" x="360" y="258" width="354" height="146"/>
+	<SubTexture name="weiner0006" x="720" y="258" width="354" height="146"/>
+	<SubTexture name="weiner0007" x="720" y="258" width="354" height="146"/>
+	<SubTexture name="weiner0008" x="720" y="258" width="354" height="146"/>
+</TextureAtlas>

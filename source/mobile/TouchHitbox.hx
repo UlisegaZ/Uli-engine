@@ -869,6 +869,17 @@ class TouchHitbox extends FlxSpriteGroup
 		}
 	}
 
+	public static function hasExtraKey(name:String):Bool
+	{
+		if (current == null || name == null || name.length == 0) return false;
+		var norm:String = normalizeExtraKeyName(name);
+		for (act in current.extraActions)
+		{
+			if (normalizeExtraKeyName(act) == norm) return true;
+		}
+		return false;
+	}
+
 	public static function mapKeyNameToFlxKey(name:String):FlxKey
 	{
 		if (name == null) return FlxKey.NONE;

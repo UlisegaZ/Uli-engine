@@ -57,6 +57,7 @@ class FreeplayState extends MusicBeatState
 	public static inline final MODS_ROOT_FILTER:String = '__MODS_ROOT__';
 	public static var preloadAllOnCreate:Bool = false;
 	public static var clearedForFreeplay:Bool = false;
+	public static var skipHeavyCleanupOnExit:Bool = false;
 	public static var onlineSelectMode:Bool = false;
 	public static var modchartSelectMode:Bool = false;
 
@@ -187,6 +188,7 @@ class FreeplayState extends MusicBeatState
 	var scoreLabelText:FlxText;
 	var scoreAccText:FlxText;
 	var scoreDivider:FlxSprite;
+	var scoreFooterDivider:FlxSprite;
 	var _scoreCardMode:Int = -1; // 0 = normal, 1 = voice, 2 = random
 	var starIconSpr:FlxSprite;
 	var starText:FlxText;
@@ -528,6 +530,7 @@ class FreeplayState extends MusicBeatState
 	private var curPlaying:Bool = false;
 
 	var bg:FlxSprite;
+	var bgScrim:FlxSprite;
 	var intendedColor:Int;
 
 	var missingTextBG:FlxSprite;
@@ -750,6 +753,14 @@ class FreeplayState extends MusicBeatState
 		_bgBaseScaleX = bg.scale.x;
 		_bgBaseScaleY = bg.scale.y;
 
+		bgScrim = new FlxSprite().makeGraphic(1, 1, 0xFF050811);
+		bgScrim.alpha = 0.24;
+		bgScrim.scale.set(FlxG.width * 2.0, FlxG.height * 2.0);
+		bgScrim.updateHitbox();
+		bgScrim.screenCenter();
+		bgScrim.scrollFactor.set();
+		add(bgScrim);
+
 		if (!_psychCameraInitialized) initPsychCamera();
 		hudCam = new FlxCamera();
 		hudCam.bgColor.alpha = 0;
@@ -771,8 +782,9 @@ class FreeplayState extends MusicBeatState
 
 		buildCardBlurBackdrop();
 
-		scoreCardBlur = new FlxSprite(cardX, cardY);
+		scoreCardBlur = new FlxSprite(cardX, cardY).makeGraphic(1, 1, 0x00000000);
 		scoreCardBlur.antialiasing = true;
+		scoreCardBlur.visible = false;
 		scoreCardBlur.scrollFactor.set();
 		scoreCardBlur.cameras = [hudCam];
 		add(scoreCardBlur);
@@ -834,6 +846,11 @@ class FreeplayState extends MusicBeatState
 		scoreDivider.cameras = [hudCam];
 		add(scoreDivider);
 
+		scoreFooterDivider = new FlxSprite(cardX + 18, cardY + 114).makeGraphic(cardW - 36, 1, 0x26FFFFFF);
+		scoreFooterDivider.scrollFactor.set();
+		scoreFooterDivider.cameras = [hudCam];
+		add(scoreFooterDivider);
+
 		diffText = new FlxText(cardX + 18, cardY + 79, cardW - 120, "", 18);
 		diffText.setFormat(Paths.font("vcr.ttf"), 18, 0xFFF1F5F9, LEFT);
 		diffText.scrollFactor.set();
@@ -859,92 +876,60 @@ class FreeplayState extends MusicBeatState
 		voiceTrackText.cameras = [hudCam];
 		add(voiceTrackText);
 
-		// favorite toggle card docked between score card & Character card (PC: f / click, mobile: tap)
-		var favCardY:Float = cardY + 124;
-		favCardBlur = new FlxSprite(cardX, favCardY);
-		favCardBlur.antialiasing = true;
-		favCardBlur.scrollFactor.set();
-		favCardBlur.cameras = [hudCam];
-		add(favCardBlur);
+		// Concept C: Favorite + Character integrated as two frosted pills inside the PERSONAL BEST footer
+		var footerPillY:Float = cardY + 125;
+		var favPillCardW:Int = 162;
+		var charPillCardW:Int = 180;
+		var footerPillH:Int = 36;
 
-		_favCardIdleGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, cardW, 52, 16, 0xB8090D18, 0x42FFFFFF, 1.15, 0.22));
-		_favCardActiveGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, cardW, 52, 16, 0xC6200D1B, 0xAAFB7185, 1.25, 0.24));
-		_favWellIdleGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, 36, 36, 11, 0x22FFFFFF, 0x44FFFFFF, 1.0, 0.14));
-		_favWellActiveGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, 36, 36, 11, 0x38F43F5E, 0x99FB7185, 1.0, 0.18));
+		favCardBlur = null;
 
-		favCardBG = new FlxSprite(cardX, favCardY);
+		_favCardIdleGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, favPillCardW, footerPillH, 11, 0x78BE123C, 0x99FB7185, 1.0, 0.12));
+		_favCardActiveGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, favPillCardW, footerPillH, 11, 0xA4E11D48, 0xDCFB7185, 1.1, 0.16));
+		_favWellIdleGfx = null;
+		_favWellActiveGfx = null;
+
+		favCardBG = new FlxSprite(cardX + 16, footerPillY);
 		if (_favCardIdleGfx != null && Paths.isGraphicValid(_favCardIdleGfx)) favCardBG.loadGraphic(_favCardIdleGfx);
 		favCardBG.antialiasing = true;
 		favCardBG.scrollFactor.set();
 		favCardBG.cameras = [hudCam];
 		add(favCardBG);
 
-		favCardAccent = new FlxSprite(cardX + 12, favCardY + 8);
-		if (_favWellIdleGfx != null && Paths.isGraphicValid(_favWellIdleGfx)) favCardAccent.loadGraphic(_favWellIdleGfx);
-		favCardAccent.antialiasing = true;
-		favCardAccent.scrollFactor.set();
-		favCardAccent.cameras = [hudCam];
-		add(favCardAccent);
+		favCardAccent = null;
 
-		favCardHeart = new FlxSprite(cardX + 15, favCardY + 11).loadGraphic(heartGfx(30, false, true));
+		favCardHeart = new FlxSprite(cardX + 26, footerPillY + 8).loadGraphic(heartGfx(20, false, true));
 		favCardHeart.antialiasing = true;
 		favCardHeart.scrollFactor.set();
 		favCardHeart.cameras = [hudCam];
 		add(favCardHeart);
 
-		favCardTitle = new FlxText(cardX + 60, favCardY + 10, cardW - 148, Language.getPhrase('freeplay_favorite_lbl', 'FAVORITE'), 10);
-		favCardTitle.setFormat(Paths.font("vcr.ttf"), 10, 0xFF94A3B8, LEFT);
-		favCardTitle.scrollFactor.set();
-		favCardTitle.cameras = [hudCam];
-		add(favCardTitle);
+		favCardTitle = null;
 
-		favCardValue = new FlxText(cardX + 60, favCardY + 23, cardW - 150, '', 15);
-		favCardValue.setFormat(Paths.font("vcr.ttf"), 15, FlxColor.WHITE, LEFT);
+		favCardValue = new FlxText(cardX + 51, footerPillY + 11, favPillCardW - 42, '', 12);
+		favCardValue.setFormat(Paths.font("vcr.ttf"), 12, 0xFFFFF1F2, LEFT);
 		favCardValue.wordWrap = false;
 		favCardValue.scrollFactor.set();
 		favCardValue.cameras = [hudCam];
 		add(favCardValue);
 
-		var favPillW:Int = #if mobile 74 #else 56 #end;
-		favKeyPillBG = new FlxSprite(cardX + cardW - favPillW - 14, favCardY + 13);
-		var fkpGfx = online.OnlineUiKit.getPanelGraphic(favPillW, 26, 0x26FFFFFF, 13, 0x48FFFFFF, 1.0, false);
-		if (fkpGfx != null && Paths.isGraphicValid(fkpGfx)) favKeyPillBG.loadGraphic(fkpGfx);
-		favKeyPillBG.antialiasing = true;
-		favKeyPillBG.scrollFactor.set();
-		favKeyPillBG.cameras = [hudCam];
-		add(favKeyPillBG);
+		favKeyPillBG = null;
+		favKeyPillText = null;
 
-		favKeyPillText = new FlxText(favKeyPillBG.x, favCardY + 19, favPillW, #if mobile 'TAP' #else 'F' #end, 12);
-		favKeyPillText.setFormat(Paths.font("vcr.ttf"), 12, 0xFFFFF1F2, CENTER);
-		favKeyPillText.scrollFactor.set();
-		favKeyPillText.cameras = [hudCam];
-		add(favKeyPillText);
+		charCardBlur = null;
 
-		// solo Character skin selector card docked below favorite card (PC: TAB, mobile: tap)
-		var charY:Float = favCardY + 62;
-		charCardBlur = new FlxSprite(cardX, charY);
-		charCardBlur.antialiasing = true;
-		charCardBlur.scrollFactor.set();
-		charCardBlur.cameras = [hudCam];
-		add(charCardBlur);
+		_charCardIdleGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, charPillCardW, footerPillH, 11, 0x781D4ED8, 0x9960A5FA, 1.0, 0.12));
+		_charCardHoverGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, charPillCardW, footerPillH, 11, 0xA42563EB, 0xDC93C5FD, 1.15, 0.16));
+		_charWellGfx = null;
 
-		_charCardIdleGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, cardW, 52, 16, 0xB8090D18, 0x5260A5FA, 1.15, 0.22));
-		_charCardHoverGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, cardW, 52, 16, 0xC6131E34, 0xAA60A5FA, 1.35, 0.26));
-		_charWellGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, 36, 36, 11, 0x2C3B82F6, 0x7A60A5FA, 1.0, 0.16));
-
-		charCardBG = new FlxSprite(cardX, charY);
+		charCardBG = new FlxSprite(cardX + 188, footerPillY);
 		if (_charCardIdleGfx != null && Paths.isGraphicValid(_charCardIdleGfx)) charCardBG.loadGraphic(_charCardIdleGfx);
 		charCardBG.antialiasing = true;
 		charCardBG.scrollFactor.set();
 		charCardBG.cameras = [hudCam];
 		add(charCardBG);
 
-		charCardAccent = new FlxSprite(cardX + 12, charY + 8);
-		if (_charWellGfx != null && Paths.isGraphicValid(_charWellGfx)) charCardAccent.loadGraphic(_charWellGfx);
-		charCardAccent.antialiasing = true;
-		charCardAccent.scrollFactor.set();
-		charCardAccent.cameras = [hudCam];
-		add(charCardAccent);
+		charCardAccent = null;
 
 		charCardIcon = new HealthIcon('bf', true);
 		charCardIcon.autoAdjustOffset = false;
@@ -952,33 +937,17 @@ class FreeplayState extends MusicBeatState
 		charCardIcon.cameras = [hudCam];
 		add(charCardIcon);
 
-		charCardTitle = new FlxText(cardX + 60, charY + 10, cardW - 148, Language.getPhrase('freeplay_character_lbl', 'CHARACTER'), 10);
-		charCardTitle.setFormat(Paths.font("vcr.ttf"), 10, 0xFF93C5FD, LEFT);
-		charCardTitle.scrollFactor.set();
-		charCardTitle.cameras = [hudCam];
-		add(charCardTitle);
+		charCardTitle = null;
 
-		charCardValue = new FlxText(cardX + 60, charY + 23, cardW - 150, '', 15);
-		charCardValue.setFormat(Paths.font("vcr.ttf"), 15, 0xFFF8FAFC, LEFT);
+		charCardValue = new FlxText(cardX + 224, footerPillY + 11, charPillCardW - 44, '', 12);
+		charCardValue.setFormat(Paths.font("vcr.ttf"), 12, 0xFFEFF6FF, LEFT);
 		charCardValue.wordWrap = false;
 		charCardValue.scrollFactor.set();
 		charCardValue.cameras = [hudCam];
 		add(charCardValue);
 
-		var keyPillW:Int = #if mobile 74 #else 56 #end;
-		charKeyPillBG = new FlxSprite(cardX + cardW - keyPillW - 14, charY + 13);
-		var kpGfx = online.OnlineUiKit.getPanelGraphic(keyPillW, 26, 0x363B82F6, 13, 0x8860A5FA, 1.0, false);
-		if (kpGfx != null && Paths.isGraphicValid(kpGfx)) charKeyPillBG.loadGraphic(kpGfx);
-		charKeyPillBG.antialiasing = true;
-		charKeyPillBG.scrollFactor.set();
-		charKeyPillBG.cameras = [hudCam];
-		add(charKeyPillBG);
-
-		charKeyPillText = new FlxText(charKeyPillBG.x, charY + 19, keyPillW, #if mobile 'CHANGE' #else 'TAB' #end, 12);
-		charKeyPillText.setFormat(Paths.font("vcr.ttf"), 12, 0xFFEFF6FF, CENTER);
-		charKeyPillText.scrollFactor.set();
-		charKeyPillText.cameras = [hudCam];
-		add(charKeyPillText);
+		charKeyPillBG = null;
+		charKeyPillText = null;
 		refreshSoloCharacterCard(true);
 
 		albumArtSpr = new FlxSprite(0, 0);
@@ -1080,7 +1049,7 @@ class FreeplayState extends MusicBeatState
 			bottomBG = new FlxSprite(0, FlxG.height - 26).makeGraphic(1, 1, 0xFF000000);
 			bottomBG.scale.set(FlxG.width, 26);
 			bottomBG.updateHitbox();
-			bottomBG.alpha = 0.6;
+			bottomBG.alpha = 0.78;
 			bottomBG.scrollFactor.set();
 			bottomBG.cameras = [hudCam];
 			add(bottomBG);
@@ -1102,7 +1071,8 @@ class FreeplayState extends MusicBeatState
 
 			// Slim Full-Width Miuix Frosted Glass Top Bar (160x7 cropped blur scaled by GPU = ~4.5 KB RAM)
 			var topBarH = 54;
-			topBarBlur = new FlxSprite(0, 0);
+			topBarBlur = new FlxSprite(0, 0).makeGraphic(1, 1, 0x00000000);
+			topBarBlur.visible = false;
 			if (_cardBlurBackdrop != null)
 			{
 				var tbRows = Std.int(Math.max(2, Math.ceil(_cardBlurBackdrop.height * (topBarH / Math.max(1.0, FlxG.height)))));
@@ -1115,6 +1085,7 @@ class FreeplayState extends MusicBeatState
 					topBarBlur.scale.set(FlxG.width / tbSmall.width, topBarH / tbSmall.height);
 					topBarBlur.updateHitbox();
 					topBarBlur.setPosition(0, 0);
+					topBarBlur.visible = true;
 				}
 			}
 			topBarBlur.antialiasing = true;
@@ -1122,7 +1093,7 @@ class FreeplayState extends MusicBeatState
 			topBarBlur.cameras = [hudCam];
 			add(topBarBlur);
 
-			topBarBG = new FlxSprite(0, 0).makeGraphic(1, 1, 0xA8090D18);
+			topBarBG = new FlxSprite(0, 0).makeGraphic(1, 1, 0xCC090D18);
 			topBarBG.scale.set(FlxG.width, topBarH);
 			topBarBG.updateHitbox();
 			topBarBG.scrollFactor.set();
@@ -1142,7 +1113,7 @@ class FreeplayState extends MusicBeatState
 			var searchY:Float = 9;
 
 			searchBG = new FlxSprite(searchX, searchY);
-			var sGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _searchBoxW, 36, 18, 0x22FFFFFF, 0x44FFFFFF, 1.0, 0.14));
+			var sGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _searchBoxW, 36, 18, 0x4D111827, 0x5AFFFFFF, 1.0, 0.12));
 			if (sGfx != null && Paths.isGraphicValid(sGfx)) searchBG.loadGraphic(sGfx);
 			searchBG.antialiasing = true;
 			searchBG.scrollFactor.set();
@@ -1186,7 +1157,7 @@ class FreeplayState extends MusicBeatState
 			var favFiltX:Float = searchX + _searchBoxW + 10;
 			var favFiltY:Float = 10;
 			favFilterBG = new FlxSprite(favFiltX, favFiltY);
-			var ffGfx = online.OnlineUiKit.getPanelGraphic(favFiltW, 34, 0x1EFFFFFF, 17, 0x38FFFFFF, 1.0, false);
+			var ffGfx = online.OnlineUiKit.getPanelGraphic(favFiltW, 34, 0x4D111827, 17, 0x52FFFFFF, 1.0, false);
 			if (ffGfx != null && Paths.isGraphicValid(ffGfx)) favFilterBG.loadGraphic(ffGfx);
 			favFilterBG.antialiasing = true;
 			favFilterBG.scrollFactor.set();
@@ -1214,7 +1185,7 @@ class FreeplayState extends MusicBeatState
 			var jumpX = Math.max(226, searchX - jumpGroupW - 12);
 			var jumpY:Float = 10;
 
-			var jTopGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, jumpTopW, jumpH, 17, 0x1EFFFFFF, 0x38FFFFFF, 1.0, 0.14));
+			var jTopGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, jumpTopW, jumpH, 17, 0x4D111827, 0x52FFFFFF, 1.0, 0.12));
 			classicJumpTopBG = new FlxSprite(jumpX, jumpY);
 			if (jTopGfx != null && Paths.isGraphicValid(jTopGfx)) classicJumpTopBG.loadGraphic(jTopGfx);
 			classicJumpTopBG.antialiasing = true;
@@ -1228,7 +1199,7 @@ class FreeplayState extends MusicBeatState
 			add(classicJumpTopTxt);
 
 			var botBtnX:Float = jumpX + jumpTopW + jumpGap;
-			var jBotGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, jumpBotW, jumpH, 17, 0x1EFFFFFF, 0x38FFFFFF, 1.0, 0.14));
+			var jBotGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, jumpBotW, jumpH, 17, 0x4D111827, 0x52FFFFFF, 1.0, 0.12));
 			classicJumpBotBG = new FlxSprite(botBtnX, jumpY);
 			if (jBotGfx != null && Paths.isGraphicValid(jBotGfx)) classicJumpBotBG.loadGraphic(jBotGfx);
 			classicJumpBotBG.antialiasing = true;
@@ -2200,8 +2171,8 @@ class FreeplayState extends MusicBeatState
 		if (sig == _lastFavFilterSig) return;
 		_lastFavFilterSig = sig;
 		var gfx = favoritesOnly
-			? online.OnlineUiKit.getPanelGraphic(82, 34, 0x4DF43F5E, 17, 0xCCFB7185, 1.4, false)
-			: online.OnlineUiKit.getPanelGraphic(82, 34, 0x1EFFFFFF, 17, (cnt > 0 ? 0x66FB7185 : 0x38FFFFFF), 1.0, false);
+			? online.OnlineUiKit.getPanelGraphic(82, 34, 0x78F43F5E, 17, 0xDCFB7185, 1.4, false)
+			: online.OnlineUiKit.getPanelGraphic(82, 34, 0x4D111827, 17, (cnt > 0 ? 0x80FB7185 : 0x52FFFFFF), 1.0, false);
 		if (gfx != null && Paths.isGraphicValid(gfx)) favFilterBG.loadGraphic(gfx);
 		if (favFilterHeart != null)
 			setGfx(favFilterHeart, heartGfx(22, favoritesOnly || cnt > 0, true));
@@ -2233,7 +2204,7 @@ class FreeplayState extends MusicBeatState
 
 	function buildCardBlurBackdrop()
 	{
-		if (bg == null || bg.graphic == null || bg.graphic.bitmap == null || mobile.StorageUtil.isUltraLowRamDevice())
+		if (bg == null || bg.graphic == null || bg.graphic.bitmap == null || !bg.graphic.bitmap.readable || bg.graphic.bitmap.image == null || mobile.StorageUtil.isUltraLowRamDevice())
 			return;
 		try
 		{
@@ -2280,7 +2251,7 @@ class FreeplayState extends MusicBeatState
 	{
 		if (favCardBG == null) return;
 		var hideCard:Bool = (player != null && player.playingMusic) || isCurrentRandom() || songs.length == 0 || curSelected < 0 || curSelected >= songs.length;
-		for (o in ([favCardBlur, favCardBG, favCardAccent, favCardHeart, favCardTitle, favCardValue, favKeyPillBG, favKeyPillText] : Array<flixel.FlxBasic>))
+		for (o in ([favCardBG, favCardHeart, favCardValue] : Array<flixel.FlxBasic>))
 			if (o != null) o.visible = o.active = !hideCard;
 		if (hideCard) return;
 
@@ -2292,52 +2263,33 @@ class FreeplayState extends MusicBeatState
 
 		var bgGfx = isFav ? _favCardActiveGfx : _favCardIdleGfx;
 		if (bgGfx != null && Paths.isGraphicValid(bgGfx)) favCardBG.loadGraphic(bgGfx);
-		if (favCardAccent != null)
-		{
-			var wellGfx = isFav ? _favWellActiveGfx : _favWellIdleGfx;
-			if (wellGfx != null && Paths.isGraphicValid(wellGfx)) favCardAccent.loadGraphic(wellGfx);
-			favCardAccent.color = 0xFFFFFF;
-		}
-		if (favCardHeart != null) setGfx(favCardHeart, heartGfx(30, isFav, true));
-		if (favCardTitle != null) favCardTitle.color = isFav ? 0xFFFDA4AF : 0xFF94A3B8;
+		if (favCardHeart != null) setGfx(favCardHeart, heartGfx(20, isFav, true));
 		if (favCardValue != null)
 		{
+			#if mobile
 			favCardValue.text = isFav
-				? Language.getPhrase('freeplay_favorited', 'FAVORITED')
-				: Language.getPhrase('freeplay_add_favorite', 'ADD TO FAVORITES');
-			favCardValue.color = isFav ? 0xFFFFFFFF : 0xFFE2E8F0;
+				? Language.getPhrase('freeplay_favorited', 'SAVED')
+				: Language.getPhrase('freeplay_favorite_lbl', 'FAVORITE');
+			#else
+			favCardValue.text = isFav ? 'Saved [F]' : 'Favorite [F]';
+			#end
+			favCardValue.color = isFav ? 0xFFFFFFFF : 0xFFFFF1F2;
 		}
-		var favPillW:Int = #if mobile 74 #else 56 #end;
-		var kpGfx = isFav
-			? online.OnlineUiKit.getPanelGraphic(favPillW, 26, 0x4DF43F5E, 13, 0xCCFB7185, 1.0, false)
-			: online.OnlineUiKit.getPanelGraphic(favPillW, 26, 0x26FFFFFF, 13, 0x48FFFFFF, 1.0, false);
-		if (favKeyPillBG != null && kpGfx != null && Paths.isGraphicValid(kpGfx)) favKeyPillBG.loadGraphic(kpGfx);
 	}
 
 	function layoutFavoriteCard(cardX:Float, targetY:Float):Float
 	{
 		if (favCardBG == null) return targetY;
-		var hideCard:Bool = (player != null && player.playingMusic) || isCurrentRandom() || songs.length == 0 || curSelected < 0 || curSelected >= songs.length;
-		var favPillW:Int = #if mobile 74 #else 56 #end;
-		if (Math.abs(targetY - _lastFavCardY) > 0.25 || Math.abs(cardX - favCardBG.x) > 0.25)
+		var px:Float = cardX + 16;
+		if (Math.abs(targetY - _lastFavCardY) > 0.25 || Math.abs(px - favCardBG.x) > 0.25)
 		{
 			_lastFavCardY = targetY;
-			if (favCardBlur != null)
-			{
-				var fg = getCachedBlurSlice(_favBlurCache, cardX, targetY, SCORE_CARD_W, 52, 16);
-				if (fg != null) favCardBlur.loadGraphic(fg);
-				favCardBlur.setPosition(cardX, targetY);
-			}
-			favCardBG.setPosition(cardX, targetY);
-			if (favCardAccent != null) favCardAccent.setPosition(cardX + 12, targetY + 8);
-			if (favCardHeart != null) favCardHeart.setPosition(cardX + 15, targetY + 11);
-			if (favCardTitle != null) favCardTitle.setPosition(cardX + 60, targetY + 10);
-			if (favCardValue != null) favCardValue.setPosition(cardX + 60, targetY + 23);
-			if (favKeyPillBG != null) favKeyPillBG.setPosition(cardX + SCORE_CARD_W - favPillW - 14, targetY + 13);
-			if (favKeyPillText != null && favKeyPillBG != null) favKeyPillText.setPosition(favKeyPillBG.x, targetY + 19);
+			favCardBG.setPosition(px, targetY);
+			if (favCardHeart != null) favCardHeart.setPosition(px + 10, targetY + 8);
+			if (favCardValue != null) favCardValue.setPosition(px + 35, targetY + 11);
 		}
 		refreshFavoriteCard(false);
-		return hideCard ? targetY : (targetY + 62);
+		return targetY;
 	}
 
 	function toggleCurrentSongFavorite()
@@ -2496,13 +2448,22 @@ class FreeplayState extends MusicBeatState
 
 		var dispName:String = (curSkin.length > 0)
 			? curSkin
-			: Language.getPhrase('freeplay_character_default', 'Song Default');
-		if (dispName.length > 21) dispName = dispName.substr(0, 19) + '..';
+			: Language.getPhrase('freeplay_character_default', 'Default');
+		#if mobile
+		if (dispName.length > 15) dispName = dispName.substr(0, 14) + '..';
 		if (charCardValue != null)
 		{
 			charCardValue.text = dispName;
-			charCardValue.color = (curSkin.length > 0) ? 0xFF93C5FD : FlxColor.WHITE;
+			charCardValue.color = (curSkin.length > 0) ? 0xFFF0F9FF : FlxColor.WHITE;
 		}
+		#else
+		if (dispName.length > 10) dispName = dispName.substr(0, 9) + '..';
+		if (charCardValue != null)
+		{
+			charCardValue.text = dispName + ' [TAB]';
+			charCardValue.color = (curSkin.length > 0) ? 0xFFF0F9FF : FlxColor.WHITE;
+		}
+		#end
 
 		if (charCardIcon != null)
 		{
@@ -2586,12 +2547,12 @@ class FreeplayState extends MusicBeatState
 				try { charCardIcon.changeIcon('bf', true); } catch (_:Dynamic) {}
 			}
 			var icMax = Math.max(1.0, Math.max(charCardIcon.frameWidth, charCardIcon.frameHeight));
-			var icSc = Math.min(0.30, 34.0 / icMax);
+			var icSc = Math.min(0.24, 24.0 / icMax);
 			charCardIcon.scale.set(icSc, icSc);
 			charCardIcon.updateHitbox();
 			charCardIcon.origin.set(charCardIcon.frameWidth * 0.5, charCardIcon.frameHeight * 0.5);
 			charCardIcon.offset.set(0.5 * (charCardIcon.frameWidth - charCardIcon.width), 0.5 * (charCardIcon.frameHeight - charCardIcon.height));
-			layoutCharacterCard(FlxG.width - SCORE_CARD_W - SCORE_CARD_MARGIN, (_lastCharCardY > 0 ? _lastCharCardY : 194));
+			layoutCharacterCard(FlxG.width - SCORE_CARD_W - SCORE_CARD_MARGIN, (_lastCharCardY > 0 ? _lastCharCardY : 191));
 		}
 		} catch (e:Dynamic) { _refreshingCharCard = false; throw e; }
 		_refreshingCharCard = false;
@@ -2600,24 +2561,14 @@ class FreeplayState extends MusicBeatState
 	function layoutCharacterCard(cardX:Float, targetY:Float)
 	{
 		if (charCardBG == null) return;
-		var hideCard:Bool = isPickerSelectMode() || (player != null && player.playingMusic);
-		var keyPillW:Int = #if mobile 74 #else 56 #end;
+		var hideCard:Bool = isPickerSelectMode() || isCurrentRandom() || (player != null && player.playingMusic);
+		var px:Float = cardX + 188;
 
-		if (Math.abs(targetY - _lastCharCardY) > 0.25 || Math.abs(cardX - charCardBG.x) > 0.25)
+		if (Math.abs(targetY - _lastCharCardY) > 0.25 || Math.abs(px - charCardBG.x) > 0.25)
 		{
 			_lastCharCardY = targetY;
-			if (charCardBlur != null)
-			{
-				var cg = getCachedBlurSlice(_charBlurCache, cardX, targetY, SCORE_CARD_W, 52, 16);
-				if (cg != null) charCardBlur.loadGraphic(cg);
-				charCardBlur.setPosition(cardX, targetY);
-			}
-			charCardBG.setPosition(cardX, targetY);
-			if (charCardAccent != null) charCardAccent.setPosition(cardX + 12, targetY + 8);
-			if (charCardTitle != null) charCardTitle.setPosition(cardX + 60, targetY + 10);
-			if (charCardValue != null) charCardValue.setPosition(cardX + 60, targetY + 23);
-			if (charKeyPillBG != null) charKeyPillBG.setPosition(cardX + SCORE_CARD_W - keyPillW - 14, targetY + 13);
-			if (charKeyPillText != null && charKeyPillBG != null) charKeyPillText.setPosition(charKeyPillBG.x, targetY + 19);
+			charCardBG.setPosition(px, targetY);
+			if (charCardValue != null) charCardValue.setPosition(px + 36, targetY + 11);
 		}
 		if (charCardIcon != null)
 		{
@@ -2626,21 +2577,21 @@ class FreeplayState extends MusicBeatState
 				refreshSoloCharacterCard(true);
 
 			charCardIcon.setPosition(
-				Math.round(cardX + 12 + (36 - charCardIcon.width) * 0.5),
-				Math.round(targetY + (52 - charCardIcon.height) * 0.5)
+				Math.round(px + 8 + (24 - charCardIcon.width) * 0.5),
+				Math.round(targetY + (36 - charCardIcon.height) * 0.5)
 			);
 		}
 
-		for (o in ([charCardBlur, charCardBG, charCardAccent, charCardIcon, charCardTitle, charCardValue, charKeyPillBG, charKeyPillText] : Array<flixel.FlxBasic>))
+		for (o in ([charCardBG, charCardIcon, charCardValue] : Array<flixel.FlxBasic>))
 		{
 			if (o != null) o.visible = o.active = !hideCard;
 		}
 		if (_replayPreviewCard != null)
 		{
 			_replayPreviewCard.setPosition(SCORE_CARD_MARGIN, 66);
-			_replayPreviewCard.setHostHidden(hideCard);
+			_replayPreviewCard.setHostHidden(isPickerSelectMode() || (player != null && player.playingMusic));
 		}
-		layoutAlbumArt(cardX, targetY + 52 + 22);
+		layoutAlbumArt(cardX, targetY + 36 + 28);
 	}
 
 	function clearAlbumArtGraphics()
@@ -3012,9 +2963,9 @@ class FreeplayState extends MusicBeatState
 				_searchFocusedVisual = isSearching;
 				var sGfx = online.OnlineUiKit.getPanelGraphic(
 					_searchBoxW, 36,
-					isSearching ? 0x38277AF7 : 0x22FFFFFF,
+					isSearching ? 0x661E3A8A : 0x4D111827,
 					18,
-					isSearching ? 0xAA60A5FA : 0x44FFFFFF,
+					isSearching ? 0xAA60A5FA : 0x5AFFFFFF,
 					isSearching ? 1.3 : 1.0,
 					false
 				);
@@ -3321,7 +3272,13 @@ class FreeplayState extends MusicBeatState
 					destroyFreeplayVocals();
 					if (FlxG.sound.music != null) FlxG.sound.music.stop();
 					if (!ClientPrefs.data.skipFreeplaySections && (currentCategory != null || currentModFilter != null || FreeplayCategoryState.getCategories().length >= 2))
+					{
+						skipHeavyCleanupOnExit = true;
+						FreeplayCategoryState.cameFromFreeplay = true;
+						FlxTransitionableState.skipNextTransIn = true;
+						FlxTransitionableState.skipNextTransOut = true;
 						MusicBeatState.switchState(new FreeplayCategoryState());
+					}
 					else
 					{
 						onlineSelectMode = false;
@@ -3334,12 +3291,24 @@ class FreeplayState extends MusicBeatState
 					destroyFreeplayVocals();
 					if (FlxG.sound.music != null) FlxG.sound.music.stop();
 					if (!ClientPrefs.data.skipFreeplaySections && (currentCategory != null || currentModFilter != null || FreeplayCategoryState.getCategories().length >= 2))
+					{
+						skipHeavyCleanupOnExit = true;
+						FreeplayCategoryState.cameFromFreeplay = true;
+						FlxTransitionableState.skipNextTransIn = true;
+						FlxTransitionableState.skipNextTransOut = true;
 						MusicBeatState.switchState(new FreeplayCategoryState());
+					}
 					else
 						returnToModchartEditorFromPicker();
 				}
 				else if (!ClientPrefs.data.skipFreeplaySections && (currentCategory != null || currentModFilter != null || FreeplayCategoryState.getCategories().length >= 2))
+				{
+					skipHeavyCleanupOnExit = true;
+					FreeplayCategoryState.cameFromFreeplay = true;
+					FlxTransitionableState.skipNextTransIn = true;
+					FlxTransitionableState.skipNextTransOut = true;
 					MusicBeatState.switchState(new FreeplayCategoryState());
+				}
 				else
 					MusicBeatState.switchState(new MainMenuState());
 			}
@@ -4480,14 +4449,16 @@ updateTexts(elapsed);
 		var showVoice:Bool = (!isRand && voiceTrackText != null && voiceTrackText.visible);
 		var desiredMode:Int = isRand ? 2 : (showVoice ? 1 : 0);
 
-		var cardH:Int = isRand ? 76 : (showVoice ? 142 : 114);
+		var footerTop:Int = showVoice ? 140 : 114;
+		var pillRelY:Int = footerTop + 11;
+		var cardH:Int = isRand ? 76 : (pillRelY + 36 + 12);
 		if (desiredMode != _scoreCardMode)
 		{
 			_scoreCardMode = desiredMode;
 			var cardGfx = _scoreGlassCache.get(desiredMode);
 			if (cardGfx == null || cardGfx.isDestroyed)
 			{
-				cardGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, cardW, cardH, 18, 0xB8090D18, 0x44FFFFFF, 1.15, 0.24));
+				cardGfx = trackCardGfx(online.OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, cardW, cardH, 18, 0xA60A101E, 0x64FFFFFF, 1.0, 0.10));
 				if (cardGfx != null) _scoreGlassCache.set(desiredMode, cardGfx);
 			}
 			if (cardGfx != null && Paths.isGraphicValid(cardGfx))
@@ -4495,15 +4466,29 @@ updateTexts(elapsed);
 			if (scoreCardBlur != null)
 			{
 				var sg = getCachedBlurSlice(_scoreBlurCache, cardX, cardY, cardW, cardH, 18);
-				if (sg != null) scoreCardBlur.loadGraphic(sg);
+				if (sg != null)
+				{
+					scoreCardBlur.loadGraphic(sg);
+					scoreCardBlur.visible = true;
+				}
+				else
+				{
+					scoreCardBlur.visible = false;
+				}
 				scoreCardBlur.setPosition(cardX, cardY);
 			}
 		}
 		scoreBG.x = cardX;
 		scoreBG.y = cardY;
 		if (scoreCardBlur != null) scoreCardBlur.setPosition(cardX, cardY);
-		var nextCardY:Float = layoutFavoriteCard(cardX, cardY + cardH + 10);
-		layoutCharacterCard(cardX, nextCardY);
+		var hideFooter:Bool = isRand || (player != null && player.playingMusic);
+		if (scoreFooterDivider != null)
+		{
+			scoreFooterDivider.visible = !hideFooter;
+			scoreFooterDivider.setPosition(cardX + 18, cardY + footerTop);
+		}
+		layoutFavoriteCard(cardX, cardY + pillRelY);
+		layoutCharacterCard(cardX, cardY + pillRelY);
 		refreshAlbumArt();
 
 		if (isRand)
@@ -6249,6 +6234,12 @@ updateTexts(elapsed);
 			_bgBaseScaleX = bg.scale.x;
 			_bgBaseScaleY = bg.scale.y;
 		}
+		if (bgScrim != null)
+		{
+			bgScrim.scale.set(FlxG.width * 2.0, FlxG.height * 2.0);
+			bgScrim.updateHitbox();
+			bgScrim.screenCenter();
+		}
 		var topBarH = 54;
 		if (topBarBlur != null)
 		{
@@ -6450,12 +6441,21 @@ updateTexts(elapsed);
 			_cardBlurBackdrop = null;
 		}
 
-		// now that iconGroup & _rowPool are destroyed, evict all Freeplay icon bitmaps & compact native heap
+		// now that iconGroup & _rowPool are destroyed, evict all Freeplay icon bitmaps & compact native heap (skip heavy compaction when bouncing to FreeplayCategoryState)
+		var softCatExit:Bool = skipHeavyCleanupOnExit;
+		skipHeavyCleanupOnExit = false;
 		trimFreeplayIconCache(true);
 		#if cpp
-		cpp.vm.Gc.run(true);
-		cpp.vm.Gc.compact();
-		backend.Native.trimProcessMemory();
+		if (softCatExit)
+		{
+			cpp.vm.Gc.run(false);
+		}
+		else
+		{
+			cpp.vm.Gc.run(true);
+			cpp.vm.Gc.compact();
+			backend.Native.trimProcessMemory();
+		}
 		#end
 
 		FlxG.autoPause = ClientPrefs.data.autoPause;

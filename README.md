@@ -82,6 +82,9 @@ The server listens on port `2567` by default (`ws://localhost:2567`). See [`onli
 ### Friday Night Funkin'
 * **The Funkin' Crew Inc.** (**ninjamuffin99**, **PhantomArcade**, **evilsk8r**, **Kawai Sprite**, and contributors) — Creators of the original **Friday Night Funkin'** game, characters, music, and artwork.
 
+### Community Inspiration
+* **Snirozu** (**Psych Online**) — Character selector stage concept and layout inspiration.
+
 ---
 
 ## License & Disclaimer

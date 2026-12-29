@@ -714,7 +714,10 @@ class OnlineMenuState extends MusicBeatState
 			WidescreenUtil.fitCoverBackground(bg);
 			_backdropBg = bg;
 			_backdropGroup.add(bg);
-			rebuildHubBlurBackdrop(g.bitmap);
+			if (g.bitmap != null && g.bitmap.readable && g.bitmap.image != null)
+				rebuildHubBlurBackdrop(g.bitmap);
+			else if (_hubBlurBackdrop == null)
+				ensureHubBlurFromDisk();
 			if (animate)
 			{
 				bg.alpha = 0;
@@ -739,6 +742,9 @@ class OnlineMenuState extends MusicBeatState
 			if (!exists || !alive || _backdropGroup == null || bmp == null) return;
 			try
 			{
+				// Build blurred backdrop BEFORE cacheBitmap may dispose CPU pixels on low-RAM Android
+				if (bmp.readable && bmp.image != null)
+					rebuildHubBlurBackdrop(bmp);
 				var g = Paths.cacheBitmap('images/online/hub_stage_bg.png', null, bmp, true, cacheKey);
 				if (Paths.isGraphicValid(g))
 					attachBg(g, true);
@@ -860,9 +866,46 @@ class OnlineMenuState extends MusicBeatState
 		return clean;
 	}
 
+	function ensureHubBlurFromDisk()
+	{
+		#if sys
+		for (cand in [
+			'assets/shared/images/online/hub_stage_bg.jpg',
+			'assets/shared/images/online/hub_stage_bg.png',
+			Paths.getSharedPath('images/online/hub_stage_bg.jpg'),
+			Paths.getSharedPath('images/online/hub_stage_bg.png')
+		])
+		{
+			if (cand != null && cand.length > 0 && sys.FileSystem.exists(cand))
+			{
+				sys.thread.Thread.create(function()
+				{
+					var img:lime.graphics.Image = OnlineCharPreviewUtil.decodeImageSafe(cand);
+					if (img == null) return;
+					OnlineManager.runOnMain(function()
+					{
+						if (!exists || !alive || _hubBlurBackdrop != null) return;
+						try
+						{
+							var bmp = openfl.display.BitmapData.fromImage(img);
+							if (bmp != null)
+							{
+								rebuildHubBlurBackdrop(bmp);
+								bmp.dispose();
+							}
+						}
+						catch (_:Dynamic) {}
+					});
+				});
+				return;
+			}
+		}
+		#end
+	}
+
 	function rebuildHubBlurBackdrop(srcBmp:openfl.display.BitmapData)
 	{
-		if (srcBmp == null || srcBmp.width <= 0 || srcBmp.height <= 0) return;
+		if (srcBmp == null || !srcBmp.readable || srcBmp.image == null || srcBmp.width <= 0 || srcBmp.height <= 0) return;
 		try
 		{
 			var bw = 160;
@@ -875,7 +918,7 @@ class OnlineMenuState extends MusicBeatState
 			m.scale(sc, sc);
 			m.translate(tx, ty);
 			small.draw(srcBmp, m, null, null, null, true);
-			var blurred = OnlineUiKit.fastSeparableFrostedBlur(small, 5, 3, 1.28);
+			var blurred = OnlineUiKit.fastSeparableFrostedBlur(small, 6, 3, 1.38);
 			small.dispose();
 			if (_hubBlurBackdrop != null) try { _hubBlurBackdrop.dispose(); } catch (_:Dynamic) {}
 			_hubBlurBackdrop = blurred;
@@ -1555,7 +1598,7 @@ class OnlineMenuState extends MusicBeatState
 		_hubCharCenterX = lx + lw * 0.5;
 		_hubCharFloorY = cardY - 26;
 
-		tabHubGroup.add(makeHubGlassCard(lx, pedY, lw, pedH, 24, 0x6E121622, 0x36FFFFFF, 1.05, 0.11));
+		tabHubGroup.add(makeHubGlassCard(lx, pedY, lw, pedH, 24, 0x42101626, 0x2EFFFFFF, 1.0, 0.10));
 		var ambOrb = OnlineUiKit.makeGlowOrb(lx + 18, pedY + pedH * 0.12, lw - 36, 0xFF3B82F6, 0.18, camUI);
 		tabHubGroup.add(ambOrb);
 
@@ -1577,7 +1620,7 @@ class OnlineMenuState extends MusicBeatState
 		});
 
 		// Miuix frosted-glass profile + skin card
-		tabHubGroup.add(makeHubGlassCard(lx, cardY, lw, cardH, 24, 0x9C121622, 0x40FFFFFF, 1.05, 0.10));
+		tabHubGroup.add(makeHubGlassCard(lx, cardY, lw, cardH, 24, 0x52101626, 0x30FFFFFF, 1.0, 0.10));
 
 		// clickable inner profile strip blends into the card background
 		var prX:Float = lx + 14;
@@ -1633,7 +1676,7 @@ class OnlineMenuState extends MusicBeatState
 
 		var codeX:Float = rx + createBtnW + 14;
 		var codeW:Int = rw - createBtnW - 14;
-		tabHubGroup.add(makeHubGlassCard(codeX, barY, codeW, barH, 16, 0xA2101420, 0x3CFFFFFF, 1.0, 0.08));
+		tabHubGroup.add(makeHubGlassCard(codeX, barY, codeW, barH, 16, 0x4A0E1422, 0x30FFFFFF, 1.0, 0.08));
 		tabHubGroup.add(makeHubText(codeX + 16, barY + 19, 48, tr('online_hub_code_short', 'CODE'), 11, 0xFF9AA7BD, true, LEFT));
 
 		hubCodeField = OnlineUiKit.themeInput(new MiuixInputField(codeX + 66, barY + 8, codeW - 160, 38, '', tr('online_code_or_ip_ph', 'Enter room code or Local IP...'), 13, camUI));
@@ -1654,7 +1697,7 @@ class OnlineMenuState extends MusicBeatState
 		var py:Float = _roomsPanelY;
 		var ph:Int = _roomsPanelH;
 
-		tabHubGroup.add(makeHubGlassCard(rx, py, rw, ph, 24, 0x820F1420, 0x38FFFFFF, 1.05, 0.08));
+		tabHubGroup.add(makeHubGlassCard(rx, py, rw, ph, 24, 0x400E1422, 0x2EFFFFFF, 1.0, 0.08));
 		tabHubGroup.add(makeHubText(rx + 22, py + 16, 190, tr('online_open_rooms_title', 'Open Rooms'), 20, 0xFFF4F7FC, true, LEFT));
 
 		roomsFilterSeg = new MiuixSegmented(rx + 206, py + 13, 294, 36, [
@@ -1725,7 +1768,7 @@ class OnlineMenuState extends MusicBeatState
 		var empH = 164;
 		var empX:Float = Math.floor(rx + (rw - empW) * 0.5);
 		var empY:Float = Math.floor(py + 64 + (ph - 104 - empH) * 0.5);
-		roomsEmptyGroup.add(makeHubGlassCard(empX, empY, empW, empH, 18, 0x28FFFFFF, 0x2EFFFFFF, 1.0, 0.08));
+		roomsEmptyGroup.add(makeHubGlassCard(empX, empY, empW, empH, 18, 0x16FFFFFF, 0x28FFFFFF, 1.0, 0.08));
 		roomsEmptyTitle = makeHubText(empX + 20, empY + 24, empW - 40, tr('online_searching_rooms', 'Searching for Rooms...'), 17, 0xFFF4F7FC, true, CENTER);
 		roomsEmptyGroup.add(roomsEmptyTitle);
 		roomsEmptySub = makeHubText(empX + 24, empY + 54, empW - 48, tr('online_empty_no_rooms_sub', 'Create a room or enter a code above.'), 12, 0xFFAAB6CB, false, CENTER);

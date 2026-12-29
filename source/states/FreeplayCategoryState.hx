@@ -25,6 +25,7 @@ typedef FreeplayCategoryData = {
 class FreeplayCategoryState extends MusicBeatState
 {
 	public static var lastSelected:Int = 0;
+	public static var cameFromFreeplay:Bool = false;
 
 	static var _cachedCategories:Array<FreeplayCategoryData> = null;
 	static var _cachedCategoriesSig:String = '';
@@ -481,8 +482,12 @@ class FreeplayCategoryState extends MusicBeatState
 
 	override function create()
 	{
-		Paths.clearStoredMemory();
-		Paths.clearUnusedMemory();
+		var softFromFreeplay:Bool = cameFromFreeplay;
+		if (!softFromFreeplay)
+		{
+			Paths.clearStoredMemory();
+			Paths.clearUnusedMemory();
+		}
 
 		persistentUpdate = true;
 		PlayState.isStoryMode = false;
@@ -846,6 +851,7 @@ class FreeplayCategoryState extends MusicBeatState
 
 	override function destroy()
 	{
+		cameFromFreeplay = false;
 		_stateAlive = false;
 		if (_boundOnLeftRoom != null && online.OnlineManager.onLeftRoom == _boundOnLeftRoom)
 			online.OnlineManager.onLeftRoom = null;
@@ -1098,12 +1104,15 @@ class FreeplayCategoryState extends MusicBeatState
 			}
 			FlxTransitionableState.skipNextTransIn = true;
 			FlxTransitionableState.skipNextTransOut = true;
+			if (cameFromFreeplay) FreeplayState.clearedForFreeplay = true;
+			cameFromFreeplay = false;
 			MusicBeatState.switchState(new FreeplayState());
 			return;
 		}
 
 		if (controls.BACK)
 		{
+			cameFromFreeplay = false;
 			transitioning = true;
 			FreeplayState.currentCategory = null;
 			FreeplayState.currentModFilter = null;

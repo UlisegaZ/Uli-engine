@@ -253,10 +253,11 @@ public class MainActivity extends org.haxe.lime.GameActivity {
 				mainHandler.post(new Runnable() {
 					@Override
 					public void run() {
-						// Properly unbind stale service & auto-reconnect so presence never freezes!
+						// Properly unbind stale service; do not tight-loop when Discord rejects auth (retry on resume)
 						shutdownDiscordRpcInternal(false);
-						if (hasLastPresence) {
-							scheduleDiscordReconnect(1200L);
+						boolean authRejected = (closeCode == 1000 && closeMsg != null && closeMsg.toLowerCase().contains("auth"));
+						if (hasLastPresence && !authRejected) {
+							scheduleDiscordReconnect(15000L);
 						}
 					}
 				});

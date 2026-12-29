@@ -22,6 +22,7 @@ using StringTools;
 class GameBananaBrowserState extends MusicBeatState
 {
 	var _returnToOnline:Bool;
+	var _returnToFreeplay:Bool;
 	var _searchInput:MiuixInputField;
 	var _gridGroup:FlxGroup;
 	var _catBtns:Array<MiuixButton> = [];
@@ -44,10 +45,13 @@ class GameBananaBrowserState extends MusicBeatState
 	var _activeBadgeTxt:FlxText;
 	var _focusCatCursor:Int = 0;
 
-	public function new(returnToOnline:Bool = false)
+	public function new(returnToOnline:Bool = false, initialCatIdx:Int = 0, returnToFreeplay:Bool = false)
 	{
 		super();
 		_returnToOnline = returnToOnline;
+		_returnToFreeplay = returnToFreeplay;
+		if (initialCatIdx >= 0 && initialCatIdx < GameBananaClient.CATEGORIES.length)
+			_catIdx = initialCatIdx;
 	}
 
 	function makeFrostedRect(x:Float, y:Float, w:Int, h:Int, radius:Float = 14, tint:Int = 0xB8181C28, rim:Int = 0x33FFFFFF):FlxSprite
@@ -120,10 +124,10 @@ class GameBananaBrowserState extends MusicBeatState
 		);
 		add(_headerNextBtn);
 
-		add(MiuixUI.makeText(FlxG.width - 470, 30, 338, 'Paste a mod URL or Google Drive file link', 11, MiuixUI.COL_SUMMARY, false, RIGHT));
+		add(MiuixUI.makeText(FlxG.width - 470, 30, 338, 'Paste a mod URL or Drive file/folder link', 11, MiuixUI.COL_SUMMARY, false, RIGHT));
 
 		// Search row
-		_searchInput = new MiuixInputField(20, 72, FlxG.width - 160, 40, '', 'Search mods, or paste a mod / Google Drive link...', 13);
+		_searchInput = new MiuixInputField(20, 72, FlxG.width - 160, 40, '', 'Search mods, or paste a mod / Google Drive file or folder...', 13);
 		_searchInput.onSubmit = function() triggerSearch(true);
 		add(_searchInput);
 
@@ -248,6 +252,14 @@ class GameBananaBrowserState extends MusicBeatState
 	function triggerSearch(resetPage:Bool)
 	{
 		var raw = (_searchInput != null && _searchInput.text != null) ? _searchInput.text.trim() : '';
+
+		// Direct Google Drive folder link
+		var driveFolderUrl = GameBananaClient.sanitizeGoogleDriveFolderUrl(raw);
+		if (driveFolderUrl.length > 0)
+		{
+			openSubState(new ModDownloadFilesSubState(0, 'Google Drive Folder', driveFolderUrl, onModInstalled));
+			return;
+		}
 
 		// Direct Google Drive single-file link
 		var driveUrl = GameBananaClient.sanitizeGoogleDriveUrl(raw);
@@ -447,7 +459,9 @@ class GameBananaBrowserState extends MusicBeatState
 	function goBack()
 	{
 		FlxG.sound.play(Paths.sound('cancelMenu'), 0.6);
-		if (_returnToOnline)
+		if (_returnToFreeplay)
+			MusicBeatState.switchState(new states.FreeplayState());
+		else if (_returnToOnline)
 			MusicBeatState.switchState(online.OnlineManager.room != null ? new online.states.OnlineRoomState() : new online.states.OnlineMenuState());
 		else
 			MusicBeatState.switchState(new states.ModsMenuState());

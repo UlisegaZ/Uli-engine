@@ -144,15 +144,17 @@ namespace uli_voice_win {
 			float rms = (float)std::sqrt(sumSq / FRAME_SAMPLES);
 			float norm = rms * 6.5f;
 			if (norm > 1.0f) norm = 1.0f;
-			g_level = g_level * 0.45f + norm * 0.55f;
+			float nextLvl = g_level * 0.45f + norm * 0.55f;
 
 			bool sendFrame = false;
-			if (norm >= 0.07f) {
+			if (norm >= 0.04f) {
 				g_hangover = 18;
 				sendFrame = true;
+				g_level = nextLvl;
 			} else if (g_hangover > 0) {
 				g_hangover--;
 				sendFrame = true;
+				g_level = nextLvl * 0.85f;
 			} else {
 				g_level *= 0.65f;
 			}
@@ -444,15 +446,17 @@ namespace uli_voice_linux {
 				float rms = (float)std::sqrt(sumSq / FRAME_SAMPLES);
 				float norm = rms * 6.5f;
 				if (norm > 1.0f) norm = 1.0f;
-				g_level = g_level * 0.45f + norm * 0.55f;
+				float nextLvl = g_level * 0.45f + norm * 0.55f;
 
 				bool sendFrame = false;
-				if (norm >= 0.07f) {
+				if (norm >= 0.04f) {
 					g_hangover = 18;
 					sendFrame = true;
+					g_level = nextLvl;
 				} else if (g_hangover > 0) {
 					g_hangover--;
 					sendFrame = true;
+					g_level = nextLvl * 0.85f;
 				} else {
 					g_level *= 0.65f;
 				}

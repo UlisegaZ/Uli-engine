@@ -327,6 +327,13 @@ class TouchAuxButtons extends FlxSpriteGroup
 		injectedFlxKeys.clear();
 	}
 
+	public static function hasKey(name:String):Bool
+	{
+		if (current == null || current._deactivated || name == null || name.length == 0) return false;
+		var norm:String = TouchHitbox.normalizeExtraKeyName(name);
+		return current.buttonNormKeys.contains(norm);
+	}
+
 	public function isPointOver(sx:Float, sy:Float):Bool
 	{
 		if (_deactivated || isPreviewOnly || !exists || !visible || !active)

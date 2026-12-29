@@ -160,8 +160,8 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		add(_pillBlurSpr);
 		_pillParts.push(_pillBlurSpr);
 
-		_gfxPillIdle = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, PILL_W, PILL_H, PILL_H * 0.5, 0xB8090D18, 0x50FFFFFF, 1.2, 0.24));
-		_gfxPillHover = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, PILL_W, PILL_H, PILL_H * 0.5, 0xC8141D32, 0x99FFFFFF, 1.3, 0.28));
+		_gfxPillIdle = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, PILL_W, PILL_H, PILL_H * 0.5, 0xC0080C17, 0x62FFFFFF, 1.05, 0.14));
+		_gfxPillHover = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, PILL_W, PILL_H, PILL_H * 0.5, 0xDC10182C, 0x90FFFFFF, 1.15, 0.18));
 
 		_pillShellSpr = new FlxSprite(0, 0);
 		if (_gfxPillIdle != null) _pillShellSpr.loadGraphic(_gfxPillIdle);
@@ -192,7 +192,7 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		add(_boardBlurSpr);
 		_boardParts.push(_boardBlurSpr);
 
-		var shellGfx = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW, CARD_H, CARD_RAD, 0xB8090D18, 0x52FFFFFF, 1.25, 0.24));
+		var shellGfx = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW, CARD_H, CARD_RAD, 0xCC080C17, 0x64FFFFFF, 1.1, 0.14));
 		var shell = new FlxSprite(0, 0);
 		if (shellGfx != null) shell.loadGraphic(shellGfx);
 		shell.antialiasing = true;
@@ -226,7 +226,7 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		add(_loadBtnTxt);
 		_boardParts.push(_loadBtnTxt);
 
-		var hdrDiv = new FlxSprite(14, HDR_H).makeGraphic(_cardW - 28, 1, 0x24FFFFFF);
+		var hdrDiv = new FlxSprite(14, HDR_H).makeGraphic(_cardW - 28, 1, 0x32FFFFFF);
 		add(hdrDiv);
 		_boardParts.push(hdrDiv);
 
@@ -272,9 +272,9 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		var pBtnW:Int = Std.int((_cardW - pPadX * 2 - pGap * 2) / 3);
 		var pBtnH:Int = 22;
 		var pBtnY:Int = HDR_H + 5;
-		_gfxPeriodIdle = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, pBtnW, pBtnH, 11, 0x16FFFFFF, 0x2EFFFFFF, 1.0, 0.06));
-		_gfxPeriodHover = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, pBtnW, pBtnH, 11, 0x2CFFFFFF, 0x60FFFFFF, 1.0, 0.14));
-		_gfxPeriodActive = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, pBtnW, pBtnH, 11, 0x64277AF7, 0xCC60A5FA, 1.1, 0.22));
+		_gfxPeriodIdle = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, pBtnW, pBtnH, 11, 0x22FFFFFF, 0x3EFFFFFF, 1.0, 0.06));
+		_gfxPeriodHover = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, pBtnW, pBtnH, 11, 0x38FFFFFF, 0x70FFFFFF, 1.0, 0.14));
+		_gfxPeriodActive = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, pBtnW, pBtnH, 11, 0x82277AF7, 0xDD60A5FA, 1.1, 0.22));
 		for (pi in 0...PERIOD_KEYS.length)
 		{
 			var pbx = pPadX + pi * (pBtnW + pGap);
@@ -316,11 +316,11 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		add(colDiv);
 		_boardParts.push(colDiv);
 
-		// 7 sleek translucent clickable rows
-		_gfxRowEven = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW - 20, ROW_H - 4, 8, 0x10FFFFFF, 0, 0, 0.0));
-		_gfxRowHover = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW - 20, ROW_H - 4, 8, 0x26FFFFFF, 0x55FFFFFF, 1.0, 0.08));
-		_gfxRowFirst = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW - 20, ROW_H - 4, 8, 0x24F59E0B, 0x66FBBF24, 1.0, 0.12));
-		_gfxRowFirstHover = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW - 20, ROW_H - 4, 8, 0x38F59E0B, 0xBBFDE047, 1.15, 0.18));
+		// 7 sleek high-contrast rows readable even over bright backgrounds
+		_gfxRowEven = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW - 20, ROW_H - 4, 8, 0x18FFFFFF, 0x14FFFFFF, 0.75, 0.0));
+		_gfxRowHover = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW - 20, ROW_H - 4, 8, 0x32FFFFFF, 0x66FFFFFF, 1.0, 0.08));
+		_gfxRowFirst = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW - 20, ROW_H - 4, 8, 0x38F59E0B, 0x88FBBF24, 1.0, 0.12));
+		_gfxRowFirstHover = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, _cardW - 20, ROW_H - 4, 8, 0x4EF59E0B, 0xCCFDE047, 1.15, 0.18));
 
 		var rowsStartY:Int = HDR_H + PERIOD_H + COL_H + ROW_GAP_TOP;
 		for (i in 0...MAX_ROWS)
@@ -367,7 +367,7 @@ class FreeplayReplayCard extends FlxSpriteGroup
 		add(_popBlurSpr);
 		_popParts.push(_popBlurSpr);
 
-		var popShellGfx = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, POP_W, POP_H, CARD_RAD, 0xC60A0F1D, 0x5CFFFFFF, 1.25, 0.24));
+		var popShellGfx = trackBmp(OnlineUiKit.buildFrostedCardBitmap(null, 0, 0, POP_W, POP_H, CARD_RAD, 0xDA080C17, 0x6EFFFFFF, 1.15, 0.15));
 		var popShell = new FlxSprite(POP_X, POP_Y);
 		if (popShellGfx != null) popShell.loadGraphic(popShellGfx);
 		popShell.antialiasing = true;

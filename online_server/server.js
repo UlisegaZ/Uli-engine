@@ -97,9 +97,9 @@ function formatVersionLabel(v) {
 const REQUIRE_BUILD_SIG = false;
 const REQUIRE_OFFICIAL_HASH = String(process.env.REQUIRE_OFFICIAL_HASH || '1').trim() !== '0';
 const OFFICIAL_RELEASE_SOURCE_HASHES = [
-  'bcb4415ab085d36a689efed6b56fb2a2a500cf74b6784c6827a7080a4a6fb582' // v5.5.4 Windows + Linux + Android (af064343c97f)
+  'e7418d0972473ef7a6a7039c99a3da8d31ed519dd55162a05965b69ca4d96382' // v5.5.4.1 Windows + Linux + Android (898445f19e70)
 ];
-const OFFICIAL_RELEASE_COMMITS = ['af064343'];
+const OFFICIAL_RELEASE_COMMITS = ['898445f1'];
 
 function isSupportedClientVersion(rawVersion) {
   const clean = normalizeVersionKey(rawVersion);
@@ -134,6 +134,64 @@ function isOfficialReleaseBuild(rawVersion, rawCommit, rawSourceHash, rawPlatfor
     if (mc.length >= 7) allowedCommits.push(mc);
   }
   return allowedCommits.some((ac) => c.startsWith(ac) || ac.startsWith(c));
+}
+
+function isLatestCompetitiveBuild(rawVersion, rawCommit, rawSourceHash, rawPlatform, rawSig) {
+  if (!REQUIRE_OFFICIAL_HASH && !REQUIRE_BUILD_SIG) return true;
+  const v = normalizeVersionKey(rawVersion);
+  const c = String(rawCommit || '').trim().toLowerCase();
+  const h = String(rawSourceHash || '').trim().toLowerCase();
+  if (!v || !c || c.length < 7 || !h || h.length !== 64) return false;
+
+  if (matchesDraftBetaAllowlist(rawVersion, c, h)) {
+    const expectedBetaSig = computeExpectedClientSig(rawVersion, c, h, rawPlatform);
+    return !REQUIRE_BUILD_SIG || (rawSig && rawSig === expectedBetaSig);
+  }
+
+  // Strictly match ONLY the latest manifest (never older OFFICIAL_RELEASE_* builds) once loaded.
+  if (latestReleaseManifest) {
+    const mVer = normalizeVersionKey(latestReleaseManifest.version || latestReleaseManifest.tag || '');
+    const mDisp = normalizeVersionKey(latestReleaseManifest.displayVersion || '');
+    if ((mVer || mDisp) && v !== mVer && v !== mDisp) return false;
+
+    const mHash = latestReleaseManifest.sourceHash ? String(latestReleaseManifest.sourceHash).trim().toLowerCase() : '';
+    if (mHash.length === 64 && h !== mHash) return false;
+
+    const mCommit = latestReleaseManifest.commit ? String(latestReleaseManifest.commit).trim().toLowerCase() : '';
+    if (mCommit.length >= 7 && !(c.startsWith(mCommit) || mCommit.startsWith(c))) return false;
+
+    if (rawSig || REQUIRE_BUILD_SIG) {
+      const expectedSig = computeExpectedClientSig(rawVersion, c, h, rawPlatform);
+      if (!rawSig || rawSig !== expectedSig) return false;
+    }
+    return true;
+  }
+
+  // Fallback only if GitHub manifest fetch hasn't succeeded yet since server boot.
+  return isOfficialReleaseBuild(rawVersion, c, h, rawPlatform, rawSig);
+}
+
+async function requireLatestCompetitiveClient(req, send) {
+  if (!latestReleaseManifest) {
+    try { await refreshLatestReleaseManifest(false); } catch (_) {}
+  }
+  const rawVersion = String(req.headers['x-uli-version'] || '').trim();
+  const rawCommit = String(req.headers['x-uli-commit'] || '').trim();
+  const rawHash = String(req.headers['x-uli-hash'] || '').trim();
+  const rawPlatform = String(req.headers['x-uli-platform'] || '').trim();
+  const rawSig = String(req.headers['x-uli-sig'] || '').trim();
+  if (isLatestCompetitiveBuild(rawVersion, rawCommit, rawHash, rawPlatform, rawSig)) return true;
+
+  const latestLabel = latestReleaseManifest
+    ? formatVersionLabel(latestReleaseManifest.displayVersion || latestReleaseManifest.version || latestReleaseManifest.tag)
+    : 'latest';
+  send(426, {
+    ok: false,
+    outdated: true,
+    latestVersion: latestLabel,
+    error: `Update required (${latestLabel}) to view leaderboards and earn FP.`
+  });
+  return false;
 }
 
 function matchesDraftBetaAllowlist(rawVersion, rawCommit, rawSourceHash) {
@@ -4602,20 +4660,26 @@ const httpServer = http.createServer((req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/competitive/leaderboard') {
       if (!rl('compRead', 60, 60000)) return;
-      const hash = uObj.searchParams.get('chartHash') || '';
-      const page = uObj.searchParams.get('page') || '1';
-      const keys = uObj.searchParams.get('keys') || '0';
-      const board = competitiveStore.getLeaderboard(hash, page, keys);
-      send(board.ok ? 200 : 400, board);
+      requireLatestCompetitiveClient(req, send).then((allowed) => {
+        if (!allowed) return;
+        const hash = uObj.searchParams.get('chartHash') || '';
+        const page = uObj.searchParams.get('page') || '1';
+        const keys = uObj.searchParams.get('keys') || '0';
+        const board = competitiveStore.getLeaderboard(hash, page, keys);
+        send(board.ok ? 200 : 400, board);
+      }).catch(() => send(500, { ok: false, error: 'Version check failed' }));
       return;
     }
 
     if (req.method === 'GET' && pathname === '/api/competitive/top-players') {
       if (!rl('compRead', 60, 60000)) return;
-      const page = uObj.searchParams.get('page') || '1';
-      const rawCat = uObj.searchParams.get('category');
-      const category = (rawCat === 'week' || rawCat === 'month') ? rawCat : 'all';
-      send(200, competitiveStore.getTopPlayers(page, category));
+      requireLatestCompetitiveClient(req, send).then((allowed) => {
+        if (!allowed) return;
+        const page = uObj.searchParams.get('page') || '1';
+        const rawCat = uObj.searchParams.get('category');
+        const category = (rawCat === 'week' || rawCat === 'month') ? rawCat : 'all';
+        send(200, competitiveStore.getTopPlayers(page, category));
+      }).catch(() => send(500, { ok: false, error: 'Version check failed' }));
       return;
     }
 
@@ -4659,12 +4723,15 @@ const httpServer = http.createServer((req, res) => {
 
     if (req.method === 'POST' && pathname === '/api/competitive/score/submit') {
       if (!rl('compSubmit', 10, 60000)) return;
-      const acc = getAuthAccount();
-      if (!acc) { send(401, { ok: false, error: 'Authentication required' }); return; }
-      readJson(4 * 1024 * 1024).then(async (body) => {
-        const result = await competitiveStore.submitScore(acc, body);
-        send(result.status, result.payload);
-      }).catch((e) => send(e && e.message === 'payload_too_large' ? 413 : 400, { ok: false, error: e.message || 'Bad request' }));
+      requireLatestCompetitiveClient(req, send).then((allowed) => {
+        if (!allowed) return;
+        const acc = getAuthAccount();
+        if (!acc) { send(401, { ok: false, error: 'Authentication required' }); return; }
+        readJson(4 * 1024 * 1024).then(async (body) => {
+          const result = await competitiveStore.submitScore(acc, body);
+          send(result.status, result.payload);
+        }).catch((e) => send(e && e.message === 'payload_too_large' ? 413 : 400, { ok: false, error: e.message || 'Bad request' }));
+      }).catch(() => send(500, { ok: false, error: 'Version check failed' }));
       return;
     }
 

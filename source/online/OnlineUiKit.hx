@@ -181,6 +181,23 @@ class OnlineUiKit
 		if (_blurRawBmp != null) { try { _blurRawBmp.dispose(); } catch (_:Dynamic) {} _blurRawBmp = null; }
 	}
 
+	public static function removeCachedGraphic(g:FlxGraphic):Void
+	{
+		if (g == null) return;
+		if (!g.isDestroyed && g.useCount > 0) return;
+		var key = g.key;
+		if (key != null && _gfxCache.get(key) == g)
+		{
+			_gfxCache.remove(key);
+			_gfxOrder.remove(key);
+		}
+		if (!g.isDestroyed)
+		{
+			g.persist = false;
+			try { backend.Paths.destroyGraphic(g); } catch (_:Dynamic) {}
+		}
+	}
+
 	public static function iconKeyForSkin(skin:String):String
 	{
 		if (skin == null || skin.trim().length == 0) return 'bf';
@@ -509,7 +526,14 @@ class OnlineUiKit
 			return null;
 
 		// 160x90 = 14.4k px (< 0.4ms on desktop CPP with reused buffers, 0 heap churn!)
-		return fastSeparableFrostedBlur(_blurRawBmp, blurRadius, blurPasses, saturation, dstBmp);
+		try
+		{
+			return fastSeparableFrostedBlur(_blurRawBmp, blurRadius, blurPasses, saturation, dstBmp);
+		}
+		catch (_:Dynamic)
+		{
+			return dstBmp;
+		}
 	}
 
 	/**
@@ -763,11 +787,12 @@ class OnlineUiKit
 			g.endFill();
 		}
 
-		// 2. Clean translucent Miuix glass tint (lets stage colors glow through clearly!)
+		// 2. Clean translucent Miuix glass tint (lets blurred stage colors glow through clearly!)
 		var ta = ((tintCol >>> 24) & 0xFF) / 255.0;
-		if (isDarkMode)
+		var hasRealBackdrop = (backdrop != null && backdrop.width > 0 && backdrop.height > 0);
+		if (isDarkMode && !hasRealBackdrop)
 		{
-			g.beginFill(0xFFFFFF, 0.06);
+			g.beginFill(0xFFFFFF, 0.04);
 			MiuixUI.drawSquircleRect(g, halfB, halfB, rw, rh, rr);
 			g.endFill();
 		}
@@ -775,69 +800,22 @@ class OnlineUiKit
 		MiuixUI.drawSquircleRect(g, halfB, halfB, rw, rh, rr);
 		g.endFill();
 
-		// 3. Multi-stop Liquid Crystal dome sheen gradient (top highlight -> mid fade -> subtle bottom bounce)
+		// 3. Soft vertical frosted glass sheen gradient (top-lit depth, no harsh banding)
 		if (sheenAlpha > 0.005)
 		{
 			var gm = new Matrix();
 			gm.createGradientBox(w, h, Math.PI * 0.5, 0, 0);
-			var topA = Math.min(0.42, sheenAlpha * (isDarkMode ? 1.18 : 1.55));
-			var midA = topA * 0.24;
-			var botA = topA * 0.26;
-			g.beginGradientFill(GradientType.LINEAR, [0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF], [topA, midA, 0.0, botA], [0, 86, 174, 255], gm);
+			g.beginGradientFill(GradientType.LINEAR, [0xFFFFFF, 0xFFFFFF, 0x000000], [sheenAlpha, sheenAlpha * 0.14, 0.06], [0, 118, 255], gm);
 			MiuixUI.drawSquircleRect(g, halfB, halfB, rw, rh, rr);
 			g.endFill();
 		}
 
-		// 4. Liquid Crystal 3-layer rim (inner meniscus glare + 5-stop diagonal Fresnel specular + crisp outer lip)
+		// 4. Single clean uniform specular hairline border (crisp on all corners, no jagged Fresnel rings)
 		if (borderWidth > 0 && borderCol != 0)
 		{
 			var ba = ((borderCol >>> 24) & 0xFF) / 255.0;
-			var diagMat = new Matrix();
-			diagMat.createGradientBox(w, h, Math.PI * 0.25, 0, 0);
-
-			// 4a. Soft inner meniscus glare ring (inset 2.2px)
-			if (w > 18 && h > 18)
-			{
-				var menInset = 2.2;
-				var menW = Math.max(1.0, w - menInset * 2.0);
-				var menH = Math.max(1.0, h - menInset * 2.0);
-				var menR = Math.max(1.0, rr - menInset);
-				g.lineStyle(2.0);
-				g.lineGradientStyle(
-					GradientType.LINEAR,
-					[0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF],
-					isDarkMode
-						? [0.18 * ba, 0.035 * ba, 0.0, 0.035 * ba, 0.13 * ba]
-						: [0.28 * ba, 0.055 * ba, 0.0, 0.045 * ba, 0.17 * ba],
-					[0, 61, 128, 189, 255],
-					diagMat
-				);
-				MiuixUI.drawSquircleRect(g, menInset, menInset, menW, menH, menR);
-			}
-
-			// 4b. Crisp diagonal 5-stop Fresnel specular rim (WaEnhancer CrystalSurfaceDrawable)
-			var rimInset = Math.max(0.95, halfB);
-			var rimW = Math.max(1.0, w - rimInset * 2.0);
-			var rimH = Math.max(1.0, h - rimInset * 2.0);
-			var rimR = Math.max(1.0, rr - rimInset);
-			var rgbRim = borderCol & 0xFFFFFF;
-			var rimColor = (rgbRim == 0xFFFFFF) ? 0xFFFFFF : rgbRim;
-			var rimBoost = Math.max(0.45, Math.min(1.0, ba * 1.45));
-			g.lineStyle(Math.max(1.15, borderWidth));
-			g.lineGradientStyle(
-				GradientType.LINEAR,
-				[rimColor, rimColor, rimColor, rimColor, rimColor],
-				isDarkMode
-					? [0.84 * rimBoost, 0.28 * rimBoost, 0.07 * rimBoost, 0.23 * rimBoost, 0.62 * rimBoost]
-					: [0.95 * rimBoost, 0.42 * rimBoost, 0.12 * rimBoost, 0.31 * rimBoost, 0.74 * rimBoost],
-				[0, 59, 128, 189, 255],
-				diagMat
-			);
-			MiuixUI.drawSquircleRect(g, rimInset, rimInset, rimW, rimH, rimR);
-
-			// 4c. Subtle dark outer lip for optical depth separation
-			g.lineStyle(0.9, 0x000000, isDarkMode ? 0.30 : 0.10);
-			MiuixUI.drawSquircleRect(g, 0.45, 0.45, Math.max(1.0, w - 0.9), Math.max(1.0, h - 0.9), rr);
+			g.lineStyle(borderWidth, borderCol & 0xFFFFFF, ba);
+			MiuixUI.drawSquircleRect(g, halfB, halfB, rw, rh, rr);
 		}
 
 		bmp.draw(sh, null, null, null, null, true);
